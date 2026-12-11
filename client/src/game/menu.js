@@ -1,8 +1,8 @@
-// Menús: principal, multijugador (servidor Node / nube), sala de espera, ajustes y pausa.
+// Menús: principal, multijugador (Wi-Fi / IP / internet / servidor Node), sala de espera, ajustes y pausa.
 import { h, UI, esc } from '../engine/UI.js';
 import { Storage } from '../engine/Storage.js';
 import { QUALITY } from '../engine/Renderer.js';
-import { Net } from '../engine/Net.js';
+import { Net, lanDiscover } from '../engine/Net.js';
 
 export function initMenu(game, { touch, lobby, defaults }) {
   const S = game.settings, save = () => Storage.set('settings', S);
@@ -14,7 +14,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
     h('h1', {}, 'Arena Vector'), h('p', { class: 'sub' }, 'Estación Kepler · shooter de arena para 2 a 8 jugadores, en el móvil o en el ordenador.'),
     h('label', { for: 'nm' }, 'Tu nombre'), nm,
     h('button', { class: 'btn pri', id: 'bPractice', type: 'button', onclick: () => { game.audio.resume(); game.startPractice(); } }, 'JUGAR PRÁCTICA'),
-    h('button', { class: 'btn', id: 'bMulti', type: 'button', onclick: () => { UI.show('multi'); refresh(); } }, 'MULTIJUGADOR'),
+    h('button', { class: 'btn', id: 'bMulti', type: 'button', onclick: () => { status(mStatus, ''); UI.show('multi'); } }, 'MULTIJUGADOR'),
     h('div', { class: 'two' }, h('button', { class: 'btn', id: 'bCust', type: 'button', onclick: () => open('customize') }, 'PERSONALIZAR'), h('button', { class: 'btn', id: 'bSet', type: 'button', onclick: () => UI.show('settings') }, 'AJUSTES')),
     h('div', { class: 'keys desk' }, h('kbd', {}, 'WASD'), ' moverse · ', h('kbd', {}, 'Espacio'), ' saltar · ', h('kbd', {}, 'Clic'), ' disparar · ', h('kbd', {}, 'Clic der.'), ' apuntar · ', h('kbd', {}, 'R'), ' recargar · ', h('kbd', {}, 'E'), ' recoger arma · ', h('kbd', {}, 'Q'), ' cambiar · ', h('kbd', {}, 'G'), ' granada · ', h('kbd', {}, 'V'), ' golpe · ', h('kbd', {}, 'Tab'), ' marcador'),
     h('div', { class: 'keys mob' }, 'Joystick a la izquierda, desliza a la derecha para mirar. Pulsa RECOGER cuando estés sobre un arma en el suelo.')));
@@ -70,101 +70,236 @@ export function initMenu(game, { touch, lobby, defaults }) {
   UI.register('settings', settings);
 
   /* ---------- multijugador ---------- */
-  const srv = h('input', { id: 'srv', placeholder: location.protocol.startsWith('http') && !location.origin.includes('localhost:') ? location.host : '192.168.1.20:9000', value: S.server || '', 'aria-label': 'Servidor', autocomplete: 'off', oninput: () => { S.server = srv.value.trim(); save(); } });
-  const sStatus = h('div', { class: 'status', role: 'status' });
-  const list = h('div', { class: 'rooms' }), listInfo = h('small', { class: 'dim' });
-  const cloud = h('input', { type: 'checkbox', id: 'cloud', checked: !!S.cloud, onchange: () => { S.cloud = cloud.checked; save(); refresh(); } });
-  const rName = h('input', { id: 'rname', maxlength: 24, placeholder: 'Sala de ' + game.name, 'aria-label': 'Nombre de la sala' });
+  // Estructura: multi (menú) → create (anfitrión, kind lan|peer|node) | find (balizas Wi-Fi) | ipjoin | inet (código) | node (servidor Node, avanzado) → lobby
+  const mStatus = h('div', { class: 'status', role: 'status', id: 'mStatus' });
+  const back = (to, fn) => h('button', { class: 'btn', type: 'button', onclick: () => { fn && fn(); to === 'multi' ? goMulti() : UI.show(to); } }, 'VOLVER');
+  const goMulti = () => { stopFind(); UI.show('multi'); };
+  const menuBtn = (id, title, sub, fn, cls = '') => h('button', { class: 'btn big ' + cls, id, type: 'button', onclick: fn }, h('b', {}, title), h('small', {}, sub));
+  const lanMissing = 'La partida por Wi-Fi solo funciona en la aplicación de Android. En el navegador usa «Jugar por internet».';
+
+  const multi = h('section', { id: 'multi' }, h('div', { class: 'card wide' },
+    h('h2', {}, 'Multijugador'),
+    h('p', { class: 'sub' }, 'Sin servidor ni ordenador: un móvil crea la partida y los demás, en la misma Wi-Fi, la encuentran solos.'),
+    h('div', { class: 'menu4' },
+      menuBtn('bHost', 'CREAR PARTIDA', 'soy el anfitrión', () => openCreate('lan'), 'pri'),
+      menuBtn('bFind', 'BUSCAR PARTIDAS', 'en mi Wi-Fi', () => startFind()),
+      menuBtn('bIp', 'UNIRSE POR IP', 'escribo la IP del anfitrión', () => { status(ipStatus, ''); UI.show('ipjoin'); }),
+      menuBtn('bNet', 'POR INTERNET', 'con un código de 5 letras', () => { status(inetStatus, ''); UI.show('inet'); })),
+    mStatus,
+    h('div', { class: 'two' }, h('button', { class: 'btn', type: 'button', onclick: () => UI.show('main') }, 'VOLVER'),
+      h('button', { class: 'btn dimbtn', id: 'bNodeSrv', type: 'button', onclick: () => { UI.show('node'); nodeRefresh(); } }, 'SERVIDOR NODE (avanzado)'))));
+  UI.register('multi', multi);
+
+  /* --- crear partida --- */
+  let createKind = 'lan';
+  const rName = h('input', { id: 'rname', maxlength: 24, placeholder: 'Sala de ' + game.name, 'aria-label': 'Nombre de la partida' });
   const rMax = h('select', { id: 'rmax', 'aria-label': 'Máximo de jugadores' }, [2, 3, 4, 5, 6, 7, 8].map((n) => h('option', { value: n, selected: n === 8 }, n + ' jugadores')));
   const rKills = h('select', { id: 'rkills', 'aria-label': 'Límite de bajas' }, [5, 10, 15, 20, 30].map((n) => h('option', { value: n, selected: n === 15 }, 'Hasta ' + n + ' bajas')));
-  const rBots = h('select', { id: 'rbots', 'aria-label': 'Bots en la sala' }, [0, 1, 2, 3, 4, 5, 6].map((n) => h('option', { value: n }, n ? 'Bots en la sala: ' + n : 'Bots en la sala: 0')));
-  const code = h('input', { id: 'code', maxlength: 5, placeholder: 'ABCDE', autocomplete: 'off', style: 'text-transform:uppercase', 'aria-label': 'Código de sala' });
-  const mStatus = h('div', { class: 'status', role: 'status' });
+  const rBots = h('select', { id: 'rbots', 'aria-label': 'Bots en la sala' }, [0, 1, 2, 3, 4, 5, 6].map((n) => h('option', { value: n }, 'Bots en la sala: ' + n)));
+  const cStatus = h('div', { class: 'status', role: 'status', id: 'cStatus' });
+  const cTitle = h('h2', {}, 'Crear partida'), cHelp = h('p', { class: 'sub' }), bCreate = h('button', { class: 'btn pri', id: 'bCreate', type: 'button', onclick: () => create() }, 'CREAR PARTIDA');
+  const CREATE_TXT = {
+    lan: ['Crear partida', 'Tú eres el anfitrión: la partida corre en tu móvil. Los demás, conectados a la misma Wi-Fi (o a tu punto de acceso), la verán al pulsar BUSCAR PARTIDAS.', 'CREAR PARTIDA', 'multi'],
+    peer: ['Partida por internet', 'Se crea un código de 5 letras; quien lo escriba en «Jugar por internet» entrará. Funciona en cualquier red.', 'CREAR CON CÓDIGO', 'inet'],
+    node: ['Sala en el servidor Node', 'Avanzado: la sala se publica en el servidor de la lista (npm start).', 'CREAR SALA', 'node'],
+  };
+  let createBack = 'multi';
+  function openCreate(kind) {
+    createKind = kind; const t = CREATE_TXT[kind];
+    cTitle.textContent = t[0]; cHelp.textContent = t[1]; bCreate.textContent = t[2]; createBack = t[3];
+    rName.placeholder = 'Sala de ' + game.name; status(cStatus, ''); UI.show('create');
+  }
+  async function create() {
+    const kind = createKind;
+    if (!Net.available(kind)) return status(cStatus, kind === 'lan' ? lanMissing : 'Este navegador no admite WebRTC.', true);
+    let signal = null;
+    if (kind === 'node') { lobby.setBase(nodeBase()); if (!(await nodeProbe())) return status(cStatus, 'No hay conexión con el servidor Node.', true); signal = lobby.parts(); }
+    game.audio.resume(); status(cStatus, 'Abriendo la partida…'); bCreate.disabled = true;
+    try {
+      const info = await game.hostRoom({ kind, name: rName.value.trim() || 'Sala de ' + game.name, max: +rMax.value, kills: +rKills.value, bots: +rBots.value, signal });
+      showLobby(info); status(cStatus, '');
+    } catch (e) { game.backToMenu(); status(cStatus, 'No se pudo crear la partida: ' + (e.message || e.type || e), true); }
+    bCreate.disabled = false;
+  }
+  const createEl = h('section', { id: 'create' }, h('div', { class: 'card wide cols' },
+    h('div', { class: 'col' }, cTitle, cHelp, cStatus),
+    h('div', { class: 'col' }, h('label', { for: 'rname' }, 'Nombre de la partida'), rName, h('div', { class: 'two' }, rMax, rKills), rBots, bCreate,
+      h('button', { class: 'btn', type: 'button', onclick: () => { UI.show(createBack); } }, 'VOLVER'))));
+  UI.register('create', createEl);
 
-  const base = () => srv.value.trim() || (location.protocol.startsWith('http') ? location.origin : '');
-  const signal = () => (cloud.checked ? null : lobby.parts());
-  async function probe() {
-    if (cloud.checked) { status(sStatus, 'Modo nube de PeerJS: se usa un código de 5 letras, sin lista de salas.'); return false; }
-    lobby.setBase(base());
+  /* --- buscar partidas en el Wi-Fi (se actualiza sola) --- */
+  const fList = h('div', { class: 'rooms', id: 'fList' }), fStatus = h('div', { class: 'status', role: 'status', id: 'fStatus' });
+  const found = new Map(); let stopDisc = null, fTimer = 0, findToken = 0;
+  const ROOM_TTL = 4500;
+  function drawRooms() {
+    const now = Date.now();
+    for (const [k, r] of found) if (now - r.seen > ROOM_TTL) { found.delete(k); if (r.el) r.el.remove(); }
+    for (const [k, r] of found) {
+      const full = r.players >= r.max, txt = `${r.players}/${r.max}`;
+      if (!r.el) {
+        r.nm = h('b', {}); r.pc = h('span', { class: 'pc' }); r.ad = h('small', {}); r.go = h('span', { class: 'go' }, 'UNIRSE');
+        r.el = h('button', { type: 'button', class: 'room', 'data-ip': r.ip, onclick: () => joinLan(r.ip, r.port) }, r.nm, r.pc, r.go, r.ad);
+        fList.append(r.el);
+      }
+      r.nm.textContent = r.name; r.pc.textContent = txt; r.ad.textContent = r.ip + (r.port !== 27961 ? ':' + r.port : '');
+      r.el.disabled = full; r.go.textContent = full ? 'LLENA' : 'UNIRSE';
+    }
+    status(fStatus, found.size ? `${found.size} partida(s) en tu Wi-Fi` : 'Buscando partidas… Si no aparece ninguna, comprueba que estáis en la misma Wi-Fi.');
+  }
+  async function startFind() {
+    status(mStatus, ''); found.clear(); fList.replaceChildren(); UI.show('find');
+    if (!Net.available('lan')) return status(fStatus, lanMissing, true);
+    status(fStatus, 'Buscando partidas…');
+    const tok = ++findToken;
+    try {
+      const stop = await lanDiscover((r) => { const k = r.ip + ':' + r.port, o = found.get(k); found.set(k, Object.assign(o || {}, r, { seen: Date.now() })); drawRooms(); });
+      if (tok !== findToken) { stop(); return; }
+      stopDisc = stop; clearInterval(fTimer); fTimer = setInterval(drawRooms, 1000);
+    } catch (e) { status(fStatus, 'No se pudo buscar: ' + (e.message || e), true); }
+  }
+  function stopFind() { findToken++; clearInterval(fTimer); fTimer = 0; if (stopDisc) { stopDisc(); stopDisc = null; } }
+  const findEl = h('section', { id: 'find' }, h('div', { class: 'card wide' },
+    h('h2', {}, 'Partidas en tu Wi-Fi'), fList, fStatus,
+    h('div', { class: 'two' }, back('multi'), h('button', { class: 'btn', id: 'bFindIp', type: 'button', onclick: () => { stopFind(); UI.show('ipjoin'); } }, 'UNIRSE POR IP'))));
+  UI.register('find', findEl);
+
+  /** Mensajes de Java/Android -> español comprensible. */
+  const lanError = (e) => {
+    const m = String((e && (e.message || e.type)) || e);
+    if (/refused/i.test(m)) return 'no hay ninguna partida abierta en esa IP (¿el anfitrión ya creó la partida?).';
+    if (/timed? ?out|timeout/i.test(m)) return 'no responde. Comprueba que ambos estáis en la misma Wi-Fi.';
+    if (/unreachable|no route|network/i.test(m)) return 'no hay ruta hasta esa IP. ¿Misma Wi-Fi?';
+    return m;
+  };
+  async function joinLan(ip, port) {
+    const fromIp = UI.current === 'ipjoin', st = fromIp ? ipStatus : fStatus;
+    stopFind(); game.audio.resume(); status(mStatus, '');
+    const m = /^\s*([^:\s]+)(?::(\d+))?\s*$/.exec(String(ip));
+    if (!m) return status(st, 'Escribe una IP válida, p. ej. 192.168.1.23', true);
+    if (!Net.available('lan')) return status(st, lanMissing, true);
+    status(st, 'Conectando…');
+    const p = port || m[2];
+    try { await game.joinRoom('lan', m[1] + (p && +p !== 27961 ? ':' + p : '')); showLobby(); status(st, ''); }
+    catch (e) {
+      game.backToMenu();
+      const msg = 'No se pudo conectar con ' + m[1] + ': ' + lanError(e);
+      if (fromIp) status(ipStatus, msg, true); else { await startFind(); status(fStatus, msg, true); }
+    }
+  }
+
+  /* --- unirse por IP --- */
+  const ipIn = h('input', { id: 'ipin', placeholder: '192.168.1.23', inputmode: 'decimal', autocomplete: 'off', 'aria-label': 'IP del anfitrión', value: S.lastIp || '' });
+  const ipStatus = h('div', { class: 'status', role: 'status', id: 'ipStatus' });
+  const ipEl = h('section', { id: 'ipjoin' }, h('div', { class: 'card wide' },
+    h('h2', {}, 'Unirse por IP'),
+    h('p', { class: 'sub' }, 'La IP aparece en la sala de espera del anfitrión. Si el anfitrión comparte datos como punto de acceso (hotspot), suele ser 192.168.43.1 o parecida.'),
+    h('label', { for: 'ipin' }, 'IP del anfitrión'),
+    h('div', { class: 'two ipr' }, ipIn, h('button', { class: 'btn nomt pri', id: 'bIpGo', type: 'button', onclick: () => { S.lastIp = ipIn.value.trim(); save(); joinLan(ipIn.value); } }, 'UNIRSE')),
+    ipStatus, back('multi')));
+  UI.register('ipjoin', ipEl);
+
+  /* --- internet con código --- */
+  const code = h('input', { id: 'code', maxlength: 5, placeholder: 'ABCDE', autocomplete: 'off', style: 'text-transform:uppercase', 'aria-label': 'Código de sala' });
+  const inetStatus = h('div', { class: 'status', role: 'status', id: 'inetStatus' });
+  async function joinByCode() {
+    const c = code.value.trim().toUpperCase();
+    if (c.length !== 5) return status(inetStatus, 'Escribe el código de 5 letras.', true);
+    if (!Net.available('peer')) return status(inetStatus, 'Este navegador no admite WebRTC.', true);
+    game.audio.resume(); status(inetStatus, 'Conectando…');
+    try { await game.joinRoom('peer', c); showLobby(); status(inetStatus, ''); }
+    catch (e) { game.backToMenu(); status(inetStatus, e.type === 'peer-unavailable' ? 'No existe esa partida (ya se cerró).' : 'No se pudo conectar: ' + (e.message || e.type), true); }
+  }
+  const inetEl = h('section', { id: 'inet' }, h('div', { class: 'card wide' },
+    h('h2', {}, 'Jugar por internet'),
+    h('p', { class: 'sub' }, 'Funciona en cualquier red (usa PeerJS en la nube). El anfitrión crea la partida y comparte el código.'),
+    h('label', { for: 'code' }, 'Unirse con código'), h('div', { class: 'two ipr' }, code, h('button', { class: 'btn nomt pri', id: 'bJoin', type: 'button', onclick: joinByCode }, 'UNIRSE')),
+    h('button', { class: 'btn', id: 'bNetHost', type: 'button', onclick: () => openCreate('peer') }, 'CREAR PARTIDA POR INTERNET'),
+    inetStatus, back('multi')));
+  UI.register('inet', inetEl);
+
+  /* --- servidor Node (opcional, escritorio y pruebas) --- */
+  const srv = h('input', { id: 'srv', placeholder: location.protocol.startsWith('http') && !location.origin.includes('localhost:') ? location.host : '192.168.1.20:9000', value: S.server || '', 'aria-label': 'Servidor', autocomplete: 'off', oninput: () => { S.server = srv.value.trim(); save(); } });
+  const sStatus = h('div', { class: 'status', role: 'status' });
+  const nList = h('div', { class: 'rooms', id: 'nList' }), listInfo = h('small', { class: 'dim' });
+  const nCode = h('input', { id: 'ncode', maxlength: 5, placeholder: 'ABCDE', autocomplete: 'off', style: 'text-transform:uppercase', 'aria-label': 'Código de sala' });
+  const nodeBase = () => srv.value.trim() || (location.protocol.startsWith('http') ? location.origin : '');
+  async function nodeProbe() {
+    lobby.setBase(nodeBase());
     if (!lobby.base) { status(sStatus, 'Escribe la dirección del servidor, p. ej. 192.168.1.20:9000', true); return false; }
     status(sStatus, 'Probando conexión…');
     try { const r = await lobby.health(); status(sStatus, `Conectado · ${r.rooms} sala(s) · ${r.ping} ms`); return true; }
     catch (e) { status(sStatus, e.message + '. Revisa la IP y que el servidor esté en marcha (npm start).', true); return false; }
   }
-  async function refresh() {
-    list.replaceChildren(); listInfo.textContent = '';
-    document.body.classList.toggle('cloudmode', cloud.checked);
-    if (cloud.checked) { await probe(); return; }
-    if (!(await probe())) return;
+  async function nodeRefresh() {
+    nList.replaceChildren(); listInfo.textContent = '';
+    if (!(await nodeProbe())) return;
     try {
       const { rooms, ping } = await lobby.list();
-      listInfo.textContent = rooms.length ? `${rooms.length} sala(s)` : 'No hay salas abiertas. ¡Crea la primera!';
+      listInfo.textContent = rooms.length ? `${rooms.length} sala(s)` : 'No hay salas abiertas.';
       for (const r of rooms) {
         const full = r.players >= r.max;
-        list.append(h('button', { type: 'button', class: 'room', disabled: full, onclick: () => joinTarget(r.hostPeerId) },
-          h('b', {}, r.name), h('span', {}, `${r.players}/${r.max}`), h('span', {}, r.map), h('span', { class: 'ping' }, ping + ' ms'), h('small', {}, r.code)));
+        nList.append(h('button', { type: 'button', class: 'room', disabled: full, onclick: () => nodeJoin(r.hostPeerId) },
+          h('b', {}, r.name), h('span', { class: 'pc' }, `${r.players}/${r.max}`), h('span', { class: 'ping' }, ping + ' ms'), h('small', {}, r.map + ' · ' + r.code)));
       }
     } catch (e) { status(sStatus, e.message, true); }
   }
-  async function joinTarget(target) {
-    if (!Net.available()) return status(mStatus, 'Este navegador no admite WebRTC.', true);
-    game.audio.resume(); status(mStatus, 'Conectando…');
-    try { await game.joinRoom(target, signal()); showLobby(); status(mStatus, ''); }
-    catch (e) { game.backToMenu(); status(mStatus, e.type === 'peer-unavailable' ? 'No existe esa sala (ya se cerró).' : 'No se pudo conectar: ' + (e.message || e.type), true); }
+  async function nodeJoin(target) {
+    if (!Net.available('node')) return status(sStatus, 'Este navegador no admite WebRTC.', true);
+    game.audio.resume(); status(sStatus, 'Conectando…');
+    try { await game.joinRoom('node', target, { signal: lobby.parts() }); showLobby(); status(sStatus, ''); }
+    catch (e) { game.backToMenu(); status(sStatus, e.type === 'peer-unavailable' ? 'No existe esa sala (ya se cerró).' : 'No se pudo conectar: ' + (e.message || e.type), true); }
   }
-  async function joinByCode() {
-    const c = code.value.trim().toUpperCase();
-    if (c.length !== 5) return status(mStatus, 'Escribe el código de 5 letras de la sala.', true);
-    if (cloud.checked) return joinTarget(c);
-    lobby.setBase(base());
-    try { const r = await lobby.byCode(c); joinTarget(r.hostPeerId); } catch (e) { status(mStatus, e.message, true); }
+  async function nodeJoinByCode() {
+    const c = nCode.value.trim().toUpperCase();
+    if (c.length !== 5) return status(sStatus, 'Escribe el código de 5 letras de la sala.', true);
+    lobby.setBase(nodeBase());
+    try { const r = await lobby.byCode(c); nodeJoin(r.hostPeerId); } catch (e) { status(sStatus, e.message, true); }
   }
-  async function create() {
-    if (!Net.available()) return status(mStatus, 'Este navegador no admite WebRTC.', true);
-    if (!cloud.checked) { lobby.setBase(base()); if (!(await probe())) return; }
-    game.audio.resume(); status(mStatus, 'Abriendo sala…');
-    try {
-      const shown = await game.hostRoom({ name: rName.value.trim() || 'Sala de ' + game.name, max: +rMax.value, kills: +rKills.value, bots: +rBots.value, signal: signal(), useServer: !cloud.checked });
-      showLobby(shown); status(mStatus, '');
-    } catch (e) { game.backToMenu(); status(mStatus, 'No se pudo crear la sala: ' + (e.type || e.message), true); }
-  }
-  const multi = h('section', { id: 'multi' }, h('div', { class: 'card wide cols' },
-    h('div', { class: 'col' }, h('h2', {}, 'Multijugador'),
+  const nodeEl = h('section', { id: 'node' }, h('div', { class: 'card wide cols' },
+    h('div', { class: 'col' }, h('h2', {}, 'Servidor Node'),
       h('label', { for: 'srv' }, 'Servidor (IP:puerto)'), srv,
-      h('div', { class: 'two' }, h('button', { class: 'btn', id: 'bProbe', type: 'button', onclick: () => probe() }, 'Probar conexión'), h('button', { class: 'btn', id: 'bRefresh', type: 'button', onclick: refresh }, 'Actualizar')),
-      sStatus,
-      h('label', { class: 'chk', for: 'cloud' }, cloud, 'Nube de PeerJS (código), sin servidor Node'),
-      h('div', { class: 'listHead' }, h('label', {}, 'Salas abiertas'), listInfo), list),
+      h('div', { class: 'two' }, h('button', { class: 'btn', id: 'bProbe', type: 'button', onclick: () => nodeProbe() }, 'Probar conexión'), h('button', { class: 'btn', id: 'bRefresh', type: 'button', onclick: nodeRefresh }, 'Actualizar')),
+      sStatus, h('div', { class: 'listHead' }, h('label', {}, 'Salas abiertas'), listInfo), nList),
     h('div', { class: 'col' },
-      h('label', { for: 'rname' }, 'Crear sala'), rName, h('div', { class: 'two' }, rMax, rKills), rBots,
-      h('button', { class: 'btn pri', id: 'bCreate', type: 'button', onclick: create }, 'CREAR SALA'),
-      h('label', { for: 'code' }, 'Unirse con código'), h('div', { class: 'two' }, code, h('button', { class: 'btn nomt', id: 'bJoin', type: 'button', onclick: joinByCode }, 'UNIRSE')),
-      mStatus, h('button', { class: 'btn', type: 'button', onclick: () => UI.show('main') }, 'VOLVER'))));
-  UI.register('multi', multi);
+      h('button', { class: 'btn pri', id: 'bNodeCreate', type: 'button', onclick: () => openCreate('node') }, 'CREAR SALA'),
+      h('label', { for: 'ncode' }, 'Unirse con código'), h('div', { class: 'two ipr' }, nCode, h('button', { class: 'btn nomt', id: 'bNodeJoin', type: 'button', onclick: nodeJoinByCode }, 'UNIRSE')),
+      h('p', { class: 'sub' }, 'Opcional, para escritorio y pruebas. El juego en el móvil no lo necesita.'), back('multi'))));
+  UI.register('node', nodeEl);
+  const refresh = nodeRefresh, probe = nodeProbe;
 
   /* ---------- sala de espera ---------- */
-  const lTitle = h('h2', {}, 'Sala'), lCode = h('div', { class: 'bigcode' }), lList = h('div', { class: 'plist' }), lNote = h('div', { class: 'status' });
+  const lTitle = h('h2', {}, 'Sala'), lLabel = h('label', {}), lCode = h('div', { class: 'bigcode', id: 'lCode' }), lList = h('div', { class: 'plist' }), lNote = h('div', { class: 'status', id: 'lNote' }), lMore = h('small', { class: 'dim', id: 'lMore' });
   const bStart = h('button', { class: 'btn pri', id: 'bStart', type: 'button', onclick: () => game.startHosted() }, 'EMPEZAR');
-  const lobbyEl = h('section', { id: 'lobby' }, h('div', { class: 'card wide' }, lTitle, h('label', {}, 'Código de sala'), lCode, h('label', {}, 'Jugadores'), lList, lNote, bStart,
-    h('button', { class: 'btn', type: 'button', onclick: () => { game.backToMenu(); UI.show('multi'); refresh(); } }, 'SALIR')));
+  const lobbyEl = h('section', { id: 'lobby' }, h('div', { class: 'card wide' }, lTitle, lLabel, lCode, lMore, h('label', {}, 'Jugadores'), lList, lNote, bStart,
+    h('button', { class: 'btn', id: 'bLeave', type: 'button', onclick: () => { game.backToMenu(); UI.show('multi'); } }, 'SALIR')));
   UI.register('lobby', lobbyEl);
-  function showLobby() {
-    const host = game.mode === 'host';
+  function showLobby(info) {
+    const host = game.mode === 'host', kind = game.net.kind;
     lTitle.textContent = game.roomName || 'Sala';
-    lCode.textContent = game.net.code || '';
+    if (kind === 'lan') {
+      lLabel.textContent = host ? 'Tu IP en la Wi-Fi (para «Unirse por IP»)' : 'Anfitrión';
+      lCode.textContent = host ? (info && info.ip) || game.net.ip || 'sin Wi-Fi' : game.net.code;
+      lCode.classList.add('ip');
+      const others = host && info && info.ips ? info.ips.slice(1) : [];
+      lMore.textContent = host ? (others.length ? 'Otras direcciones: ' + others.join(' · ') : '') : '';
+    } else { lLabel.textContent = 'Código de sala'; lCode.textContent = game.net.code || ''; lCode.classList.remove('ip'); lMore.textContent = ''; }
     bStart.style.display = host ? 'block' : 'none';
-    lNote.textContent = host ? 'Cuando estéis todos, pulsa EMPEZAR. También se puede entrar con la partida en curso.' : 'Esperando a que el anfitrión empiece…';
+    lNote.textContent = host ? (kind === 'lan' ? 'Los demás pulsan BUSCAR PARTIDAS EN MI WI-FI. Cuando estéis todos, pulsa EMPEZAR (también se puede entrar con la partida en curso).' : 'Cuando estéis todos, pulsa EMPEZAR. También se puede entrar con la partida en curso.') : 'Esperando a que el anfitrión empiece…';
     drawRoster(Object.values(game.P)); UI.show('lobby');
   }
   function drawRoster(players) {
     lList.innerHTML = players.map((p) => `<div class="pl"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}${p.id === game.myId ? ' (tú)' : ''}${p.id === 'h' ? ' · anfitrión' : ''}</div>`).join('');
   }
-  game.onRoster = (pl) => { if (UI.current === 'lobby') { drawRoster(pl); lCode.textContent = game.net.code || lCode.textContent; } };
+  game.onRoster = (pl) => { if (UI.current === 'lobby') drawRoster(pl); };
+  /* El anfitrión se fue en mitad de la partida: aviso y vuelta al menú. */
+  const goneEl = h('div', { id: 'hostgone' }, h('div', { class: 'card' }, h('h2', {}, 'Partida terminada'), h('p', { class: 'sub', id: 'goneMsg' }, 'El anfitrión salió y la partida ha terminado.'),
+    h('button', { class: 'btn pri', id: 'bGone', type: 'button', onclick: () => { game.leave(); location.reload(); } }, 'VOLVER AL MENÚ')));
+  document.body.append(goneEl);
   game.onLobbyEvent = (ev) => {
-    if (ev === 'welcome' && UI.current !== 'lobby' && game.phase === 'lobby') showLobby();
-    else if (ev === 'welcome') showLobby();
-    if (ev === 'closed' && game.phase === 'lobby') { game.backToMenu(); UI.show('multi'); status(mStatus, 'El anfitrión cerró la sala.', true); }
-    if (ev === 'full') { game.backToMenu(); UI.show('multi'); status(mStatus, 'La sala está llena.', true); }
+    if (ev === 'welcome') showLobby();
+    if (ev === 'closed' && game.phase === 'lobby') { game.backToMenu(); UI.show('multi'); status(mStatus, 'El anfitrión cerró la partida.', true); }
+    if (ev === 'full') { game.backToMenu(); UI.show('multi'); status(mStatus, 'La partida está llena.', true); }
+    if (ev === 'hostgone') { try { document.exitPointerLock && document.exitPointerLock(); } catch (e) { /* nada */ } game.input.releaseAll(); goneEl.style.display = 'flex'; pauseEl.style.display = 'none'; }
   };
 
   /* ---------- pausa ---------- */
@@ -173,7 +308,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
     h('button', { class: 'btn', id: 'bExit', type: 'button', onclick: () => { game.leave(); setTimeout(() => location.reload(), 80); } }, 'SALIR AL MENÚ'),
     h('div', { class: 'keys desk' }, 'El ratón queda capturado mientras juegas. Esc lo suelta.')));
   document.body.append(pauseEl);
-  game.onPause = (v) => { pauseEl.style.display = v ? 'flex' : 'none'; };
+  game.onPause = (v) => { pauseEl.style.display = v && goneEl.style.display !== 'flex' ? 'flex' : 'none'; };
   addEventListener('beforeunload', () => { if (game.roomRec) lobby.removeBeacon(game.roomRec.id); });
 
   return { main, open, refresh, probe };

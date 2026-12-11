@@ -1,0 +1,1 @@
+package org.json; public class JSONObject { public JSONObject(){} public JSONObject(String s) throws JSONException {} public JSONObject put(String k,Object v) throws JSONException {return this;} public boolean has(String k){return false;} public Object opt(String k){return null;} }

@@ -45,10 +45,11 @@ Hay 15 puntos de aparición con un anillo de color y el nombre flotando (reapare
 ```
 client/            Vite (salida: client/dist)
   src/engine/      motor gráfico, sin nada del juego: Engine, Renderer, Input, Physics, Audio,
-                   Textures, Geometry, Net (PeerJS), Lobby (REST), UI, Storage
+                   Textures, Geometry, Net (transportes LAN / PeerJS / Node), Lobby (REST), UI, Storage
   src/game/        el juego: Game, weapons, soldier, viewmodel, map, pickups, bots, rules, hud,
                    menu, customize, fx
-server/            Node.js >= 20: Express + PeerServer propio + API de salas (node:test)
+server/            Node.js >= 20: Express + PeerServer propio + API de salas (opcional, escritorio y pruebas; node:test)
+plugins/lan/       plugin Capacitor propio (Java): partida por Wi-Fi sin servidor; test en plugins/lan/test
 capacitor.config.json   empaquetado Android
 .github/workflows/apk.yml   CI: genera el APK y lo publica como Release "prueba-N"
 tools/smoke.mjs    prueba de humo con puppeteer-core (un navegador en práctica, dos en multijugador)
@@ -68,20 +69,33 @@ La consola mostrará algo como `Abre http://192.168.1.20:9000 en los móviles`. 
 
 ```bash
 npm test                 # pruebas del servidor (node:test)
+npm run test:lan         # núcleo Java del plugin LAN (javac): anfitrión + 2 clientes en 127.0.0.1, UDP, mensajes grandes
 node tools/smoke.mjs     # humo en Chrome (necesita npm run build y /usr/bin/google-chrome); capturas en /tmp/av3shots
+                         # el flujo Wi-Fi se prueba con un plugin Lan simulado (tools/fake-lan.mjs) que enruta entre dos navegadores
 ```
 
-## Jugar online por Wi-Fi con los móviles
+## Jugar por Wi-Fi con los móviles (sin ordenador ni servidor)
 
-1. En un ordenador de la casa: `npm run build && npm start`. Anota la IP que imprime (p. ej. `192.168.1.20`).
-2. **Sin instalar nada**: en los móviles abre `http://192.168.1.20:9000` en el navegador. El servidor ya está seleccionado.
-   **Con el APK**: abre Arena Vector → MULTIJUGADOR → en *Servidor* escribe `192.168.1.20:9000` → *Probar conexión*. Se recuerda para la próxima vez.
-3. Una persona pulsa **CREAR SALA** (nombre, jugadores 2–8, límite de bajas); las demás ven la sala en la lista y pulsan sobre ella (o escriben el **código de 5 letras**).
-4. En la sala de espera el anfitrión pulsa **EMPEZAR**. También se puede entrar con la partida en curso.
+Con el **APK**, un teléfono hace de anfitrión y los demás lo encuentran solos:
 
-Todos deben estar en la misma red Wi-Fi. La señalización WebRTC la hace el propio servidor Node (`/peerjs`); la partida va de móvil a móvil (el anfitrión es la autoridad). Si no tienes servidor, marca *Nube de PeerJS (código)*: se usa el servicio público de PeerJS y un código de 5 letras (requiere internet).
+1. **Todos conectados a la misma Wi-Fi.**
+2. El anfitrión abre MULTIJUGADOR → **CREAR PARTIDA (soy el anfitrión)**: nombre, máximo de jugadores (2–8), límite de bajas y **bots en la sala** (0–6). Aparece la sala de espera con la lista de jugadores y **su IP**.
+3. Los demás abren MULTIJUGADOR → **BUSCAR PARTIDAS EN MI WI-FI**. La lista se actualiza sola; se pulsa la partida (**UNIRSE**).
+4. El anfitrión pulsa **EMPEZAR** (también se puede entrar con la partida en curso).
 
-> El APK permite HTTP en claro (`server.cleartext: true`, `androidScheme: https`) para poder hablar con un servidor Node de la red local.
+Si el anfitrión sale, la partida termina para todos con un aviso («Partida terminada»). No hay migración de anfitrión.
+
+**Punto de acceso (hotspot) del móvil anfitrión**: también funciona; los demás se conectan a la Wi-Fi que crea ese móvil. En Android la IP del anfitrión suele ser `192.168.43.1` (o parecida; la sala de espera muestra la real y otras direcciones). En algunos móviles el *broadcast* no atraviesa el hotspot o el router (aislamiento de clientes): si **BUSCAR** no muestra nada, usa **UNIRSE POR IP** y escribe la IP que ve el anfitrión en su sala de espera.
+
+Otras formas de jugar (menú MULTIJUGADOR): **Unirse por IP**, y **Jugar por internet (código)**: el anfitrión crea una partida con código de 5 letras (PeerJS en la nube) y los demás lo escriben; funciona en cualquier red.
+
+### Cómo funciona (red)
+
+- **Plugin Capacitor propio `plugins/lan`** (Java, sin librerías externas; `npm` lo enlaza con `"arena-vector-lan": "file:plugins/lan"` y `npx cap sync android` lo registra solo).
+  - Núcleo Java puro, sin Android, en `plugins/lan/android/src/main/java/com/inesselene/arenavector/lan/core/`: `LanHostCore` (servidor TCP **27961**, `TCP_NODELAY`, mensajes JSON de una línea, máx. 64 KB, hasta 7 clientes), `LanClientCore`, `LanDiscoveryCore` y `LanBeaconSender` (baliza UDP **27962** cada 1 s: `{game:"arenavector",v:1,name,players,max,port}` a 255.255.255.255 y a la difusión de cada interfaz).
+  - Envoltorio `LanPlugin.java` (Capacitor 8): `startHost({name,max})`, `stopHost()`, `startDiscovery()`, `stopDiscovery()`, `connect({host,port})`, `disconnect()`, `send({data,to?})` (`to`: un id, una lista o nada = todos), `kick({id})`; eventos `message {from,data}`, `peerJoin {id}`, `peerLeave {id}`, `room {ip,name,players,max,port}`, `status {state,message}`. Adquiere un `MulticastLock` mientras se busca. Permisos (se fusionan en el manifiesto): `INTERNET`, `ACCESS_WIFI_STATE`, `ACCESS_NETWORK_STATE`, `CHANGE_WIFI_MULTICAST_STATE`.
+- **`client/src/engine/Net.js`**: transportes intercambiables con la misma interfaz: `LanTransport` (plugin; por defecto en el APK), `PeerTransport` (PeerJS en la nube) y `WsTransport` (opcional, servidor Node propio, ver abajo). El juego (anfitrión autoritativo, estrella) no cambia.
+- **Servidor Node (opcional)**: el servidor de `server/` con su PeerServer y la lista REST de salas sigue disponible solo para escritorio y pruebas: MULTIJUGADOR → *SERVIDOR NODE (avanzado)*. Ya no hace falta para jugar.
 
 ## Personalizar
 
@@ -95,8 +109,8 @@ Calidad **Bajo** (por defecto en táctil), **Medio** y **Alto**: cambian escala 
 
 El APK **solo se compila en CI** (no hace falta Android Studio). Sube el proyecto a GitHub y, en cada push a `main` (o a mano desde *Actions → APK → Run workflow*), el workflow:
 
-1. `npm ci`, pruebas y `npm run build`;
-2. `npx cap add android` + `npx cap sync android`;
+1. `npm ci`, `npm test`, `npm run test:lan` y `npm run build`;
+2. `npx cap add android` + `npx cap sync android` (registra el plugin `plugins/lan`);
 3. `./gradlew assembleDebug` (Java 21 Temurin; el SDK de Android ya viene en `ubuntu-latest`);
 4. crea la **Release `prueba-N`** con el archivo `ArenaVector.apk`.
 

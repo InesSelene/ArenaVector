@@ -229,6 +229,7 @@ export class Game {
   }
   resume() { this.paused = false; document.body.classList.remove('paused'); this.audio.resume(); this.input.requestLock(); this.onPause && this.onPause(false); }
   leave() {
+    this.closedByHost = true;
     if (this.roomRec) { this.lobby.remove(this.roomRec.id); this.roomRec = null; }
     this.net.close();
   }
@@ -681,28 +682,28 @@ export class Game {
       if (this.beatT <= 0 && this.roomRec) { this.beatT = 5; this.lobby.beat(this.roomRec.id, Object.keys(this.P).length).catch(() => {}); }
     }
   }
-  /** Crea sala (anfitrión). opts: {name,max,kills,server:bool, signal} */
+  /** Crea sala (anfitrión). opts: {kind:'lan'|'peer'|'node', name, max, kills, bots, signal}. Devuelve {code, ip}. */
   async hostRoom(opts) {
-    const code = makeCode();
-    await this.net.host(code, opts.signal);
+    const kind = opts.kind || 'lan', code = makeCode();
+    const info = await this.net.host(kind, { name: opts.name, max: opts.max, code, signal: opts.signal });
     this.killLimit = opts.kills; this.rules.killLimit = opts.kills; this.maxPlayers = opts.max; this.hostBots = Math.max(0, Math.min(6, opts.bots | 0));
     this.initLocal('host', 'h'); this.phase = 'lobby'; this.roomName = opts.name; this.started = false;
-    this.net.code = code; let shown = code;
-    if (opts.useServer) {
+    this.net.code = info.code || code;
+    if (kind === 'node') {
       try {
         const room = await this.lobby.create({ name: opts.name, hostPeerId: this.net.prefix + code, code, max: opts.max, kills: opts.kills });
-        this.roomRec = room; shown = room.code; this.net.code = room.code;
+        this.roomRec = room; this.net.code = room.code;
       } catch (e) { this.ui.toast('La sala no se pudo publicar en el servidor: ' + e.message, 4000); }
     }
-    return shown;
+    return { kind, code: this.net.code, ip: info.ip || '', ips: info.ips || [] };
   }
   startHosted() {
     this.started = true; this.net.broadcast({ t: 'begin' }); this.phase = 'menu'; this.beginPlay();
   }
-  async joinRoom(target, signal) {
-    this.mode = 'client'; this.phase = 'lobby'; this.started = false; this.myId = null;
-    const c = await this.net.join(target, signal);
-    this.net.code = String(target).replace(this.net.prefix, '');
+  /** kind: 'lan' (target = IP o IP:puerto) | 'peer' | 'node' (target = código/peerId). */
+  async joinRoom(kind, target, opts = {}) {
+    this.mode = 'client'; this.phase = 'lobby'; this.started = false; this.myId = null; this.closedByHost = false;
+    const c = await this.net.join(kind, target, opts);
     this.net.send({ t: 'hello', name: this.name, lo: this.lo });
     return c;
   }
@@ -747,9 +748,9 @@ export class Game {
       const n = this.P[id] && this.P[id].name; this.removePlayer(id); this.net.broadcast({ t: 'leave', id });
       this.hud.feed(`${esc(n || 'Alguien')} salió`);
     } else {
-      this.ui.toast('El anfitrión cerró la sala', 4000);
-      if (this.phase === 'play') this.hud.setCenter('El anfitrión cerró la partida');
-      this.onLobbyEvent && this.onLobbyEvent('closed');
+      if (this.closedByHost) return; this.closedByHost = true;
+      if (this.phase === 'play') { this.hud.setCenter('El anfitrión terminó la partida'); this.onLobbyEvent && this.onLobbyEvent('hostgone'); }
+      else { this.ui.toast('El anfitrión cerró la sala', 4000); this.onLobbyEvent && this.onLobbyEvent('closed'); }
     }
   }
   clientHandle(d) {

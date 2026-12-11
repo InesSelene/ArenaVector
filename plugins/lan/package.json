@@ -1,0 +1,10 @@
+{
+  "name": "arena-vector-lan",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plugin Capacitor propio: partida en red local (TCP 27961 + baliza UDP 27962), sin servidor.",
+  "main": "src/index.js",
+  "files": ["android/src/main/", "android/build.gradle", "android/proguard-rules.pro", "src/"],
+  "peerDependencies": { "@capacitor/core": ">=8.0.0" },
+  "capacitor": { "android": { "src": "android" } }
+}

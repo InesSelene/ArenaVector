@@ -30,6 +30,9 @@ jobs:
       - name: Pruebas del servidor
         run: npm test
 
+      - name: Pruebas del plugin LAN (núcleo Java, TCP + baliza UDP en loopback)
+        run: npm run test:lan
+
       - name: Compilar el cliente
         run: npm run build
 
@@ -37,8 +40,12 @@ jobs:
       - name: Crear el proyecto Android
         run: npx cap add android
 
+      # plugins/lan figura en package.json ("file:plugins/lan"): cap sync lo detecta solo (campo "capacitor" de su package.json).
       - name: Sincronizar
-        run: npx cap sync android
+        run: |
+          npx cap sync android
+          grep -q "com.inesselene.arenavector.lan.LanPlugin" android/app/src/main/assets/capacitor.plugins.json
+          grep -q "arena-vector-lan" android/capacitor.settings.gradle
 
       - name: Android - HTTP en claro (servidor Node en la red local) y horizontal
         run: |
@@ -49,6 +56,12 @@ jobs:
 
       - name: Compilar APK (debug)
         run: cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+
+      - name: Comprobar permisos del manifiesto fusionado
+        run: |
+          M=$(find android/app/build -name AndroidManifest.xml -path '*merged_manifests*' | head -1)
+          echo "$M"
+          for p in INTERNET ACCESS_WIFI_STATE ACCESS_NETWORK_STATE CHANGE_WIFI_MULTICAST_STATE; do grep -q "android.permission.$p" "$M" || { echo "Falta $p"; exit 1; }; done
 
       - name: Publicar la release prueba-N
         env:

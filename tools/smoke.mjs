@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { FakeLanHub } from './fake-lan.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = process.env.SHOTS || '/tmp/av3shots';
@@ -22,6 +23,7 @@ const launch = () => puppeteer.launch({
   executablePath: CHROME, headless: true, protocolTimeout: 120000,
   args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-features=WebRtcHideLocalIpsWithMdns', '--autoplay-policy=no-user-gesture-required'],
 });
+const hub = new FakeLanHub(); // plugin Lan simulado: mismo protocolo que el nativo, enrutado por Node
 const browser = await launch();
 let browserB = null; // el segundo jugador va en OTRO navegador para que ninguna pestaña quede en segundo plano
 const errors = [];
@@ -218,8 +220,8 @@ try {
   await shot(p, 'mobile_01_menu');
   await ev(p, () => document.getElementById('bCust').click()); await sleep(1000); await shot(p, 'mobile_02_customize');
   await ev(p, () => document.querySelector('#customize .btn.pri').click());
-  await ev(p, () => document.getElementById('bMulti').click()); await sleep(1500); await shot(p, 'mobile_03_multi');
-  await ev(p, () => document.querySelector('#multi .btn:last-child').click());
+  await ev(p, () => document.getElementById('bMulti').click()); await sleep(600); await shot(p, 'mobile_03_multi');
+  await ev(p, () => document.querySelector('#multi .two .btn').click());
   await ev(p, () => document.getElementById('bSet').click()); await sleep(300); await shot(p, 'mobile_04_settings');
   await ev(p, () => document.querySelector('#settings .btn.pri').click());
   await ev(p, () => document.getElementById('bPractice').click()); await sleep(3000);
@@ -261,30 +263,66 @@ try {
   await shot(p, 'v31_mobile_bots');
   await p.close();
 
-  /* ================= multijugador (dos navegadores) ================= */
-  console.log('--- multijugador vía servidor Node');
+  /* ================= multijugador por Wi-Fi (plugin Lan simulado, dos navegadores) ================= */
+  console.log('--- multijugador: lobby Wi-Fi con transporte LAN simulado');
   browserB = await launch();
   const A = await newPage('desk', 'A'), Bp = await newPage('desk', 'B', browserB);
+  const nA = await hub.attach(A, '10.0.0.2'), nB = await hub.attach(Bp, '10.0.0.3');
   await boot(A, 'desk'); await boot(Bp, 'desk');
   await ev(A, () => { document.getElementById('nm').value = 'Ines'; document.getElementById('nm').dispatchEvent(new Event('input')); });
   await ev(Bp, () => { document.getElementById('nm').value = 'Marco'; document.getElementById('nm').dispatchEvent(new Event('input')); });
-  await click(A, '#bMulti'); await sleep(1200);
-  check('A: el servidor responde (mismo origen)', await ev(A, () => /Conectado/.test(document.querySelector('#multi .status').textContent)), await ev(A, () => document.querySelector('#multi .status').textContent));
-  await ev(A, () => { document.getElementById('rname').value = 'Sala de Ines'; document.getElementById('rmax').value = '4'; });
+  check('el campo "Servidor" ya no es obligatorio (no hay campo en el menú principal de multijugador)', await ev(A, () => { document.getElementById('bMulti').click(); return !document.querySelector('#multi #srv') && !!document.getElementById('bHost') && !!document.getElementById('bFind') && !!document.getElementById('bIp') && !!document.getElementById('bNet'); }));
+  await sleep(300); await shot(A, 'v31_mp_desk_01_menu');
+  await click(A, '#bHost'); await sleep(300);
+  check('A: CREAR PARTIDA abre el formulario de anfitrión', await ev(A, () => __av.UI.current === 'create' && !!document.getElementById('rname')));
+  await ev(A, () => { document.getElementById('rname').value = 'Sala de Ines'; document.getElementById('rmax').value = '4'; document.getElementById('rbots').value = '0'; });
+  await shot(A, 'v31_mp_desk_02_create');
   await click(A, '#bCreate');
-  check('A: sala creada y sala de espera visible', await waitFor(A, () => __av.UI.current === 'lobby', 12000));
-  const code = await ev(A, () => document.querySelector('.bigcode').textContent);
-  check('A: código de 5 letras', /^[A-Z]{5}$/.test(code), code);
-  await shot(A, 'mp_01_A_lobby');
-  const api = await (await fetch(`${BASE}/api/rooms`)).json();
-  check('la sala aparece en /api/rooms', api.rooms.some((r) => r.name === 'Sala de Ines' && r.max === 4));
-  await click(Bp, '#bMulti'); await sleep(1200);
-  check('B: la lista muestra la sala', await waitFor(Bp, () => !!document.querySelector('.room'), 8000));
-  await shot(Bp, 'mp_02_B_list');
-  await click(Bp, '.room');
-  check('B: entra en la sala de espera', await waitFor(Bp, () => __av.UI.current === 'lobby', 15000));
-  check('A ve a 2 jugadores en la sala', await waitFor(A, () => document.querySelectorAll('.plist .pl').length === 2, 8000));
-  await sleep(500); await shot(A, 'mp_03_A_lobby2'); await shot(Bp, 'mp_04_B_lobby');
+  check('A: sala de espera visible', await waitFor(A, () => __av.UI.current === 'lobby', 8000));
+  const ipShown = await ev(A, () => document.getElementById('lCode').textContent);
+  check('A: la sala de espera muestra la IP del anfitrión', ipShown === '10.0.0.2', ipShown);
+  check('A: transporte LAN en uso, rol anfitrión', await ev(A, () => __av.game.net.kind === 'lan' && __av.game.net.role === 'host'));
+  await shot(A, 'v31_mp_desk_03_lobby_host');
+
+  // B busca en el Wi-Fi: la lista se rellena sola
+  await click(Bp, '#bMulti'); await click(Bp, '#bFind');
+  check('B: aparece la partida en la lista automática', await waitFor(Bp, () => !!document.querySelector('#fList .room'), 6000));
+  const roomTxt = await ev(Bp, () => document.querySelector('#fList .room').textContent);
+  check('B: la fila muestra nombre, jugadores 1/4, IP y UNIRSE', /Sala de Ines/.test(roomTxt) && /1\/4/.test(roomTxt) && /10\.0\.0\.2/.test(roomTxt) && /UNIRSE/.test(roomTxt), roomTxt);
+  await shot(Bp, 'v31_mp_desk_04_find');
+
+  // un tercer teléfono (móvil, 844x390): recorre los menús y se une por IP
+  const D = await newPage('mobile', 'D', browserB);
+  await hub.attach(D, '10.0.0.4'); await boot(D, 'mobile');
+  await ev(D, () => { document.getElementById('nm').value = 'Luz'; document.getElementById('nm').dispatchEvent(new Event('input')); });
+  await ev(D, () => document.getElementById('bMulti').click()); await sleep(400); await shot(D, 'v31_mp_mobile_01_menu');
+  await ev(D, () => document.getElementById('bHost').click()); await sleep(400); await shot(D, 'v31_mp_mobile_02_create');
+  await ev(D, () => document.querySelector('#create .btn:last-child').click());
+  await ev(D, () => document.getElementById('bFind').click());
+  check('D (móvil): la lista del Wi-Fi muestra la sala', await waitFor(D, () => !!document.querySelector('#fList .room'), 6000));
+  await sleep(300); await shot(D, 'v31_mp_mobile_03_find');
+  await ev(D, () => document.getElementById('bFindIp').click()); await sleep(300);
+  await ev(D, () => { document.getElementById('ipin').value = '10.0.0.9'; document.getElementById('bIpGo').click(); });
+  check('D: IP inexistente -> mensaje de error en español y se queda en la pantalla', await waitFor(D, () => /No se pudo conectar/.test(document.getElementById('ipStatus').textContent), 6000) && await ev(D, () => __av.UI.current === 'ipjoin'));
+  await shot(D, 'v31_mp_mobile_04_ip_error');
+  await ev(D, () => { document.getElementById('ipin').value = '10.0.0.2'; document.getElementById('bIpGo').click(); });
+  check('D: se une por IP escrita a mano', await waitFor(D, () => __av.UI.current === 'lobby', 8000));
+  check('A ve 2 jugadores (Luz entró por IP)', await waitFor(A, () => document.querySelectorAll('.plist .pl').length === 2, 6000));
+  await sleep(300); await shot(D, 'v31_mp_mobile_05_lobby_client');
+  await ev(D, () => document.getElementById('bLeave').click());
+  check('A ve salir a Luz', await waitFor(A, () => document.querySelectorAll('.plist .pl').length === 1, 6000));
+  await ev(D, () => document.getElementById('bNet').click()); await sleep(300); await shot(D, 'v31_mp_mobile_06_inet');
+  await ev(D, () => document.querySelector('#inet .btn:last-child').click());
+  await ev(D, () => document.getElementById('bNodeSrv').click()); await sleep(600); await shot(D, 'v31_mp_mobile_07_node');
+  await D.close();
+  await Bp.bringToFront();
+
+  await click(Bp, '#fList .room');
+  check('B: entra en la sala de espera pulsando la fila', await waitFor(Bp, () => __av.UI.current === 'lobby', 8000));
+  check('B: transporte LAN en uso, rol cliente', await ev(Bp, () => __av.game.net.kind === 'lan' && __av.game.net.role === 'client'));
+  check('A ve a 2 jugadores en la sala (Ines y Marco)', await waitFor(A, () => document.querySelectorAll('.plist .pl').length === 2, 8000));
+  check('B ve los 2 jugadores y el nombre de la sala', await waitFor(Bp, () => document.querySelectorAll('.plist .pl').length === 2 && /Sala de Ines/.test(document.querySelector('#lobby h2').textContent), 6000));
+  await sleep(500); await shot(A, 'v31_mp_desk_05_lobby_host2'); await shot(Bp, 'v31_mp_desk_06_lobby_client');
   await click(A, '#bStart');
   check('A y B empiezan la partida', (await waitFor(A, () => __av.game.phase === 'play', 8000)) && (await waitFor(Bp, () => __av.game.phase === 'play', 8000)));
   await ev(A, () => __av.forceActive(true)); await ev(Bp, () => __av.forceActive(true));
@@ -330,17 +368,41 @@ try {
   await shot(A, 'mp_10_A_kill');
   await sleep(4500);
   check('B reaparece tras unos segundos', await ev(Bp, () => !__av.game.P[__av.game.myId].dead));
-  await A.close(); await sleep(1500);
-  const gone = await (await fetch(`${BASE}/api/rooms`)).json();
-  check('al cerrar el anfitrión la sala deja de latir (se borra al caducar o al salir)', gone.rooms.length <= 1);
-  await Bp.close();
+  // el anfitrión se va (teléfono apagado / sale): el cliente ve el aviso y vuelve al menú
+  await sleep(300);
+  hub.dropNode(nA);
+  check('B: al irse el anfitrión aparece "Partida terminada"', await waitFor(Bp, () => getComputedStyle(document.getElementById('hostgone')).display !== 'none', 6000));
+  await sleep(300); await shot(Bp, 'v31_mp_desk_07_host_gone');
+  await ev(Bp, () => document.getElementById('bGone').click());
+  await A.close(); await Bp.close();
+
+  /* ---- camino opcional: servidor Node + PeerServer (escritorio / pruebas) ---- */
+  console.log('--- multijugador opcional vía servidor Node');
+  const A2 = await newPage('desk', 'A2'), B2 = await newPage('desk', 'B2', browserB);
+  await hub.attach(A2, '10.0.1.2'); await hub.attach(B2, '10.0.1.3');
+  await boot(A2, 'desk'); await boot(B2, 'desk');
+  await ev(A2, () => { document.getElementById('nm').value = 'Rosa'; document.getElementById('nm').dispatchEvent(new Event('input')); });
+  await click(A2, '#bMulti'); await click(A2, '#bNodeSrv');
+  check('Node: el servidor responde (mismo origen)', await waitFor(A2, () => /Conectado/.test(document.querySelector('#node .status').textContent), 8000));
+  await shot(A2, 'v31_mp_desk_08_node');
+  await click(A2, '#bNodeCreate'); await ev(A2, () => { document.getElementById('rname').value = 'Sala Node'; document.getElementById('rmax').value = '3'; });
+  await click(A2, '#bCreate');
+  check('Node: sala creada con código de 5 letras', await waitFor(A2, () => __av.UI.current === 'lobby' && /^[A-Z]{5}$/.test(document.getElementById('lCode').textContent), 12000));
+  const api = await (await fetch(`${BASE}/api/rooms`)).json();
+  check('Node: la sala aparece en /api/rooms', api.rooms.some((r) => r.name === 'Sala Node' && r.max === 3));
+  await click(B2, '#bMulti'); await click(B2, '#bNodeSrv');
+  check('Node: B ve la sala en la lista y entra', (await waitFor(B2, () => !!document.querySelector('#nList .room'), 8000)) && (await ev(B2, () => { document.querySelector('#nList .room').click(); return true; })) && (await waitFor(B2, () => __av.UI.current === 'lobby', 15000)));
+  check('Node: A ve a 2 jugadores', await waitFor(A2, () => document.querySelectorAll('.plist .pl').length === 2, 8000));
+  await A2.close(); await sleep(800);
+  check('Node: B recibe el cierre de la sala al irse el anfitrión', await waitFor(B2, () => __av.UI.current === 'multi' && /anfitrión/.test(document.getElementById('mStatus').textContent), 6000));
+  await B2.close();
 } catch (e) {
   console.error('ERROR en la prueba:', e);
   check('la prueba terminó sin excepciones', false, e.message);
 } finally {
   await browser.close().catch(() => {});
   if (browserB) await browserB.close().catch(() => {});
-  server.kill();
+  hub.stop(); server.kill();
 }
 const fails = results.filter((r) => !r.ok);
 const jsErr = errors.filter((e) => !/WebGL|GPU stall/.test(e));

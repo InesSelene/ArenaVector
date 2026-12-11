@@ -1,16 +1,22 @@
 {
   "name": "arena-vector-v3",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "private": true,
   "description": "Arena Vector v3: shooter de arena móvil y de escritorio (motor + juego)",
-  "workspaces": ["client", "server"],
-  "engines": { "node": ">=20" },
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "npm run dev -w client",
     "build": "npm run build -w client",
     "start": "npm start -w server",
     "test": "npm test -w server",
     "smoke": "node tools/smoke.mjs",
+    "test:lan": "bash plugins/lan/test/run.sh",
     "cap:sync": "npx cap sync android"
   },
   "devDependencies": {
@@ -18,5 +24,8 @@
     "@capacitor/cli": "8.6.3",
     "@capacitor/core": "8.6.3",
     "puppeteer-core": "25.18.1"
+  },
+  "dependencies": {
+    "arena-vector-lan": "file:plugins/lan"
   }
 }

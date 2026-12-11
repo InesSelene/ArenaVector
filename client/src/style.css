@@ -168,3 +168,20 @@ body.touch #gtip{top:calc(50% + 78px)}
   input,select{min-height:44px}
 }
 @media (max-width:760px){.card.cols{grid-template-columns:1fr}}
+
+/* ---- v3.1: menú multijugador por Wi-Fi ---- */
+.menu4{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.menu4 .btn{margin:0}
+.btn.big{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:64px;padding:8px 10px;text-align:center}
+.btn.big b{font:700 20px var(--f);letter-spacing:.05em}.btn.big small{font:500 12px var(--fb);letter-spacing:0;opacity:.8}
+.btn.dimbtn{font-size:15px;color:var(--dim)}
+.ipr{align-items:end}.ipr .btn{height:44px}
+.room{grid-template-columns:1fr auto auto;align-items:center}
+.room .pc{font:700 18px var(--f);color:var(--acc)}
+.room .go{font:700 14px var(--f);letter-spacing:.06em;color:#05202a;background:var(--acc);border-radius:6px;padding:4px 10px}
+.room:disabled .go{background:rgba(255,255,255,.2);color:var(--dim)}
+.room small{grid-column:1/-1}
+.bigcode.ip{font-size:34px;letter-spacing:.08em;padding:6px 0}
+#hostgone{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(5,10,14,.82);z-index:25}
+#fList:empty{display:none}
+@media (max-height:520px){.btn.big{min-height:54px}.btn.big b{font-size:18px}.bigcode.ip{font-size:28px}#multi .sub,#create .sub,#ipjoin .sub,#inet .sub,#node .sub{display:block;margin:0 0 6px;font-size:13px}.menu4+.status{min-height:16px;margin-top:4px}}

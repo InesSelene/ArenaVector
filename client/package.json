@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "babylonjs": "8.56.2",
-    "peerjs": "1.5.5"
+    "peerjs": "1.5.5",
+    "@capacitor/core": "8.6.3"
   },
   "devDependencies": {
     "vite": "7.3.8"
