@@ -1,0 +1,11 @@
+{
+  "name": "Arena Vector",
+  "short_name": "Arena Vector",
+  "lang": "es",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0c1218",
+  "theme_color": "#0c1218",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

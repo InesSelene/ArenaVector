@@ -1,0 +1,12 @@
+{
+  "appId": "com.inesselene.arenavector",
+  "appName": "Arena Vector",
+  "webDir": "client/dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

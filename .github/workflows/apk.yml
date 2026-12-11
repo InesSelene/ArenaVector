@@ -1,0 +1,61 @@
+name: APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Pruebas del servidor
+        run: npm test
+
+      - name: Compilar el cliente
+        run: npm run build
+
+      # El SDK de Android viene preinstalado en ubuntu-latest (ANDROID_HOME).
+      - name: Crear el proyecto Android
+        run: npx cap add android
+
+      - name: Sincronizar
+        run: npx cap sync android
+
+      - name: Android - HTTP en claro (servidor Node en la red local) y horizontal
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          grep -q usesCleartextTraffic "$MANIFEST" || sed -i 's/<application/<application android:usesCleartextTraffic="true"/' "$MANIFEST"
+          grep -q screenOrientation "$MANIFEST" || sed -i 's/<activity/<activity android:screenOrientation="sensorLandscape"/' "$MANIFEST"
+          grep -n "usesCleartextTraffic\|screenOrientation" "$MANIFEST"
+
+      - name: Compilar APK (debug)
+        run: cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+
+      - name: Publicar la release prueba-N
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk ArenaVector.apk
+          gh release create "prueba-${{ github.run_number }}" ArenaVector.apk \
+            --repo "${{ github.repository }}" \
+            --title "prueba-${{ github.run_number }}" \
+            --notes "APK de prueba generado automáticamente (commit ${{ github.sha }})."

@@ -1,0 +1,16 @@
+{
+  "name": "av3-server",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test test/rooms.test.js test/api.test.js"
+  },
+  "dependencies": {
+    "cors": "2.8.6",
+    "express": "4.22.3",
+    "peer": "1.0.2"
+  }
+}
