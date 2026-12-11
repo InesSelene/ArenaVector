@@ -5,9 +5,9 @@ export class Input {
   constructor(canvas, { touch = false } = {}) {
     this.canvas = canvas; this.touch = touch;
     this.enabled = false; this.locked = false;
-    this.sens = 1; this.invertY = false;
+    this.sens = 1; this.sensAds = 1; this.invertY = false;
     this.move = { x: 0, y: 0 };
-    this.held = { fire: false, aim: false, jump: false, use: false, scoreboard: false };
+    this.held = { fire: false, aim: false, jump: false, use: false, scoreboard: false, crouch: false };
     this.edges = {};
     this.fireEdge = false;
     this.keys = {};
@@ -22,15 +22,15 @@ export class Input {
   pressed(n) { const v = this.edges[n]; this.edges[n] = false; return !!v; }
   takeFireEdge() { const v = this.fireEdge; this.fireEdge = false; return v; }
   /** Devuelve [dyaw, dpitch] en radianes. adsMul reduce la sensibilidad al apuntar; friction = pegado a enemigo. */
-  takeLook(adsMul = 1, friction = 1) {
-    const m = 0.0022 * this.sens * adsMul, t = 0.0055 * this.sens * adsMul * friction;
+  takeLook(adsMul = 1, friction = 1, adsAmt = 0) {
+    const k = this.sens * adsMul * (1 + (this.sensAds - 1) * adsAmt), m = 0.0022 * k, t = 0.0055 * k * friction;
     const yaw = this.lookM.x * m + this.lookT.x * t;
     const pit = (this.lookM.y * m + this.lookT.y * t) * (this.invertY ? -1 : 1);
     this.lookM.x = this.lookM.y = this.lookT.x = this.lookT.y = 0;
     return [yaw, pit];
   }
   setEnabled(v) { this.enabled = v; if (!v) this.releaseAll(); }
-  releaseAll() { this.held.fire = this.held.aim = this.held.jump = this.held.use = false; this.keys = {}; this.move.x = this.move.y = 0; }
+  releaseAll() { this.held.fire = this.held.aim = this.held.jump = this.held.use = this.held.crouch = false; this.keys = {}; this.move.x = this.move.y = 0; }
   _act(n) { this.edges[n] = true; this.onAction && this.onAction(n); }
   requestLock() { if (this.touch) return; try { const r = this.canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) { /* nada */ } }
 
@@ -59,10 +59,12 @@ export class Input {
       else if (e.code === 'KeyQ') this._act('swap');
       else if (e.code === 'KeyG') this._act('grenade');
       else if (e.code === 'KeyV') this._act('melee');
+      if (e.code === 'KeyC') this.held.crouch = true;
       this._sync();
     });
     document.addEventListener('keyup', (e) => {
       this.keys[e.code] = false;
+      if (e.code === 'KeyC') this.held.crouch = false;
       if (e.code === 'Tab') this.held.scoreboard = false;
       this._sync();
     });
@@ -90,6 +92,7 @@ export class Input {
         else if (a === 'jump') this.held.jump = true;
         else if (a === 'use') { this.held.use = true; this._act('use'); }
         else if (a === 'aim') this.held.aim = !this.held.aim;
+        else if (a === 'crouch') this.held.crouch = !this.held.crouch;
         else if (a === 'board') this.held.scoreboard = !this.held.scoreboard;
         else if (a === 'pause') this._act('pause');
         else this._act(a);
@@ -115,7 +118,7 @@ export class Input {
     const up = (e) => {
       for (const b of root.querySelectorAll('.tb')) {
         if (b._pid === e.pointerId) {
-          if (b.dataset.a !== 'aim' || !this.held.aim) b.classList.remove('on');
+          const a0 = b.dataset.a; if (!((a0 === 'aim' && this.held.aim) || (a0 === 'crouch' && this.held.crouch))) b.classList.remove('on');
           b._pid = null;
           const a = b.dataset.a;
           if (a === 'fire') this.held.fire = false; else if (a === 'jump') this.held.jump = false; else if (a === 'use') this.held.use = false;

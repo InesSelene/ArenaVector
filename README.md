@@ -16,11 +16,23 @@ Todo el texto del juego está en español y el diseño (soldados, armas, mapa) e
 | Recargar | `R` |
 | **Recoger arma del suelo** | **Mantén `E`** cuando salga el aviso |
 | Cambiar de arma | `Q` o rueda del ratón |
+| Agacharse (mantener) | `C` |
 | Granada / golpe | `G` / `V` |
 | Marcador | `Tab` |
 | Pausa | `Esc` |
 
-**Móvil**: joystick a la izquierda, desliza a la derecha para mirar. Botones: FUEGO, SALTO, RECARGA, MIRA (alterna apuntar), ARMA (cambiar), GRANADA, GOLPE y **RECOGER** (aparece solo cuando estás sobre un arma del suelo).
+**Móvil**: joystick a la izquierda, desliza a la derecha para mirar. Los botones forman un arco alrededor de FUEGO: SALTO, RECARGA, MIRA (alterna apuntar), ARMA (cambiar), GRANADA, GOLPE, AGACHAR (alterna) y **RECOGER** (aparece solo cuando estás sobre un arma del suelo). Se puede mantener FUEGO y arrastrar el dedo para apuntar a la vez.
+
+**Ajustes útiles**: dificultad de los bots (Fácil/Normal/Difícil), sensibilidad al mirar y al apuntar con mira por separado, ayuda de puntería táctil (Off/Baja/Alta), disparo automático al apuntar a un enemigo (Off por defecto), botón de fuego también a la izquierda, tamaño de los botones (80–130 %) y vibración.
+
+### Disparo y HUD (v3.1)
+
+Cada arma tiene retroceso con patrón (sube y deriva en zigzag y se recupera); la dispersión crece con el fuego continuo, al moverte y en el aire, y baja al apuntar y agachado. La cadencia no depende de los FPS. Marcadores de impacto: azul = escudo, blanco = vida, rojo = cabeza, X grande = baja. Chispas, marcas en la pared (32), casquillos y fogonazo sin luces nuevas (emisivo + glow).
+HUD en rejilla fija: arriba centro marcador y tiempo · arriba izquierda escudo (barra segmentada) y vida · arriba derecha feed de bajas (máx. 4) · radar (abajo izquierda en escritorio; bajo las barras en móvil) · abajo derecha arma, munición, secundaria y granadas · centro retícula y avisos.
+
+### Bots (IA)
+
+Patrullan por un grafo de navegación (A*) que se valida contra la geometría al empezar (rampas, puente, bases, plataformas de salto), persiguen el último punto visto, buscan cobertura con el escudo < 30 %, esquivan y saltan, recogen armas mejores del suelo, lanzan granadas y reaccionan con retraso humano (0,25–0,5 s según dificultad). En partidas de red el anfitrión puede activar de 0 a 6 bots.
 
 ### Armas
 

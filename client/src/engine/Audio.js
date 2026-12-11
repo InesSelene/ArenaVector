@@ -37,6 +37,10 @@ export class GameAudio {
         }
         case 'boom': this.noise(0.7, 'lowpass', 700, 0.55 * vol, 0, 0.6, 80); this.tone(90, 30, 0.5, 'sawtooth', 0.25 * vol); break;
         case 'hit': this.tone(1500, 1100, 0.07, 'sine', 0.13 * vol); break;
+        case 'hitS': this.tone(2400, 3400, 0.07, 'sine', 0.12 * vol); this.tone(1200, 800, 0.1, 'triangle', 0.06 * vol, 0.02); break;
+        case 'hitF': this.noise(0.07, 'lowpass', 500, 0.22 * vol); this.tone(180, 110, 0.08, 'sine', 0.14 * vol); break;
+        case 'wall': this.noise(0.04, 'bandpass', 2600, 0.1 * vol, 0, 1.5); this.tone(900, 500, 0.04, 'square', 0.03 * vol); break;
+        case 'metal': this.noise(0.05, 'bandpass', 3800, 0.12 * vol, 0, 3); this.tone(2200, 1500, 0.09, 'triangle', 0.05 * vol); break;
         case 'head': this.tone(2200, 1700, 0.09, 'triangle', 0.16 * vol); break;
         case 'kill': this.tone(600, 900, 0.2, 'sine', 0.14 * vol); this.tone(900, 1400, 0.25, 'sine', 0.12 * vol, 0.09); break;
         case 'pick': this.tone(700, 1100, 0.1, 'sine', 0.12 * vol); this.tone(1100, 1500, 0.1, 'sine', 0.1 * vol, 0.07); break;

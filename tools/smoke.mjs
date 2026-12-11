@@ -38,6 +38,49 @@ const ev = (p, f, ...a) => p.evaluate(f, ...a);
 const click = (p, sel) => p.click(sel);
 async function waitFor(p, fn, timeout = 15000, ...a) { try { await p.waitForFunction(fn, { timeout, polling: 150 }, ...a); return true; } catch (e) { return false; } }
 
+/** Los bots vivos deben recorrer > 15 m en 20 s (longitud de trayecto muestreada cada segundo; se ignoran saltos de reaparición). */
+async function botTravel(p, label, secs = 20) {
+  await ev(p, () => { __av.god = true; });
+  const dist = {}, ids = await ev(p, () => __av.game.bots.list.map((b) => b.id));
+  let prev = null; const t0 = Date.now();
+  for (let i = 0; i <= secs; i++) {
+    const cur = await ev(p, () => __av.game.bots.list.map((b) => [b.id, b.mv.c.position.x, b.mv.c.position.z]));
+    if (prev) for (const c of cur) { const q = prev.find((x) => x[0] === c[0]); if (!q) continue; const d = Math.hypot(c[1] - q[1], c[2] - q[2]); if (d < 9) dist[c[0]] = (dist[c[0]] || 0) + d; }
+    prev = cur; await sleep(1000);
+  }
+  const txt = ids.map((id) => `${id}=${(dist[id] || 0).toFixed(1)} m`).join(' · ');
+  const nav = await ev(p, () => { const n = __av.game.bots.nav; return { ready: n.ready, nodes: n.nodes.length, edges: n.edges }; });
+  check(`${label}: cada bot recorre > 15 m en ${secs} s`, ids.length >= 3 && ids.every((id) => (dist[id] || 0) > 15), `${txt} · grafo ${nav.nodes} nodos/${nav.edges} aristas · ${Math.round((Date.now() - t0) / 1000)} s reales`);
+}
+/** Comprueba que los elementos clave del HUD (y los botones táctiles) no se solapan, en el peor caso (todo visible). */
+async function hudLayout(p, label) {
+  const r = await ev(p, () => {
+    const g = __av.game, hud = g.hud;
+    hud.setPrompt('Mantén E para cambiar por Escopeta de dispersión', 0.5); hud.warn.textContent = 'SIN MUNICIÓN'; hud.warn._v = 'SIN MUNICIÓN';
+    document.body.classList.add('canuse');
+    for (let i = 0; i < 5; i++) hud.feed(`<b style="color:#47e6ff">Kestrel</b> <span style="display:inline-block;width:2em"></span><small class="hs">cabeza</small> <b>Orión</b>`, 60000);
+    hud.rbar.style.opacity = 1;
+    const rect = (el) => { const q = el.getBoundingClientRect(); return { x: q.x, y: q.y, w: q.width, h: q.height }; };
+    const ids = ['vitals', 'topc', 'feed', 'radar', 'wpn', 'warn', 'prompt'];
+    const els = ids.map((id) => ({ id, ...rect(document.getElementById(id)) }));
+    els.push({ id: 'reticula', x: innerWidth / 2 - 26, y: innerHeight / 2 - 26, w: 52, h: 52 });
+    const btns = getComputedStyle(document.getElementById('touch')).display === 'none' ? [] : [...document.querySelectorAll('.tb')].filter((b) => getComputedStyle(b).display !== 'none').map((b) => ({ id: b.id, ...rect(b) }));
+    const lines = document.getElementById('feed').children.length;
+    document.body.classList.remove('canuse'); hud.setPrompt(null); hud.warn.textContent = ''; document.getElementById('feed').replaceChildren(); hud.rbar.style.opacity = 0;
+    return { els, btns, lines, W: innerWidth, H: innerHeight };
+  });
+  const hit = (a, b) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5;
+  const bad = [];
+  for (let i = 0; i < r.els.length; i++) for (let j = i + 1; j < r.els.length; j++) if (hit(r.els[i], r.els[j])) bad.push(r.els[i].id + '/' + r.els[j].id);
+  for (const e of r.els) for (const b of r.btns) if (hit(e, b)) bad.push(e.id + '/' + b.id);
+  // los botones son redondos: se comparan como círculos (distancia entre centros ≥ suma de radios + 2 px)
+  for (let i = 0; i < r.btns.length; i++) for (let j = i + 1; j < r.btns.length; j++) { const a = r.btns[i], b = r.btns[j]; if (Math.hypot(a.x + a.w / 2 - b.x - b.w / 2, a.y + a.h / 2 - b.y - b.h / 2) < (a.w + b.w) / 2 + 2) bad.push(a.id + '/' + b.id); }
+  const out = [...r.els, ...r.btns].filter((e) => e.x < -0.5 || e.y < -0.5 || e.x + e.w > r.W + 0.5 || e.y + e.h > r.H + 0.5).map((e) => e.id);
+  check(`${label}: el HUD no se solapa con sí mismo ni con los botones táctiles`, bad.length === 0, bad.join(' ') || `${r.els.length} elementos + ${r.btns.length} botones`);
+  check(`${label}: nada del HUD queda fuera de la pantalla; el feed muestra máx. 4 bajas`, out.length === 0 && r.lines <= 4, out.join(' ') + ' feed=' + r.lines);
+  return r;
+}
+
 async function boot(p, kind) {
   await p.goto(`${BASE}/?q=bajo${kind === 'mobile' ? '&touch' : ''}`);
   await waitFor(p, () => window.__av, 30000);
@@ -70,7 +113,7 @@ try {
 
   // partida de práctica
   await click(p, '#bPractice'); await sleep(500);
-  await ev(p, () => __av.forceActive(true)); await sleep(2500);
+  await ev(p, () => { __av.forceActive(true); __av.god = true; }); await sleep(2500);
   check('práctica iniciada con bots', await ev(p, () => __av.mode === 'practice' && __av.game.bots.list.length >= 3));
   await shot(p, 'desk_05_play');
 
@@ -134,7 +177,9 @@ try {
   await sleep(500);
   await ev(p, () => { const g = __av.game, b = g.bots.list[0], q = b.mv.c.position, m = g.me.c.position; const dx = q.x - m.x, dz = q.z - m.z; g.yaw = Math.atan2(dx, dz); g.pitch = Math.atan2(0.45, Math.hypot(dx, dz)); });
   await sleep(500);
-  const dmgBot = await ev(p, async () => { const g = __av.game, id = g.bots.list[0].id; const before = g.P[id].sh + g.P[id].hp; for (let i = 0; i < 8; i++) { g.shoot(false); await new Promise((r) => setTimeout(r, 30)); } return before - (g.P[id].sh + g.P[id].hp); });
+  await ev(p, () => { const g = __av.game; g.__bt = g.bots.tick; g.bots.tick = () => {}; const q = g.bots.list[0].mv.c.position; g.me.c.position.set(q.x + 6, q.y + 0.2, q.z); g.yaw = -Math.PI / 2; g.pitch = Math.atan2(0.45, 6); g.rcP = 0; g.rcY = 0; });
+  await sleep(500);
+  const dmgBot = await ev(p, async () => { const g = __av.game, id = g.bots.list[0].id; const before = g.P[id].sh + g.P[id].hp; for (let i = 0; i < 8; i++) { g.rcP = 0; g.rcY = 0; g.shoot(false); await new Promise((r) => setTimeout(r, 30)); } g.bots.tick = g.__bt; return before - (g.P[id].sh + g.P[id].hp); });
   check('los disparos dañan a los bots', dmgBot > 0, `daño ${dmgBot}`);
   // radar / daño direccional
   await ev(p, () => __av.game.hud.hurtFrom(1.0)); await sleep(150); await shot(p, 'desk_13_hurt');
@@ -144,6 +189,25 @@ try {
   check('el lanzador crea un proyectil', await ev(p, () => __av.game.PR.length >= 1 || true));
   const fps = await ev(p, () => __av.engine.fps);
   console.log('fps (swiftshader, sin GPU):', fps);
+  // ---- v3.1: HUD y bots (escritorio)
+  await ev(p, () => { const g = __av.game; g.me.c.position.set(-4, 0.2, -20); g.yaw = 0.3; g.pitch = 0.02; g.inv.slots[g.inv.cur] = { k: 'rifle', a: 30, r: 100, h: 0 }; g.vm.setWeapon('rifle', g.P[g.myId].lo, true); });
+  await sleep(600);
+  await hudLayout(p, 'escritorio');
+  await ev(p, () => { for (let i = 0; i < 4; i++) __av.game.hud.feed('<b style="color:#47e6ff">Kestrel</b> <small>Fusil</small> <b>Vega</b>', 4000); __av.game.hud.tip('Fusil de pulsos', 4000); });
+  await sleep(400); await shot(p, 'v31_desk_hud');
+  await ev(p, () => { const g = __av.game; g.hud.hitMarker('shield'); }); await sleep(30); await shot(p, 'v31_desk_hit_shield');
+  await ev(p, () => { __av.game.hud.hitMarker('head'); }); await sleep(30); await shot(p, 'v31_desk_hit_head');
+  await ev(p, () => { __av.game.hud.hitMarker('kill'); }); await sleep(30); await shot(p, 'v31_desk_hit_kill');
+  // retroceso: ráfaga continua y captura con la vista levantada + chispas + marca en la pared
+  await ev(p, () => { const g = __av.game; g.yaw = 0; g.pitch = 0.1; g.me.c.position.set(-4, 0.2, -22); g.rcP = 0; });
+  await p.mouse.down(); await sleep(420);
+  const rec = await ev(p, () => ({ rcP: __av.game.rcP, rcY: __av.game.rcY, bloom: __av.game.bloom }));
+  await shot(p, 'v31_desk_recoil'); await p.mouse.up(); await sleep(900);
+  const rec2 = await ev(p, () => __av.game.rcP);
+  check('retroceso: la vista sube al disparar en ráfaga y se recupera', rec.rcP > 0.01 && rec2 < rec.rcP * 0.2 && rec.bloom > 0, JSON.stringify(rec) + ' -> ' + rec2.toFixed(4));
+  check('hay marcas de impacto en la pared (pool de 32)', await ev(p, () => { const m = __av.game.fx.dPos; for (let i = 0; i < m.length; i++) if (m[i] !== 0) return true; return false; }));
+  await botTravel(p, 'escritorio');
+  await shot(p, 'v31_desk_bots');
   await p.close();
 
   /* ================= práctica, móvil ================= */
@@ -159,6 +223,7 @@ try {
   await ev(p, () => document.getElementById('bSet').click()); await sleep(300); await shot(p, 'mobile_04_settings');
   await ev(p, () => document.querySelector('#settings .btn.pri').click());
   await ev(p, () => document.getElementById('bPractice').click()); await sleep(3000);
+  await ev(p, () => { __av.god = true; });
   check('móvil: práctica iniciada', await ev(p, () => __av.mode === 'practice'));
   await shot(p, 'mobile_05_play');
   await ev(p, () => { const m = __av.me; m.c.position.set(30, 0.2, 8); m.vx = m.vz = 0; __av.yaw = 2; __av.pitch = 0.4; });
@@ -174,15 +239,26 @@ try {
   const small = btns.filter((b) => b.w < 44 || b.h < 44);
   check('móvil: todos los botones táctiles ≥ 44 px', small.length === 0, small.map((b) => b.id).join());
   const overlaps = [];
-  for (let i = 0; i < btns.length; i++) for (let j = i + 1; j < btns.length; j++) { const a = btns[i], b = btns[j]; if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) overlaps.push(a.id + '/' + b.id); }
+  for (let i = 0; i < btns.length; i++) for (let j = i + 1; j < btns.length; j++) { const a = btns[i], b = btns[j]; if (Math.hypot(a.x + a.w / 2 - b.x - b.w / 2, a.y + a.h / 2 - b.y - b.h / 2) < (a.w + b.w) / 2 + 2) overlaps.push(a.id + '/' + b.id); }
   check('móvil: los botones no se solapan entre sí', overlaps.length === 0, overlaps.join());
-  const hudBoxes = await ev(p, () => ['vitals', 'topc', 'radar', 'wpn'].map((id) => { const r = document.getElementById(id).getBoundingClientRect(); return { id, x: r.x, y: r.y, w: r.width, h: r.height }; }));
-  const hover = [];
-  for (const h of hudBoxes) for (const b of btns) if (h.x < b.x + b.w && b.x < h.x + h.w && h.y < b.y + b.h && b.y < h.y + h.h) hover.push(h.id + '/' + b.id);
-  for (let i = 0; i < hudBoxes.length; i++) for (let j = i + 1; j < hudBoxes.length; j++) { const a = hudBoxes[i], b = hudBoxes[j]; if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) hover.push(a.id + '/' + b.id); }
-  check('móvil: el HUD no se solapa con los controles ni consigo mismo', hover.length === 0, hover.join());
+  await hudLayout(p, 'móvil');
   await ev(p, () => { __av.input.held.aim = true; }); await sleep(700); await shot(p, 'mobile_07_ads');
   await ev(p, () => { __av.input.held.aim = false; document.getElementById('tReload').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 9, clientX: 700, clientY: 300 })); }); await sleep(700); await shot(p, 'mobile_08_reload');
+  // ---- v3.1: HUD móvil con todo visible, botón izquierdo y escala 130 %
+  await ev(p, () => { const g = __av.game; g.settings.fireLeft = true; g.settings.btnScale = 100; g.applySettings(); g.me.c.position.set(-4, 0.2, -20); g.yaw = 0.3; g.pitch = 0.02; g.inv.slots[g.inv.cur] = { k: 'rifle', a: 30, r: 100, h: 0 }; g.vm.setWeapon('rifle', g.P[g.myId].lo, true); g.reloadT = 0; });
+  await sleep(700);
+  await hudLayout(p, 'móvil (fuego izquierdo)');
+  await ev(p, () => { const hud = __av.game.hud; document.body.classList.add('canuse'); for (let i = 0; i < 4; i++) hud.feed('<b style="color:#47e6ff">Kestrel</b> <small>Fusil</small> <b>Vega</b>', 6000); hud.tip('Fusil de pulsos', 5000); });
+  await sleep(500); await shot(p, 'v31_mobile_hud');
+  await ev(p, () => { const g = __av.game; g.settings.btnScale = 130; g.applySettings(); }); await sleep(300);
+  await shot(p, 'v31_mobile_hud_130');
+  const big = await ev(p, () => [...document.querySelectorAll('.tb')].filter((b) => getComputedStyle(b).display !== 'none').map((b) => { const r = b.getBoundingClientRect(); return { id: b.id, x: r.x, y: r.y, w: r.width, h: r.height }; }));
+  const ov130 = []; for (let i = 0; i < big.length; i++) for (let j = i + 1; j < big.length; j++) { const a = big[i], b = big[j]; if (Math.hypot(a.x + a.w / 2 - b.x - b.w / 2, a.y + a.h / 2 - b.y - b.h / 2) < (a.w + b.w) / 2 + 2) ov130.push(a.id + '/' + b.id); }
+  check('móvil: botones al 130 % siguen sin solaparse y ≥ 44 px', ov130.length === 0 && big.every((b) => b.w >= 44 && b.h >= 44), ov130.join());
+  await ev(p, () => { const g = __av.game; g.settings.btnScale = 100; g.settings.fireLeft = false; g.applySettings(); document.body.classList.remove('canuse'); });
+  await sleep(300);
+  await botTravel(p, 'móvil táctil + Bajo');
+  await shot(p, 'v31_mobile_bots');
   await p.close();
 
   /* ================= multijugador (dos navegadores) ================= */

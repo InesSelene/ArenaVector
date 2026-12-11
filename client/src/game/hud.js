@@ -3,48 +3,40 @@ import { h, esc } from '../engine/UI.js';
 import { WEAPONS, iconURL } from './weapons.js';
 
 const SEG = 10;
-function arcPath(cx, cy, r, a0, a1) {
-  const p = (a) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
-  const [x0, y0] = p(a0), [x1, y1] = p(a1);
-  return `M${x0.toFixed(1)} ${y0.toFixed(1)}A${r} ${r} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
-}
-const NS = 'http://www.w3.org/2000/svg';
 const txt = (el, v) => { if (el._v !== v) { el._v = v; el.textContent = v; } };
 const sty = (el, k, v) => { const key = '_' + k; if (el[key] !== v) { el[key] = v; el.style[k] = v; } };
 
+/** HUD en rejilla fija (mismas zonas en escritorio y móvil; solo cambia la escala):
+ *  arriba-centro marcador+tiempo · arriba-izq escudo+vida · arriba-der feed de bajas · izq radar ·
+ *  abajo-der arma/munición/granadas · centro retícula, marcadores y avisos. */
 export class HUD {
   constructor(touch) {
     this.touch = touch;
     const root = (this.root = h('div', { id: 'hud' }));
-    // --- escudo/vida (arriba izquierda)
-    const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 88 88'); svg.setAttribute('class', 'shieldArc');
-    this.segs = [];
-    const span = (Math.PI * 2 * 250) / 360, a0 = (Math.PI * 2 * 145) / 360;
-    for (let i = 0; i < SEG; i++) {
-      const g = span / SEG, p = document.createElementNS(NS, 'path');
-      p.setAttribute('d', arcPath(44, 44, 36, a0 + i * g + 0.02, a0 + (i + 1) * g - 0.02)); p.setAttribute('class', 'seg');
-      svg.append(p); this.segs.push(p);
-    }
-    this.hpNum = h('b', { class: 'hpNum' }, '100');
-    this.shNum = h('small', {}, 'ESCUDO 100');
+    // --- arriba izquierda: escudo (barra segmentada grande) + vida (fina)
+    this.segs = []; const segBox = h('div', { class: 'shbar' });
+    for (let i = 0; i < SEG; i++) { const f = h('i'); this.segs.push(f); segBox.append(h('span', { class: 'seg' }, f)); }
+    this.shNum = h('b', {}, '100'); this.hpNum = h('b', {}, '100');
     this.hpBar = h('i'); this.hpBox = h('div', { class: 'hpBar' }, this.hpBar);
-    root.append(h('div', { id: 'vitals' }, h('div', { class: 'arcWrap' }, svg, this.hpNum), h('div', { class: 'vtxt' }, this.shNum, this.hpBox, h('small', {}, 'VIDA'))));
-    // --- marcador superior
-    this.score = h('div', { id: 'score' }); this.timer = h('b', { class: 'timer' }, '10:00');
+    root.append(h('div', { id: 'vitals', class: 'hp' }, segBox, this.hpBox, h('div', { class: 'vnum' }, h('span', {}, 'ESCUDO ', this.shNum), h('span', {}, 'VIDA ', this.hpNum))));
+    // --- arriba centro: marcador + tiempo
+    this.sMe = h('b', {}, '0'); this.sLead = h('b', {}, '0'); this.sLim = h('span', {}, '/15'); this.timer = h('b', { class: 'timer' }, '10:00');
+    this.leadN = h('span', { class: 'ln' }, '');
+    root.append(h('div', { id: 'topc', class: 'hp' }, h('span', { class: 'sc' }, 'TÚ ', this.sMe), h('span', { class: 'sc' }, 'LÍDER ', this.leadN, this.sLead, this.sLim), this.timer));
     this.radar = h('canvas', { id: 'radar', width: 120, height: 120 });
-    root.append(h('div', { id: 'topc' }, this.score, this.timer), this.radar);
+    root.append(this.radar);
     this.rctx = this.radar.getContext('2d');
-    // --- retícula
+    // --- centro
     this.xh = h('canvas', { id: 'xh', width: 112, height: 112 }); this.xctx = this.xh.getContext('2d');
     this.hitm = h('div', { id: 'hitm' }, h('i'), h('i'), h('i'), h('i')); this.killm = h('div', { id: 'killm' }, h('i'), h('i'));
     this.rbar = h('div', { id: 'rbar' }, h('i')); this.warn = h('div', { id: 'warn' });
     this.scope = h('div', { id: 'scope' });
     root.append(this.xh, this.hitm, this.killm, this.rbar, this.warn);
-    // --- arma
+    // --- abajo derecha: arma
     this.wicon = h('img', { class: 'wicon', alt: '' }); this.am = h('b', { class: 'am' }, '36'); this.rs = h('span', { class: 'rs' }, '/ 144');
     this.mag = h('i'); this.wname = h('small', { class: 'wname' }); this.w2 = h('div', { class: 'w2' }, h('img', { alt: '' }), h('span'));
     this.gren = h('div', { class: 'gren' });
-    root.append(h('div', { id: 'wpn' }, h('div', { class: 'row' }, this.wicon, h('div', { class: 'ammo' }, this.am, this.rs)), h('div', { class: 'magbar' }, this.mag), this.wname, this.w2, this.gren));
+    root.append(h('div', { id: 'wpn', class: 'hp' }, h('div', { class: 'row' }, this.wicon, h('div', { class: 'ammo' }, this.am, this.rs)), h('div', { class: 'magbar' }, this.mag), h('div', { class: 'row2w' }, this.wname, this.w2, this.gren)));
     // --- avisos
     this.prompt = h('div', { id: 'prompt' }, h('span'), h('div', { class: 'pbar' }, h('i')));
     this.center = h('div', { id: 'center' });
@@ -52,7 +44,7 @@ export class HUD {
     this.fps = h('div', { id: 'fps' }); this.board = h('div', { id: 'board' }); this.toastEl = h('div', { id: 'gtip' });
     root.prepend(this.scope, this.vig, this.dirs);
     root.append(this.prompt, this.center, this.feedEl, this.fps, this.board, this.toastEl);
-    this.arcs = []; this.lastXh = ''; this.radarT = 0; this.hitT = 0; this.killT = 0; this.hurtT = 0;
+    this.arcs = []; this.lastXh = ''; this.radarT = 0;
     this.W = null;
   }
   mount(parent) { parent.append(this.root); }
@@ -68,9 +60,14 @@ export class HUD {
     const ic = wkey && WEAPONS[wkey] ? `<img src="${iconURL(wkey)}" alt="" class="ficon">` : `<small>${esc(wname || '')}</small>`;
     this.feed(k ? `<b style="color:${k.color}">${esc(k.name)}</b> ${ic}${head ? '<small class="hs">cabeza</small>' : ''} <b style="color:${v.color}">${esc(v.name)}</b>` : `<b>${esc(v.name)}</b> cayó`);
   }
-  hitMarker(kill) {
-    const el = kill ? this.killm : this.hitm; el.classList.add('on'); clearTimeout(el._t);
-    el._t = setTimeout(() => el.classList.remove('on'), kill ? 380 : 110);
+  /** kind: 'shield' (azul) | 'health' (blanco) | 'head' (rojo) | 'kill'/true (X grande). */
+  hitMarker(kind) {
+    if (kind === true) kind = 'kill';
+    if (kind === false || kind == null) kind = 'health';
+    const kill = kind === 'kill', el = kill ? this.killm : this.hitm;
+    if (!kill) el.className = kind;
+    el.classList.add('on'); clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('on'), kill ? 450 : 130);
   }
   hurtFrom(angleWorld) {
     this.vig.style.opacity = 1; clearTimeout(this._vt); this._vt = setTimeout(() => (this.vig.style.opacity = 0), 160);
@@ -105,10 +102,10 @@ export class HUD {
   /** Estado por fotograma. */
   frame(dt, s) {
     const me = s.me; if (!me) return;
-    // vida/escudo
-    const on = Math.ceil(me.sh / (100 / SEG));
-    for (let i = 0; i < SEG; i++) { const c = i < on ? 'seg on' + (me.sh < 30 ? ' low' : '') : 'seg'; if (this.segs[i]._c !== c) { this.segs[i]._c = c; this.segs[i].setAttribute('class', c); } }
-    txt(this.hpNum, String(Math.ceil(me.hp))); txt(this.shNum, 'ESCUDO ' + Math.ceil(me.sh));
+    // escudo (segmentos con relleno parcial) y vida
+    for (let i = 0; i < SEG; i++) { const f = Math.max(0, Math.min(1, me.sh / (100 / SEG) - i)), w = Math.round(f * 100) + '%'; sty(this.segs[i], 'width', w); }
+    this.segs[0].parentNode.parentNode.classList.toggle('low', me.sh < 30);
+    txt(this.hpNum, String(Math.ceil(me.hp))); txt(this.shNum, String(Math.ceil(me.sh)));
     sty(this.hpBar, 'width', me.hp + '%'); this.hpBox.classList.toggle('low', me.hp < 35);
     // arma
     const sl = s.slot, W = s.W;
@@ -147,7 +144,7 @@ export class HUD {
     this.radarT -= dt;
     if (this.radarT <= 0) { this.radarT = 0.1; this.drawRadar(s); }
     // cabecera
-    txt(this.score, s.scoreText); txt(this.timer, s.timeText);
+    txt(this.sMe, String(s.myK)); txt(this.sLead, String(s.leadK)); txt(this.leadN, s.leadMe ? '' : s.leadName + ' '); txt(this.sLim, '/' + s.limit); txt(this.timer, s.timeText);
     if (s.fps != null) { sty(this.fps, 'display', 'block'); txt(this.fps, s.fps + ' FPS'); } else sty(this.fps, 'display', 'none');
     if (s.board) { sty(this.board, 'display', 'block'); this.drawBoard(s.players, s.myId); } else sty(this.board, 'display', 'none');
   }
@@ -174,12 +171,13 @@ export class HUD {
   }
 }
 
-/** Capa táctil: joystick flotante + botones (todos ≥44 px). */
+/** Capa táctil: joystick flotante + botones en arco alrededor de FUEGO (grupo escalable 80–130 %). */
 export function buildTouchLayer() {
   const b = (id, a, label, cls = '') => h('div', { class: 'tb ' + cls, id, 'data-a': a }, label);
   const joy = h('div', { id: 'joy' }, h('i')), hint = h('div', { id: 'joyHint' });
-  const layer = h('div', { id: 'touch' }, hint, joy,
+  const cluster = h('div', { id: 'tcl' },
     b('tFire', 'fire', 'FUEGO'), b('tJump', 'jump', 'SALTO'), b('tReload', 'reload', 'RECARGA'), b('tAim', 'aim', 'MIRA'), b('tSwap', 'swap', 'ARMA'),
-    b('tGren', 'grenade', 'GRANADA'), b('tMelee', 'melee', 'GOLPE'), b('tUse', 'use', 'RECOGER', 'use'), b('tBoard', 'board', '≡'), b('tPause', 'pause', 'II'));
+    b('tGren', 'grenade', 'GRANADA'), b('tMelee', 'melee', 'GOLPE'), b('tCrouch', 'crouch', 'AGACHAR'), b('tUse', 'use', 'RECOGER', 'use'));
+  const layer = h('div', { id: 'touch' }, hint, joy, cluster, b('tFireL', 'fire', 'FUEGO', 'fl'), b('tBoard', 'board', '≡'), b('tPause', 'pause', 'II'));
   return { layer, joy, knob: joy.firstChild, hint };
 }

@@ -59,7 +59,7 @@ export class ViewModel {
     B.Quaternion.FromUnitVectorsToRef(UP, d.scale(1 / Math.max(L, 1e-4)), this.armL.rotationQuaternion);
     this.armCap.scaling.y = Math.max(0.1, L - 0.05); this.armCap.position.y = L / 2;
   }
-  kick() { this.flashT = 0.045; this.flash.rotation.z = Math.random() * 3; this.flash.isVisible = true; }
+  kick() { this.flashT = 0.055; this.flash.rotation.z = Math.random() * 3; const k = 0.55 + Math.random() * 0.5; this.flash.scaling.set(k * 1.25, k, 1); this.flash.isVisible = true; }
   startMelee() { this.melee = 1; }
   /** s = {ads, speed, reload (0..1, 0 = no), recoil, hidden, dt} */
   update(dt, s) {

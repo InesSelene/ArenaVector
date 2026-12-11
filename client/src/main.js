@@ -23,11 +23,12 @@ const qs = new URLSearchParams(location.search);
 const TOUCH = qs.has('touch') || ((matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window) && !qs.has('desk'));
 if (TOUCH) document.body.classList.add('touch');
 
-const defaults = { q: TOUCH ? 'bajo' : 'alto', sens: 1, invertY: false, fov: 72, vol: 0.8, assist: true, fps: false, server: '', cloud: false, name: 'Soldado', lo: defaultLoadout() };
+const defaults = { q: TOUCH ? 'bajo' : 'alto', sens: 1, invertY: false, fov: 72, vol: 0.8, assist: 1, autofire: false, fireLeft: false, btnScale: 100, sensAds: 1, haptics: true, diff: 1, fps: false, server: '', cloud: false, name: 'Soldado', lo: defaultLoadout() };
 const settings = Object.assign({}, defaults, Storage.get('settings', {}));
 if (qs.get('q') && QUALITY[qs.get('q')]) settings.q = qs.get('q');
 if (!QUALITY[settings.q]) settings.q = defaults.q;
 settings.lo = sanitizeLoadout(settings.lo);
+if (typeof settings.assist === 'boolean') settings.assist = settings.assist ? 1 : 0;
 
 function boot() {
   const canvas = $('c');
@@ -62,6 +63,7 @@ function boot() {
     get P() { return game.P; }, get ENT() { return game.ENT; }, get me() { return game.me; }, get mode() { return game.mode; }, get code() { return game.net.code; },
     start: (m) => (m === 'practice' ? game.startPractice() : null),
     forceActive: (v = true) => { game.forceOn = v; input.locked = v; },
+    set god(v) { game.god = !!v; },
     set yaw(v) { game.yaw = v; }, set pitch(v) { game.pitch = v; },
   };
 }

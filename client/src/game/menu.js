@@ -42,16 +42,29 @@ export function initMenu(game, { touch, lobby, defaults }) {
   const check = (id, label, key) => h('label', { class: 'chk', for: id }, h('input', { type: 'checkbox', id, checked: !!S[key], onchange: (e) => { S[key] = e.target.checked; save(); game.applySettings(); } }), label);
   const qBox = h('div', { class: 'ch q' });
   for (const k of Object.keys(QUALITY)) qBox.append(h('button', { type: 'button', 'data-q': k, onclick: () => { if (S.q === k) return; S.q = k; save(); qRender(); UI.toast('Aplicando calidad…', 1500); setTimeout(() => location.reload(), 350); } }, QUALITY[k].label));
+  /** Selector de opciones numéricas (0,1,2…) guardado en ajustes. */
+  const choice = (key, labels) => {
+    const box = h('div', { class: 'ch', 'data-k': key }), paint = () => [...box.children].forEach((b, i) => b.setAttribute('aria-pressed', i === +S[key]));
+    labels.forEach((l, i) => box.append(h('button', { type: 'button', onclick: () => { S[key] = i; save(); paint(); game.applySettings(); } }, l)));
+    paint(); return box;
+  };
   const qRender = () => [...qBox.children].forEach((b) => b.setAttribute('aria-pressed', b.dataset.q === S.q));
   qRender();
   const settings = h('section', { id: 'settings' }, h('div', { class: 'card wide' },
     h('h2', {}, 'Ajustes'),
     h('label', {}, 'Calidad gráfica (cambiarla reinicia la página)'), qBox,
     slider('sSens', 'Sensibilidad al mirar', 0.4, 2.5, 0.05, 'sens', (v) => v.toFixed(2) + '×'),
+    slider('sSensAds', 'Sensibilidad al apuntar con mira', 0.3, 2, 0.05, 'sensAds', (v) => v.toFixed(2) + '×'),
     slider('sFov', 'Campo de visión', 60, 100, 1, 'fov', (v) => v + '°'),
     slider('sVol', 'Volumen', 0, 1, 0.05, 'vol', (v) => Math.round(v * 100) + '%'),
     check('sInv', 'Invertir eje Y', 'invertY'),
-    h('div', { class: 'mob' }, check('sAssist', 'Ayuda de puntería (táctil)', 'assist')),
+    h('label', {}, 'Dificultad de los bots'), choice('diff', ['Fácil', 'Normal', 'Difícil']),
+    h('div', { class: 'mob' },
+      h('label', {}, 'Ayuda de puntería (táctil)'), choice('assist', ['Off', 'Baja', 'Alta']),
+      check('sAuto', 'Disparo automático al apuntar a un enemigo', 'autofire'),
+      check('sFL', 'Botón de fuego también en el lado izquierdo', 'fireLeft'),
+      check('sHap', 'Vibración al disparar y acertar', 'haptics'),
+      slider('sBtn', 'Tamaño de los botones', 80, 130, 5, 'btnScale', (v) => v + '%')),
     check('sFps', 'Mostrar FPS', 'fps'),
     h('button', { class: 'btn pri', type: 'button', onclick: () => UI.show('main') }, 'VOLVER')));
   UI.register('settings', settings);
@@ -64,6 +77,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
   const rName = h('input', { id: 'rname', maxlength: 24, placeholder: 'Sala de ' + game.name, 'aria-label': 'Nombre de la sala' });
   const rMax = h('select', { id: 'rmax', 'aria-label': 'Máximo de jugadores' }, [2, 3, 4, 5, 6, 7, 8].map((n) => h('option', { value: n, selected: n === 8 }, n + ' jugadores')));
   const rKills = h('select', { id: 'rkills', 'aria-label': 'Límite de bajas' }, [5, 10, 15, 20, 30].map((n) => h('option', { value: n, selected: n === 15 }, 'Hasta ' + n + ' bajas')));
+  const rBots = h('select', { id: 'rbots', 'aria-label': 'Bots en la sala' }, [0, 1, 2, 3, 4, 5, 6].map((n) => h('option', { value: n }, n ? 'Bots en la sala: ' + n : 'Bots en la sala: 0')));
   const code = h('input', { id: 'code', maxlength: 5, placeholder: 'ABCDE', autocomplete: 'off', style: 'text-transform:uppercase', 'aria-label': 'Código de sala' });
   const mStatus = h('div', { class: 'status', role: 'status' });
 
@@ -110,7 +124,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
     if (!cloud.checked) { lobby.setBase(base()); if (!(await probe())) return; }
     game.audio.resume(); status(mStatus, 'Abriendo sala…');
     try {
-      const shown = await game.hostRoom({ name: rName.value.trim() || 'Sala de ' + game.name, max: +rMax.value, kills: +rKills.value, signal: signal(), useServer: !cloud.checked });
+      const shown = await game.hostRoom({ name: rName.value.trim() || 'Sala de ' + game.name, max: +rMax.value, kills: +rKills.value, bots: +rBots.value, signal: signal(), useServer: !cloud.checked });
       showLobby(shown); status(mStatus, '');
     } catch (e) { game.backToMenu(); status(mStatus, 'No se pudo crear la sala: ' + (e.type || e.message), true); }
   }
@@ -122,7 +136,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
       h('label', { class: 'chk', for: 'cloud' }, cloud, 'Nube de PeerJS (código), sin servidor Node'),
       h('div', { class: 'listHead' }, h('label', {}, 'Salas abiertas'), listInfo), list),
     h('div', { class: 'col' },
-      h('label', { for: 'rname' }, 'Crear sala'), rName, h('div', { class: 'two' }, rMax, rKills),
+      h('label', { for: 'rname' }, 'Crear sala'), rName, h('div', { class: 'two' }, rMax, rKills), rBots,
       h('button', { class: 'btn pri', id: 'bCreate', type: 'button', onclick: create }, 'CREAR SALA'),
       h('label', { for: 'code' }, 'Unirse con código'), h('div', { class: 'two' }, code, h('button', { class: 'btn nomt', id: 'bJoin', type: 'button', onclick: joinByCode }, 'UNIRSE')),
       mStatus, h('button', { class: 'btn', type: 'button', onclick: () => UI.show('main') }, 'VOLVER'))));
