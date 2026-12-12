@@ -1,6 +1,6 @@
-// Estación Kepler: arena, cielo, puntos de aparición y de armas.
-import { B } from '../engine/babylon.js';
-import { mat, C3 } from '../engine/Geometry.js';
+// Estación Kepler: arena, cielo, puntos de aparición y de armas (mapa original de la v3).
+import { B } from '../../engine/babylon.js';
+import { mat, C3 } from '../../engine/Geometry.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -20,7 +20,33 @@ export const PICKS = [
 export const PADS = [{ p: [22, 0, -17.6], v: [0, 15, -5] }, { p: [-22, 0, 17.6], v: [0, 15, 5] }];
 export const WAYPOINTS = [[-25, -25], [25, 25], [-25, 25], [25, -25], [0, -22], [0, 22], [-20, 0], [20, 0], [-40, 0], [40, 0], [-10, -30], [10, 30], [-44, -28], [44, 28], [8, -8], [-8, 8]];
 
-export function buildMap(scene, renderer, TX) {
+export const id = 'kepler', name = 'Estación Kepler', size = [100, 70];
+export const desc = 'La clásica: dos bases elevadas, puente central, torres con plataforma de salto.';
+export const ENV = { fog: [0.72, 0.7, 0.72], density: 0.0045, clear: [0.05, 0.07, 0.1], hemi: { i: 0.62, d: '#dfe8f2', g: [0.28, 0.26, 0.27] }, sun: { dir: [-0.55, -1, -0.3], i: 1.25, d: '#ffe6c8' }, fall: [0, 1, -30], showcase: [0, 3.6, 0], shot: [0, 0, -30, 0, 0.12] };
+export const PREVIEW = { shape: 'rect', bg: '#3a3f46', items: [['r', -50, -35, 100, 70, '#4a4f56'], ['r', -48, -11, 14, 22, '#8a7a4a'], ['r', 34, -11, 14, 22, '#8a7a4a'], ['r', -34, -1.5, 68, 3, '#6d7782'], ['c', 0, 0, 7.5, '#6d7782'], ['r', 19.5, -26.5, 5, 5, '#7f8a96'], ['r', -24.5, 21.5, 5, 5, '#7f8a96']] };
+/** Nodos a mano (suelo, rampas, puente, bases, torres); nav.js genera y valida las aristas por rayos. */
+export function navNodes() {
+  const N = [];
+  // rejilla de suelo
+  for (const x of [-44, -34, -22, -10, 0, 10, 22, 34, 44]) for (const z of [-30, -19, -8, 0, 8, 19, 30]) if (!(Math.abs(x) === 10 && Math.abs(z) === 30 && x * z < 0)) N.push([x, 0, z]); // (-10,30) y (10,-30) caen dentro de cajas
+  for (const s of [-1, 1]) {
+    // rampas centrales
+    N.push([0, 0, s * 19.5], [0, 1.8, s * 11.9], [0, 3.6, s * 6]);
+    // rampas de la base (dos por lado)
+    for (const z of [-8.75, 8.75]) N.push([s * 22.5, 0, z], [s * 29, 1.8, z], [s * 35.8, 3.6, z * 0.93]);
+    // puente
+    for (const x of [8.5, 14, 20.5, 27, 32]) N.push([s * x, 3.6, 0]);
+    // base elevada
+    N.push([s * 37, 3.6, 0], [s * 41, 3.6, 0], [s * 41, 3.6, -7.5], [s * 41, 3.6, 7.5], [s * 46, 3.6, 0], [s * 38, 3.6, -4.5], [s * 38, 3.6, 4.5]);
+    // torre (plataforma de salto): cima
+    N.push([s * 22, 5.5, -s * 24]);
+  }
+  // octágono central
+  N.push([5.6, 3.6, 0], [-5.6, 3.6, 0], [0, 3.6, 5.6], [0, 3.6, -5.6], [3.2, 3.6, 3.2], [-3.2, 3.6, 3.2], [3.2, 3.6, -3.2], [-3.2, 3.6, -3.2]);
+  return N;
+}
+
+export function build(scene, renderer, TX) {
   const q = renderer.q, shadows = renderer.shadows, LOW = !q.bump;
   const M = {
     floor: mat('mFloor', '#ffffff', { tx: TX.floor, spec: 0.12 }),
@@ -51,6 +77,7 @@ export function buildMap(scene, renderer, TX) {
   // ---------- nivel ----------
   
   const LV = {};
+  let tick = null;
   const add=(k,m)=>((LV[k]=LV[k]||[]).push(m),m);
   function blk(x,y,z,w,h,d,k='wall',ry=0){const T=4,u=(a,b)=>new B.Vector4(0,0,a/T,b/T);
     const b=MB.CreateBox('lv',{width:w,height:h,depth:d,faceUV:[u(w,h),u(w,h),u(d,h),u(d,h),u(w,d),u(w,d)]},scene);b.position.set(x,y+h/2,z);b.rotation.y=ry;return add(k,b)}
@@ -98,12 +125,12 @@ export function buildMap(scene, renderer, TX) {
     blk(0,3.6,-2.6,3.2,1.1,.6,'trim');blk(0,3.6,2.6,3.2,1.1,.6,'trim');
     blk(0,0,0,2.6,.7,2.6,'metal');
     const core=MB.CreateCylinder('core',{diameter:1.5,height:2.3,tessellation:12},scene);core.position.y=1.85;core.material=M.core;core.checkCollisions=true;core.metadata={level:1};
-    scene.onBeforeRenderObservable.add(()=>{const k=.6+Math.sin(performance.now()/400)*.25;M.core.emissiveColor.set(.21*k,.84*k,k)});
+    tick=()=>{const k=.6+Math.sin(performance.now()/400)*.25;M.core.emissiveColor.set(.21*k,.84*k,k)};
     for(const p of PADS){const d=MB.CreateCylinder('pad',{diameter:2.2,height:.12,tessellation:16},scene);d.position.set(p.p[0],.06,p.p[2]);d.material=M.pad;d.isPickable=false;
       const r=MB.CreateTorus('padR',{diameter:2.6,thickness:.08,tessellation:20},scene);r.position.set(p.p[0],.1,p.p[2]);r.material=M.pad;r.isPickable=false}
     for(const k in LV){const mesh=B.Mesh.MergeMeshes(LV[k],true,true);
       if(k.startsWith('d_')){mesh.material=M[k.slice(2)];mesh.isPickable=false;continue}
       mesh.material=M[k];mesh.checkCollisions=true;mesh.receiveShadows=true;mesh.metadata={level:1};shadows.addShadowCaster(mesh);mesh.freezeWorldMatrix()}
   }
-  return { M };
+  return { M, tick };
 }

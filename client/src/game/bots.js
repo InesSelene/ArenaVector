@@ -19,7 +19,10 @@ const rr = (a, b) => a + Math.random() * (b - a);
 const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
 export class Bots {
-  constructor(ctx) { this.ctx = ctx; this.list = []; this.P = {}; this.nav = new NavGraph(ctx.physics); this.navStarted = false; this.t = 0; }
+  constructor(ctx) { this.ctx = ctx; this.list = []; this.P = {}; this.nav = null; this.navStarted = false; this.t = 0; }
+  /** Cambia de mapa: descarta los bots y crea el grafo de navegación del nuevo (se construye al empezar la partida). */
+  setMap(def) { this.clear(); this.nav = new NavGraph(this.ctx.physics, def); this.navStarted = false; }
+  clear() { for (const b of this.list) b.mv.c.dispose(); this.list = []; }
   /** Construye (de forma incremental) el grafo de navegación. Llamar al empezar partida. */
   prepare() { if (!this.navStarted) { this.navStarted = true; this.nav.begin(); } }
   add(id, spawn) {
@@ -94,10 +97,10 @@ export class Bots {
     return -1;
   }
   /** Quita la componente que llevaría al bot a caer por un borde. */
-  safe(b, wx, wz) {
+  safe(b, wx, wz, dist = 0.9) {
     if (!(wx || wz) || !b.mv.ground) return [wx, wz];
     const p = b.mv.c.position, l = Math.hypot(wx, wz), ph = this.ctx.physics;
-    const o = new V3(p.x + (wx / l) * 0.9, p.y + 0.7, p.z + (wz / l) * 0.9), h = ph.scene.pickWithRay(new B.Ray(o, new V3(0, -1, 0), 2.4), (m) => m.metadata && m.metadata.level);
+    const o = new V3(p.x + (wx / l) * dist, p.y + 0.7, p.z + (wz / l) * dist), h = ph.scene.pickWithRay(new B.Ray(o, new V3(0, -1, 0), 2.4), (m) => m.metadata && m.metadata.level);
     if (h && h.hit && h.pickedPoint.y > p.y - 1.0) return [wx, wz];
     return [0, 0];
   }
@@ -183,7 +186,9 @@ export class Bots {
       b.grenCd = 1; if (Math.random() < 0.25) { this.grenade(b, tgt, td, eye); b.grenCd = 14 + Math.random() * 8; }
     }
     // mover (sin caerse de puentes en combate)
-    if (b.st === 'combat') [wx, wz] = this.safe(b, wx, wz);
+    const hazard = this.ctx.physics.killY > -10; // mapa con abismo (lava): nunca avanzar ni saltar hacia el vacío
+    if (b.st === 'combat' || hazard) [wx, wz] = this.safe(b, wx, wz, hazard ? 1.3 : 0.9);
+    if (hazard && jump && b.mv.ground) { const [sx, sz] = this.safe(b, b.mv.vx, b.mv.vz, 3.2); if (!(sx || sz) && (b.mv.vx || b.mv.vz)) jump = false; if (wx || wz) { const [qx, qz] = this.safe(b, wx, wz, 3.2); if (!(qx || qz)) jump = false; } }
     const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
     ph.step(b.mv, wx * spd, wz * spd, jump, dt, 1);
     // atascos: comparar con la posición de hace 0.6 s

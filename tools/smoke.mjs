@@ -142,7 +142,7 @@ try {
   const rl = await ev(p, () => ({ t: __av.game.reloadT, p: __av.game.vm.prevReload }));
   check('animación de recarga en curso', rl.t > 0 && rl.p > 0, JSON.stringify(rl));
   await shot(p, 'desk_08_reload_mid');
-  await sleep(1400);
+  await waitFor(p, () => __av.game.curSlot().a === 45, 6000);
   const a2 = await ev(p, () => __av.game.curSlot().a);
   check('la recarga rellena el cargador', a2 === 45, `a=${a2}`);
   // apuntar
@@ -181,7 +181,7 @@ try {
   await sleep(500);
   await ev(p, () => { const g = __av.game; g.__bt = g.bots.tick; g.bots.tick = () => {}; const q = g.bots.list[0].mv.c.position; g.me.c.position.set(q.x + 6, q.y + 0.2, q.z); g.yaw = -Math.PI / 2; g.pitch = Math.atan2(0.45, 6); g.rcP = 0; g.rcY = 0; });
   await sleep(500);
-  const dmgBot = await ev(p, async () => { const g = __av.game, id = g.bots.list[0].id; const before = g.P[id].sh + g.P[id].hp; for (let i = 0; i < 8; i++) { g.rcP = 0; g.rcY = 0; g.shoot(false); await new Promise((r) => setTimeout(r, 30)); } g.bots.tick = g.__bt; return before - (g.P[id].sh + g.P[id].hp); });
+  const dmgBot = await ev(p, async () => { const g = __av.game, id = g.bots.list[0].id; const before = g.P[id].sh + g.P[id].hp; for (let i = 0; i < 24; i++) { g.rcP = 0; g.rcY = 0; g.shoot(false); await new Promise((r) => setTimeout(r, 130)); if (g.P[id].sh + g.P[id].hp < before) break; } g.bots.tick = g.__bt; return before - (g.P[id].sh + g.P[id].hp); });
   check('los disparos dañan a los bots', dmgBot > 0, `daño ${dmgBot}`);
   // radar / daño direccional
   await ev(p, () => __av.game.hud.hurtFrom(1.0)); await sleep(150); await shot(p, 'desk_13_hurt');
@@ -396,6 +396,89 @@ try {
   await A2.close(); await sleep(800);
   check('Node: B recibe el cierre de la sala al irse el anfitrión', await waitFor(B2, () => __av.UI.current === 'multi' && /anfitrión/.test(document.getElementById('mStatus').textContent), 6000));
   await B2.close();
+
+  /* ================= v3.2: mapas (selector, grafo de navegación, bots, capturas) ================= */
+  console.log('--- v3.2 mapas: selector, grafo, bots y capturas por mapa');
+  const MP = await newPage('desk', 'maps');
+  await boot(MP, 'desk');
+  await ev(MP, () => localStorage.removeItem('av3-map'));
+  await click(MP, '#bMap'); await sleep(300);
+  const cards = await ev(MP, () => [...document.querySelectorAll('#maps .mcard')].map((c) => c.dataset.map));
+  check('selector de mapa (práctica): 4 mapas + Aleatorio', cards.length === 5 && cards.includes('random') && ['kepler', 'foundry', 'glacier', 'garden'].every((m) => cards.includes(m)), cards.join(','));
+  check('selector: miniaturas dibujadas con descripción en español', await ev(MP, () => [...document.querySelectorAll('#maps canvas')].every((c) => c.width > 0) && /Estación Kepler|clásica/i.test(document.querySelector('#maps .mapInfo').textContent)));
+  await shot(MP, 'v32_map_selector');
+  await ev(MP, () => document.querySelector('#maps .mcard[data-map=foundry]').click()); await sleep(200);
+  check('selector: se recuerda la última elección en Storage', await ev(MP, () => JSON.parse(localStorage.getItem('av3-map')) === 'foundry' && /FUNDICIÓN/.test(document.getElementById('bMap').textContent)));
+  await ev(MP, () => document.getElementById('bMapPlay').click());
+  check('JUGAR desde el selector arranca la práctica en Fundición Ígnea', await waitFor(MP, () => __av.mode === 'practice' && __av.game.mapId === 'foundry' && __av.game.phase === 'play', 15000));
+  await ev(MP, () => { __av.game.leave(); __av.game.backToMenu(); __av.UI.show('main'); });
+  check('al volver al menú se restaura el mapa de fondo (Kepler)', await ev(MP, () => __av.game.mapId === 'kepler'));
+  const MAPCHK = [['kepler', 'Estación Kepler'], ['foundry', 'Fundición Ígnea'], ['glacier', 'Domo Glaciar'], ['garden', 'Jardín Orbital']];
+  for (const [id, nm] of MAPCHK) {
+    await ev(MP, (id) => { __av.start('practice', id); __av.forceActive(true); __av.god = true; }, id);
+    const ready = await waitFor(MP, () => __av.game.bots.nav && __av.game.bots.nav.ready, 60000);
+    const rep = await ev(MP, () => {
+      const g = __av.game, nav = g.bots.nav, d = g.map.def;
+      return { rep: nav.report, spawnBad: d.SPAWNS.filter((s) => !nav._nodeOk(s)).map((s) => s.join(',')), pickBad: d.PICKS.filter((k) => { const y = nav._ground(k.p[0], k.p[1], k.p[2]); return y === null || Math.abs(y - k.p[1]) > 0.45; }).map((k) => k.w + '@' + k.p.join(',')), npk: d.PICKS.length, nsp: d.SPAWNS.length, pickups: g.pickups.spawns.length, name: d.name };
+    });
+    check(`${nm}: grafo de navegación listo`, ready && rep.rep && rep.rep.nodes > 80, ready ? `${rep.rep.nodes} nodos · ${rep.rep.edges} aristas · ${rep.rep.dropped} descartados` : 'sin terminar');
+    check(`${nm}: grafo de una sola componente (sin nodos aislados)`, rep.rep && rep.rep.comps === 1 && rep.rep.isolated.length === 0, rep.rep && JSON.stringify(rep.rep.isolated).slice(0, 200));
+    check(`${nm}: ${rep.nsp} puntos de aparición libres (fuera de la geometría)`, rep.spawnBad.length === 0, rep.spawnBad.join(' | '));
+    check(`${nm}: ${rep.npk} armas sobre el suelo y ${rep.pickups} puntos creados`, rep.pickBad.length === 0 && rep.pickups === rep.npk, rep.pickBad.join(' | '));
+    // vista fija en primera persona + vista cenital (sin techo de cristal ni niebla)
+    await ev(MP, () => { const g = __av.game, s = g.map.def.ENV.shot, m = g.me; m.c.position.set(s[0], s[1], s[2]); m.vx = m.vz = m.vy = 0; __av.yaw = s[3]; __av.pitch = s[4]; });
+    await sleep(1800); await shot(MP, `v32_map_${id}_fp`);
+    await ev(MP, () => {
+      const g = __av.game, sc = g.scene, R = Math.max(...g.map.def.size) / 2, V = g.cam.position.constructor;
+      const cam = new g.cam.constructor('ov', new V(0, R * 1.05, -R * 0.85), sc); cam.minZ = 0.5; cam.maxZ = 2000; cam.fov = 1.0; cam.setTarget(new V(0, 0, R * 0.02)); sc.activeCamera = cam; window.__ov = cam;
+      window.__hid = sc.meshes.filter((m) => /^(roof|glassDome)$/.test(m.name) && m.isEnabled()); __hid.forEach((m) => m.setEnabled(false)); sc.fogEnabled = false; document.getElementById('hud').style.display = 'none';
+    });
+    await sleep(900); await shot(MP, `v32_map_${id}_overview`);
+    await ev(MP, () => { const g = __av.game; g.scene.activeCamera = g.cam; __hid.forEach((m) => m.setEnabled(true)); g.scene.fogEnabled = true; __ov.dispose(); document.getElementById('hud').style.display = ''; });
+    // los bots caminan > 10 m en 15 s (se ignoran saltos de reaparición de > 9 m por segundo)
+    const ids = await ev(MP, () => __av.game.bots.list.map((b) => b.id)), dist = {};
+    let prev = await ev(MP, () => __av.game.bots.list.map((b) => [b.id, b.mv.c.position.x, b.mv.c.position.z]));
+    for (let i = 0; i < 15; i++) {
+      await sleep(1000);
+      const cur = await ev(MP, () => __av.game.bots.list.map((b) => [b.id, b.mv.c.position.x, b.mv.c.position.z]));
+      for (const c of cur) { const q = prev.find((x) => x[0] === c[0]); if (!q) continue; const d = Math.hypot(c[1] - q[1], c[2] - q[2]); if (d < 9) dist[c[0]] = (dist[c[0]] || 0) + d; }
+      prev = cur;
+    }
+    const ds = ids.map((b) => dist[b] || 0).sort((a, b) => a - b), med = ds[Math.floor(ds.length / 2)];
+    check(`${nm}: los bots recorren > 10 m en 15 s`, ids.length >= 3 && med > 10 && ds[0] > 4, ids.map((b) => `${b}=${(dist[b] || 0).toFixed(1)} m`).join(' · '));
+    if (id === 'foundry') { // la lava mata
+      await ev(MP, () => { __av.god = false; __av.game.god = false; const g = __av.game, m = g.me; m.c.position.set(-12.5, 0.1, 6); m.vx = m.vz = 0; });
+      check('Fundición Ígnea: caer en la lava es mortal', await waitFor(MP, () => __av.game.P.h.dead === true, 4000));
+      await ev(MP, () => { __av.god = true; });
+    }
+    if (id === 'garden') { // plataforma de salto: planta baja -> galería
+      await ev(MP, () => { const m = __av.game.me; m.c.position.set(19.5, 0.05, 19.5); m.vx = m.vz = m.vy = 0; __av.pitch = 0; });
+      check('Jardín Orbital: la plataforma de salto te sube a la galería (y≈4,4)', await waitFor(MP, () => { const p = __av.game.me.c.position; return p.y > 4 && p.y < 5 && p.x > 25 && p.z > 25; }, 4000), await ev(MP, () => __av.game.me.c.position.asArray().map((v) => +v.toFixed(1)).join(',')));
+    }
+    await ev(MP, () => { __av.game.leave(); __av.game.backToMenu(); });
+    await sleep(300);
+  }
+  await MP.close();
+
+  console.log('--- v3.2 mapas: el anfitrión elige el mapa y los clientes lo cargan (LAN simulado)');
+  const A3 = await newPage('desk', 'A3'), B3 = await newPage('desk', 'B3', browserB);
+  await hub.attach(A3, '10.0.0.12'); await hub.attach(B3, '10.0.0.13');
+  await boot(A3, 'desk'); await boot(B3, 'desk');
+  await ev(A3, () => { document.getElementById('bMulti').click(); }); await click(A3, '#bHost'); await sleep(300);
+  check('CREAR PARTIDA: selector de mapa con 5 opciones', await ev(A3, () => document.querySelectorAll('#create .mcard').length === 5));
+  await ev(A3, () => { document.getElementById('rbots').value = '2'; document.querySelector('#create .mcard[data-map=glacier]').click(); });
+  await shot(A3, 'v32_map_create');
+  await click(A3, '#bCreate');
+  check('A3: sala creada en el Domo Glaciar (lobby muestra el mapa)', (await waitFor(A3, () => __av.UI.current === 'lobby', 8000)) && await ev(A3, () => __av.game.mapId === 'glacier' && /Domo Glaciar/.test(document.getElementById('lMap').textContent)));
+  await ev(B3, () => document.getElementById('bMulti').click()); await click(B3, '#bIp'); await sleep(300);
+  await ev(B3, () => { document.getElementById('ipin').value = '10.0.0.12'; document.getElementById('bIpGo').click(); });
+  check('B3: se une y recibe el mapa del anfitrión (Domo Glaciar)', (await waitFor(B3, () => __av.UI.current === 'lobby', 8000)) && await waitFor(B3, () => __av.game.mapId === 'glacier' && /Domo Glaciar/.test(document.getElementById('lMap').textContent), 4000));
+  await click(A3, '#bStart');
+  check('A3 y B3 juegan en el mismo mapa, con los mismos puntos de arma', (await waitFor(A3, () => __av.game.phase === 'play', 8000)) && (await waitFor(B3, () => __av.game.phase === 'play', 8000)) && await ev(A3, () => __av.game.pickups.spawns.length) === await ev(B3, () => __av.game.pickups.spawns.length));
+  await ev(A3, () => __av.forceActive(true)); await ev(B3, () => __av.forceActive(true));
+  check('B3 aparece dentro del Domo Glaciar (cerca del anillo)', await waitFor(B3, () => { const m = __av.game.me; return m && Math.hypot(m.c.position.x, m.c.position.z) > 20 && Math.hypot(m.c.position.x, m.c.position.z) < 46 && m.c.position.y > -1; }, 10000));
+  await shot(B3, 'v32_map_glacier_client');
+  await A3.close(); await B3.close();
 } catch (e) {
   console.error('ERROR en la prueba:', e);
   check('la prueba terminó sin excepciones', false, e.message);

@@ -3,22 +3,66 @@ import { h, UI, esc } from '../engine/UI.js';
 import { Storage } from '../engine/Storage.js';
 import { QUALITY } from '../engine/Renderer.js';
 import { Net, lanDiscover } from '../engine/Net.js';
+import { MAPS, MAP_IDS, getMap, isMapId, randomMapId } from './maps/index.js';
 
 export function initMenu(game, { touch, lobby, defaults }) {
   const S = game.settings, save = () => Storage.set('settings', S);
   const status = (el, msg, bad) => { el.textContent = msg; el.classList.toggle('bad', !!bad); };
 
+
+  /* ---------- selector de mapa (práctica y crear partida) ---------- */
+  const css = document.createElement('style');
+  css.textContent = `.mapPick{display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:8px;margin:6px 0}
+.mapPick.cmp{grid-template-columns:repeat(auto-fit,minmax(60px,1fr));gap:6px}
+.mcard{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 4px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.07);color:var(--ink);cursor:pointer;font:600 13px var(--f);line-height:1.1;min-height:44px}
+.mcard canvas{width:100%;max-width:84px;aspect-ratio:1;border-radius:6px;background:#0c1218}
+.mapPick.cmp .mcard{font-size:11px;padding:4px 2px}.mapPick.cmp .mcard canvas{max-width:56px}
+.mcard[aria-pressed=true]{background:rgba(71,230,255,.22);border-color:var(--acc);color:#fff}
+.mapInfo{min-height:2.7em;margin:2px 0 6px;font-size:13px}`;
+  document.head.append(css);
+  let mapSel = Storage.get('map', 'kepler'); if (mapSel !== 'random' && !isMapId(mapSel)) mapSel = 'kepler';
+  const pickers = [], mapLabels = [];
+  const mapName = (id) => (id === 'random' ? 'Aleatorio' : getMap(id).name);
+  /** Dibuja la vista superior de un mapa (formas aproximadas + puntos de aparición). */
+  function drawPreview(c, def) {
+    const s = c.width, g = c.getContext('2d'), P = def.PREVIEW, half = Math.max(def.size[0], def.size[1]) / 2, k = (s - 8) / (2 * half), X = (x) => s / 2 + x * k, Z = (z) => s / 2 + z * k;
+    g.fillStyle = '#0c1218'; g.fillRect(0, 0, s, s);
+    if (P.shape === 'round') { g.fillStyle = P.bg; g.beginPath(); g.arc(s / 2, s / 2, half * k + 2, 0, 7); g.fill(); } else { g.fillStyle = P.bg; g.fillRect(X(-def.size[0] / 2) - 2, Z(-def.size[1] / 2) - 2, def.size[0] * k + 4, def.size[1] * k + 4); }
+    for (const it of P.items) { g.fillStyle = it[it.length - 1]; if (it[0] === 'r') g.fillRect(X(it[1]), Z(it[2]), it[3] * k, it[4] * k); else { g.beginPath(); g.arc(X(it[1]), Z(it[2]), it[3] * k, 0, 7); g.fill(); } }
+    g.fillStyle = '#ffffff'; for (const p of def.SPAWNS) { g.beginPath(); g.arc(X(p[0]), Z(p[2]), 1.6, 0, 7); g.fill(); }
+  }
+  function drawRandom(c) { const g = c.getContext('2d'), s = c.width; g.fillStyle = '#16212b'; g.fillRect(0, 0, s, s); g.fillStyle = '#47e6ff'; g.font = `700 ${s * 0.6}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('?', s / 2, s / 2 + 2); }
+  function setMapSel(id) { mapSel = id; Storage.set('map', id); pickers.forEach((p) => p.paint()); mapLabels.forEach((f) => f()); }
+  function mapPicker(compact) {
+    const root = h('div', { class: 'mapPick' + (compact ? ' cmp' : ''), role: 'group', 'aria-label': 'Mapa' }), info = h('p', { class: 'sub mapInfo' }), cards = {};
+    for (const id of [...MAP_IDS, 'random']) {
+      const cv = h('canvas', { width: 84, height: 84 });
+      if (id === 'random') drawRandom(cv); else drawPreview(cv, MAPS[id]);
+      cards[id] = h('button', { type: 'button', class: 'mcard', 'data-map': id, onclick: () => setMapSel(id) }, cv, h('span', {}, mapName(id)));
+      root.append(cards[id]);
+    }
+    const paint = () => { for (const id in cards) cards[id].setAttribute('aria-pressed', id === mapSel); info.textContent = mapSel === 'random' ? 'Aleatorio: se elige un mapa al empezar la partida.' : getMap(mapSel).desc + ' (' + getMap(mapSel).size.join('×') + ' m)'; };
+    pickers.push({ paint }); paint();
+    return h('div', {}, root, info);
+  }
+  const pickMap = () => (mapSel === 'random' ? randomMapId() : mapSel);
+
   /* ---------- principal ---------- */
   const nm = h('input', { id: 'nm', maxlength: 14, value: game.name, 'aria-label': 'Tu nombre', oninput: () => { game.name = nm.value.trim().slice(0, 14) || 'Soldado'; S.name = game.name; save(); } });
+  const bMapTxt = h('span', {}, ''); mapLabels.push(() => { bMapTxt.textContent = 'MAPA: ' + mapName(mapSel).toUpperCase(); }); mapLabels[0]();
   const main = h('section', { id: 'main' }, h('div', { class: 'card' },
     h('h1', {}, 'Arena Vector'), h('p', { class: 'sub' }, 'Estación Kepler · shooter de arena para 2 a 8 jugadores, en el móvil o en el ordenador.'),
     h('label', { for: 'nm' }, 'Tu nombre'), nm,
-    h('button', { class: 'btn pri', id: 'bPractice', type: 'button', onclick: () => { game.audio.resume(); game.startPractice(); } }, 'JUGAR PRÁCTICA'),
+    h('div', { class: 'two' }, h('button', { class: 'btn pri', id: 'bPractice', type: 'button', onclick: () => { game.audio.resume(); game.startPractice(pickMap()); } }, 'JUGAR PRÁCTICA'),
+      h('button', { class: 'btn', id: 'bMap', type: 'button', onclick: () => UI.show('maps') }, bMapTxt)),
     h('button', { class: 'btn', id: 'bMulti', type: 'button', onclick: () => { status(mStatus, ''); UI.show('multi'); } }, 'MULTIJUGADOR'),
     h('div', { class: 'two' }, h('button', { class: 'btn', id: 'bCust', type: 'button', onclick: () => open('customize') }, 'PERSONALIZAR'), h('button', { class: 'btn', id: 'bSet', type: 'button', onclick: () => UI.show('settings') }, 'AJUSTES')),
     h('div', { class: 'keys desk' }, h('kbd', {}, 'WASD'), ' moverse · ', h('kbd', {}, 'Espacio'), ' saltar · ', h('kbd', {}, 'Clic'), ' disparar · ', h('kbd', {}, 'Clic der.'), ' apuntar · ', h('kbd', {}, 'R'), ' recargar · ', h('kbd', {}, 'E'), ' recoger arma · ', h('kbd', {}, 'Q'), ' cambiar · ', h('kbd', {}, 'G'), ' granada · ', h('kbd', {}, 'V'), ' golpe · ', h('kbd', {}, 'Tab'), ' marcador'),
     h('div', { class: 'keys mob' }, 'Joystick a la izquierda, desliza a la derecha para mirar. Pulsa RECOGER cuando estés sobre un arma en el suelo.')));
   UI.register('main', main);
+  const mapsEl = h('section', { id: 'maps' }, h('div', { class: 'card wide' }, h('h2', {}, 'Elegir mapa'), mapPicker(false),
+    h('div', { class: 'two' }, h('button', { class: 'btn pri', id: 'bMapPlay', type: 'button', onclick: () => { game.audio.resume(); game.startPractice(pickMap()); } }, 'JUGAR PRÁCTICA'), h('button', { class: 'btn', id: 'bMapBack', type: 'button', onclick: () => UI.show('main') }, 'VOLVER'))));
+  UI.register('maps', mapsEl);
 
   function open(name) {
     game.spin = name === 'customize' ? 0 : 0.25;
@@ -116,13 +160,13 @@ export function initMenu(game, { touch, lobby, defaults }) {
     if (kind === 'node') { lobby.setBase(nodeBase()); if (!(await nodeProbe())) return status(cStatus, 'No hay conexión con el servidor Node.', true); signal = lobby.parts(); }
     game.audio.resume(); status(cStatus, 'Abriendo la partida…'); bCreate.disabled = true;
     try {
-      const info = await game.hostRoom({ kind, name: rName.value.trim() || 'Sala de ' + game.name, max: +rMax.value, kills: +rKills.value, bots: +rBots.value, signal });
+      const info = await game.hostRoom({ kind, name: rName.value.trim() || 'Sala de ' + game.name, max: +rMax.value, kills: +rKills.value, bots: +rBots.value, map: pickMap(), signal });
       showLobby(info); status(cStatus, '');
     } catch (e) { game.backToMenu(); status(cStatus, 'No se pudo crear la partida: ' + (e.message || e.type || e), true); }
     bCreate.disabled = false;
   }
   const createEl = h('section', { id: 'create' }, h('div', { class: 'card wide cols' },
-    h('div', { class: 'col' }, cTitle, cHelp, cStatus),
+    h('div', { class: 'col' }, cTitle, cHelp, h('label', {}, 'Mapa'), mapPicker(true), cStatus),
     h('div', { class: 'col' }, h('label', { for: 'rname' }, 'Nombre de la partida'), rName, h('div', { class: 'two' }, rMax, rKills), rBots, bCreate,
       h('button', { class: 'btn', type: 'button', onclick: () => { UI.show(createBack); } }, 'VOLVER'))));
   UI.register('create', createEl);
@@ -268,9 +312,9 @@ export function initMenu(game, { touch, lobby, defaults }) {
   const refresh = nodeRefresh, probe = nodeProbe;
 
   /* ---------- sala de espera ---------- */
-  const lTitle = h('h2', {}, 'Sala'), lLabel = h('label', {}), lCode = h('div', { class: 'bigcode', id: 'lCode' }), lList = h('div', { class: 'plist' }), lNote = h('div', { class: 'status', id: 'lNote' }), lMore = h('small', { class: 'dim', id: 'lMore' });
+  const lTitle = h('h2', {}, 'Sala'), lLabel = h('label', {}), lCode = h('div', { class: 'bigcode', id: 'lCode' }), lMap = h('div', { class: 'status', id: 'lMap' }), lList = h('div', { class: 'plist' }), lNote = h('div', { class: 'status', id: 'lNote' }), lMore = h('small', { class: 'dim', id: 'lMore' });
   const bStart = h('button', { class: 'btn pri', id: 'bStart', type: 'button', onclick: () => game.startHosted() }, 'EMPEZAR');
-  const lobbyEl = h('section', { id: 'lobby' }, h('div', { class: 'card wide' }, lTitle, lLabel, lCode, lMore, h('label', {}, 'Jugadores'), lList, lNote, bStart,
+  const lobbyEl = h('section', { id: 'lobby' }, h('div', { class: 'card wide' }, lTitle, lLabel, lCode, lMore, lMap, h('label', {}, 'Jugadores'), lList, lNote, bStart,
     h('button', { class: 'btn', id: 'bLeave', type: 'button', onclick: () => { game.backToMenu(); UI.show('multi'); } }, 'SALIR')));
   UI.register('lobby', lobbyEl);
   function showLobby(info) {
@@ -283,6 +327,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
       const others = host && info && info.ips ? info.ips.slice(1) : [];
       lMore.textContent = host ? (others.length ? 'Otras direcciones: ' + others.join(' · ') : '') : '';
     } else { lLabel.textContent = 'Código de sala'; lCode.textContent = game.net.code || ''; lCode.classList.remove('ip'); lMore.textContent = ''; }
+    lMap.textContent = 'Mapa: ' + getMap(game.mapId).name;
     bStart.style.display = host ? 'block' : 'none';
     lNote.textContent = host ? (kind === 'lan' ? 'Los demás pulsan BUSCAR PARTIDAS EN MI WI-FI. Cuando estéis todos, pulsa EMPEZAR (también se puede entrar con la partida en curso).' : 'Cuando estéis todos, pulsa EMPEZAR. También se puede entrar con la partida en curso.') : 'Esperando a que el anfitrión empiece…';
     drawRoster(Object.values(game.P)); UI.show('lobby');

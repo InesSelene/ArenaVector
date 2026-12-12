@@ -1,8 +1,25 @@
 // HUD: escudo en arco segmentado, vida, arma y munición, retícula por arma, radar, indicadores de daño, feed, marcador.
 import { h, esc } from '../engine/UI.js';
-import { WEAPONS, iconURL } from './weapons.js';
+import { WEAPONS, iconURL, reticleColor } from './weapons.js';
+import { aimState } from './viewmodel.js';
 
 const SEG = 10;
+/** Superposición de miras de lente: rail = visor a pantalla completa (retícula con mil-dots, escala de distancia, tinte azul); lens = anillo de la mira 2x. */
+const SCOPE_SVG = (() => {
+  let d = '<svg viewBox="-100 -100 200 200" preserveAspectRatio="xMidYMid meet"><defs><radialGradient id="sg" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="scale(96)"><stop offset="0" stop-color="#2a6cff" stop-opacity="0"/><stop offset=".7" stop-color="#2a6cff" stop-opacity=".05"/><stop offset=".95" stop-color="#0a1230" stop-opacity=".4"/><stop offset="1" stop-color="#000" stop-opacity=".7"/></radialGradient></defs>';
+  d += '<circle class="tint" r="96" fill="url(#sg)"/><circle r="96" fill="none" stroke="#05080c" stroke-width="3"/><circle r="94.5" fill="none" stroke="rgba(120,170,255,.35)" stroke-width=".6"/>';
+  d += '<g class="reticle" stroke="#0b0f14" fill="#0b0f14" stroke-linecap="round">';
+  d += '<path d="M-96 0H-9M9 0H96M0 -96V-9M0 9V96" stroke-width=".5" opacity=".9"/><path d="M-96 0H-26M26 0H96M0 -96V-26M0 26V96" stroke-width=".9"/>';
+  d += '<path d="M-26 0H-9M9 0H26M0 26V9M0 -9V-26" stroke-width=".35"/>'; // trazos finos centrales
+  for (let i = 1; i <= 8; i++) { const p = i * 9 + 9; d += `<circle cx="${p}" r=".9" stroke="none"/><circle cx="${-p}" r=".9" stroke="none"/><circle cy="${p}" r=".9" stroke="none"/>`; if (i < 5) d += `<circle cy="${-p}" r=".9" stroke="none"/>`; }
+  d += '</g><g class="scale" fill="rgba(230,240,255,.75)" font-size="3.2" font-family="monospace" text-anchor="middle">';
+  d += '<path d="M-60 80H60" stroke="rgba(230,240,255,.5)" stroke-width=".4"/>';
+  for (let i = -6; i <= 6; i++) d += `<path d="M${i * 10} 80v${i % 2 ? 2 : 4}" stroke="rgba(230,240,255,.6)" stroke-width=".4"/>`;
+  for (const [x, t] of [[-40, '100'], [-20, '200'], [0, '300'], [20, '400'], [40, '500']]) d += `<text x="${x}" y="88">${t}</text>`;
+  d += '<text x="0" y="-84" fill="rgba(120,200,255,.8)">RIEL · 4×</text></g>';
+  d += '<g class="lensret" stroke="#ff5a4a" stroke-width=".7" fill="none" stroke-linecap="round"><path d="M-9 8L0 -2L9 8" stroke-width="1.1"/><circle r=".9" fill="#ff5a4a" stroke="none"/><path d="M-14 0H-6M6 0H14" stroke-width=".6"/></g>';
+  return d + '</svg>';
+})();
 const txt = (el, v) => { if (el._v !== v) { el._v = v; el.textContent = v; } };
 const sty = (el, k, v) => { const key = '_' + k; if (el[key] !== v) { el[key] = v; el.style[k] = v; } };
 
@@ -27,10 +44,10 @@ export class HUD {
     root.append(this.radar);
     this.rctx = this.radar.getContext('2d');
     // --- centro
-    this.xh = h('canvas', { id: 'xh', width: 112, height: 112 }); this.xctx = this.xh.getContext('2d');
+    this.xh = h('canvas', { id: 'xh', width: 168, height: 168 }); this.xctx = this.xh.getContext('2d');
     this.hitm = h('div', { id: 'hitm' }, h('i'), h('i'), h('i'), h('i')); this.killm = h('div', { id: 'killm' }, h('i'), h('i'));
     this.rbar = h('div', { id: 'rbar' }, h('i')); this.warn = h('div', { id: 'warn' });
-    this.scope = h('div', { id: 'scope' });
+    this.scope = h('div', { id: 'scope' }); this.scope.innerHTML = SCOPE_SVG; this.lastRc = 0; this.rcol = null;
     root.append(this.xh, this.hitm, this.killm, this.rbar, this.warn);
     // --- abajo derecha: arma
     this.wicon = h('img', { class: 'wicon', alt: '' }); this.am = h('b', { class: 'am' }, '36'); this.rs = h('span', { class: 'rs' }, '/ 144');
@@ -83,20 +100,24 @@ export class HUD {
     sty(this.prompt.lastChild.firstChild, 'width', Math.round(prog * 100) + '%');
   }
 
+  /** Retículas de fuego de cadera: línea nítida con contorno oscuro; gap = apertura (px). */
   drawReticle(type, gap, hide, col = '#ffffff') {
     const key = type + '|' + Math.round(gap) + '|' + hide + col;
     if (key === this.lastXh) return; this.lastXh = key;
-    const g = this.xctx, c = 56; g.clearRect(0, 0, 112, 112);
+    const g = this.xctx, c = 84; g.clearRect(0, 0, 168, 168);
     if (hide) return;
-    g.lineWidth = 2.4; g.strokeStyle = col; g.fillStyle = col; g.shadowColor = 'rgba(0,0,0,.9)'; g.shadowBlur = 3; g.lineCap = 'round';
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    const gp = Math.min(62, Math.max(7, gap));
+    // cada trazo se dibuja dos veces: contorno oscuro y color
+    const pass = (fn) => { g.strokeStyle = 'rgba(0,0,0,.75)'; g.fillStyle = 'rgba(0,0,0,.75)'; g.lineWidth = 5.4; fn(true); g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 2.6; fn(false); };
     const L = (a, b, x, y) => { g.beginPath(); g.moveTo(c + a, c + b); g.lineTo(c + x, c + y); g.stroke(); };
-    const gp = Math.min(46, Math.max(5, gap));
-    const dot = (r = 2) => { g.beginPath(); g.arc(c, c, r, 0, 7); g.fill(); };
-    if (type === 'circle') { g.beginPath(); g.arc(c, c, gp, 0, 7); g.stroke(); dot(); }
-    else if (type === 'cross') { L(-gp - 9, 0, -gp, 0); L(gp, 0, gp + 9, 0); L(0, -gp - 9, 0, -gp); L(0, gp, 0, gp + 9); }
-    else if (type === 'fork') { for (const s of [-1, 1]) { g.beginPath(); g.arc(c, c, gp, s > 0 ? -0.9 : Math.PI - 0.9, s > 0 ? 0.9 : Math.PI + 0.9); g.stroke(); } dot(1.6); }
-    else if (type === 'ring') { g.beginPath(); g.arc(c, c, 14, 0, 7); g.stroke(); L(-24, 0, -16, 0); L(16, 0, 24, 0); L(0, 16, 0, 24); dot(1.6); }
-    else { dot(2.4); const o = Math.min(40, gp + 4); L(-o - 6, 0, -o, 0); L(o, 0, o + 6, 0); L(0, o, 0, o + 6); }
+    const dot = (r, o) => { g.beginPath(); g.arc(c, c, r + (o ? 1.4 : 0), 0, 7); g.fill(); };
+    const T = 13; // largo de los trazos
+    if (type === 'circle') pass((o) => { g.beginPath(); g.arc(c, c, gp + 4, 0, 7); g.stroke(); dot(2.2, o); for (const a of [0, 1, 2, 3]) { const x = Math.cos(a * 1.5708), y = Math.sin(a * 1.5708); L(x * (gp + 4), y * (gp + 4), x * (gp + 12), y * (gp + 12)); } });
+    else if (type === 'cross') pass(() => { L(-gp - T, 0, -gp, 0); L(gp, 0, gp + T, 0); L(0, -gp - T, 0, -gp); L(0, gp, 0, gp + T); });
+    else if (type === 'fork') pass((o) => { for (const s of [-1, 1]) { g.beginPath(); g.arc(c, c, gp + 6, s > 0 ? -0.8 : Math.PI - 0.8, s > 0 ? 0.8 : Math.PI + 0.8); g.stroke(); } dot(2, o); });
+    else if (type === 'ring') pass((o) => { g.beginPath(); g.arc(c, c, 19, 0, 7); g.stroke(); L(-33, 0, -23, 0); L(23, 0, 33, 0); L(0, 23, 0, 33); L(0, -33, 0, -23); dot(2, o); });
+    else pass((o) => { dot(2.6, o); const q = Math.min(54, gp + 6); L(-q - T, 0, -q, 0); L(q, 0, q + T, 0); L(0, q, 0, q + T); });
   }
 
   /** Estado por fotograma. */
@@ -131,9 +152,18 @@ export class HUD {
       this.rbar.classList.toggle('hot', !!W.heat);
       // retícula
       const px = (s.spread * (s.vh / 2)) / Math.tan(s.fov / 2);
-      this.drawReticle(W.reticle, px, s.scoped || !s.alive);
-    }
-    sty(this.scope, 'display', s.scoped ? 'block' : 'none');
+      // en ADS el arma tiene su propia mira en el modelo 3D: se oculta la retícula del HUD
+      const ads = aimState.ads, adsHide = ads > 0.35 && !!aimState.optic;
+      this.lastRc -= dt;
+      if (this.lastRc <= 0) { this.lastRc = 0.5; this.rcol = reticleColor(); }
+      const base = this.rcol || '#ffffff';
+      this.drawReticle(W.reticle, px, s.scoped || adsHide || !s.alive, aimState.enemy ? '#ff4040' : base);
+      sty(this.xh, 'opacity', Math.max(0, 1 - ads * 3));
+      const lens = ads > 0.88 && !s.scoped && aimState.optic && aimState.optic.type === 'lens';
+      this.scope.className = s.scoped ? 'rail' : lens ? 'lens' : '';
+      sty(this.scope, 'display', s.scoped || lens ? 'block' : 'none');
+      sty(this.scope, 'opacity', s.scoped ? 1 : Math.min(1, (ads - 0.88) / 0.12));
+    } else sty(this.scope, 'display', 'none');
     // direcciones de daño
     for (let i = this.arcs.length - 1; i >= 0; i--) {
       const e = this.arcs[i]; e.life -= dt;

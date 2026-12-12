@@ -87,10 +87,10 @@ body.touch #hud{font-size:12.5px}
 /* radar: abajo izquierda en escritorio */
 #radar{position:absolute;left:var(--sl);bottom:var(--sb);width:7.5em;height:7.5em}
 /* centro */
-#xh{position:absolute;left:50%;top:50%;width:112px;height:112px;margin:-56px 0 0 -56px}
+#xh{position:absolute;left:50%;top:50%;width:168px;height:168px;margin:-84px 0 0 -84px}
 #hitm,#killm{position:absolute;left:50%;top:50%;width:0;height:0;opacity:0}
 #hitm.on,#killm.on{opacity:1}
-#hitm i{position:absolute;width:11px;height:3px;background:#fff;box-shadow:0 0 3px #000;left:-5px;top:-1px}
+#hitm i{position:absolute;width:13px;height:3.5px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.7),0 0 4px #000;left:-6px;top:-1.5px;border-radius:2px}
 #hitm.shield i{background:#4fb4ff;box-shadow:0 0 5px #1f7bd8}#hitm.head i{background:#ff3b3b;box-shadow:0 0 5px #a00;width:14px;height:4px;left:-7px}
 #hitm i:nth-child(1){transform:translate(-14px,-14px) rotate(45deg)}#hitm i:nth-child(2){transform:translate(14px,-14px) rotate(-45deg)}
 #hitm i:nth-child(3){transform:translate(-14px,14px) rotate(-45deg)}#hitm i:nth-child(4){transform:translate(14px,14px) rotate(45deg)}
@@ -104,8 +104,12 @@ body.touch #hud{font-size:12.5px}
 .pbar{height:.3em;border-radius:.2em;background:rgba(255,255,255,.2);overflow:hidden}.pbar i{display:block;height:100%;width:0;background:var(--warm)}
 #center{position:absolute;left:50%;top:24%;transform:translateX(-50%);font-size:1.9em;text-align:center;text-shadow:0 2px 8px #000;white-space:nowrap;letter-spacing:.04em}
 #gtip{position:absolute;left:50%;top:calc(50% + 100px);transform:translateX(-50%);font-size:1.1em;color:#bff3ff;opacity:0;transition:opacity .3s;white-space:nowrap}
-#scope{position:absolute;inset:0;display:none;background:radial-gradient(circle at 50% 50%,transparent 0 31vmin,rgba(0,0,0,.94) 32vmin)}
-#scope::after{content:"";position:absolute;left:50%;top:50%;width:62vmin;height:1px;margin-left:-31vmin;background:rgba(255,255,255,.35)}
+#scope{position:absolute;inset:0;display:none;pointer-events:none}
+#scope svg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:66vmin;height:66vmin}
+#scope.rail{background:radial-gradient(circle at 50% 50%,transparent 0 31.4vmin,rgba(0,0,0,.97) 31.9vmin)}
+#scope.lens{background:radial-gradient(circle at 50% 50%,transparent 0 24.6vmin,rgba(0,0,0,.5) 25.3vmin,rgba(0,0,0,.62) 100vmax)}
+#scope.lens svg{width:52vmin;height:52vmin}
+#scope.lens .reticle,#scope.lens .scale,#scope.rail .lensret{display:none}
 /* abajo derecha: arma */
 #wpn{position:absolute;right:var(--sr);bottom:var(--sb);display:flex;flex-direction:column;gap:.15em;text-align:right;min-width:13.5em;padding:.4em .7em}
 #wpn .row{display:flex;align-items:center;justify-content:flex-end;gap:.7em}

@@ -1,6 +1,6 @@
 // Soldado procedural personalizable + animaciones en tercera persona.
 import { B } from '../engine/babylon.js';
-import { bev, limb, mat, mergeChildren, casts, C3 } from '../engine/Geometry.js';
+import { bev, mat, mergeChildren, casts, C3 } from '../engine/Geometry.js';
 import { buildWeapon } from './weapons.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
@@ -41,10 +41,13 @@ export function drawEmblem(g, i, s, color) {
 let TX = null, S = {};
 export function initSoldier(scene, textures) {
   TX = textures;
-  S.suit = mat('sSuit', '#ffffff', { tx: TX.suit, spec: 0.05, pow: 16 });
+  // capa interior lisa (sin textura: la de tela era un damero que se veía en los brazos de primera persona)
+  S.suit = mat('sSuit', '#2b3037', { spec: 0.18, pow: 28 });
   S.dark = mat('sDark', '#363c44', { tx: TX.armor, spec: 0.45, pow: 60, bl: 0.4 });
+  S.glove = mat('sGlove', '#1d2126', { spec: 0.3, pow: 36 });
   S.scene = scene;
 }
+export const suitMat = () => S.suit, darkMat = () => S.dark, gloveMat = () => S.glove;
 export const teamMat = (hex) => mat('team' + hex, hex, { tx: TX.armor, spec: 0.6, pow: 80, bl: 0.5 });
 export const team2Mat = (hex) => mat('team2' + hex, C3(hex).scale(0.7).toHexString(), { tx: TX.armor, spec: 0.5, pow: 70, bl: 0.5 });
 const glowMat = (hex) => mat('glow' + hex, '#000000', { em: hex, noLight: true });
@@ -59,71 +62,95 @@ function emblemMat(i, hex) {
 export function buildSoldier(scene, lo, pid, wkey = 'rifle') {
   lo = sanitizeLoadout(lo);
   const root = new B.TransformNode('soldier' + pid, scene); root.scaling.setAll(0.94);
+  // materiales (máx. ~7 tras fusionar): capa interior, armadura oscura, color 1, color 2, luz/ribete, visor, emblema
   const A = teamMat(lo.c1), A2 = teamMat(lo.c2), D = S.dark, Su = S.suit, G = glowMat(lo.visor), Vz = visorMat(lo.visor);
   const P = (m, parent, x, y, z, mt, rx = 0, ry = 0, rz = 0, sc) => { m.parent = parent; m.position.set(x, y, z); m.rotation.set(rx, ry, rz); if (sc) m.scaling.set(...sc); m.material = mt; m.isPickable = false; return m; };
-  const tessel = casts() ? 14 : 8;
-  const Sp = (d, s = 14) => MB.CreateSphere('p', { diameter: d, segments: Math.min(s, tessel + 6) }, scene);
-  const Cp = (r, h) => MB.CreateCapsule('p', { radius: r, height: h, tessellation: 10, subdivisions: 1 }, scene);
-  const Cy = (d, h, t = 12) => MB.CreateCylinder('p', { diameter: d, height: h, tessellation: t }, scene);
+  const hq = casts(); // calidad media/alta: más teselación
+  const T = hq ? 14 : 8;
+  const Sp = (d, s = 12) => MB.CreateSphere('p', { diameter: d, segments: hq ? s : Math.max(5, Math.round(s * 0.55)) }, scene);
+  const Ty = (dt, db, h, t = T) => MB.CreateCylinder('p', { diameterTop: dt, diameterBottom: db, height: h, tessellation: t }, scene);
+  const Tr = (d, th, t = T + 4) => MB.CreateTorus('p', { diameter: d, thickness: th, tessellation: t }, scene);
   const J = (parent, x, y, z) => { const t = new B.TransformNode('j', scene); t.parent = parent; t.position.set(x, y, z); return t; };
   const hips = J(root, 0, 0.98, 0);
-  P(bev(0.38, 0.2, 0.26, 0.05), hips, 0, 0, 0, Su); P(bev(0.44, 0.07, 0.3, 0.02), hips, 0, 0.07, 0, D); P(bev(0.17, 0.17, 0.08, 0.05, 0.8), hips, 0, -0.03, 0.13, A);
-  for (const s of [-1, 1]) { P(bev(0.07, 0.25, 0.22, 0.03), hips, s * 0.22, -0.07, 0, A2, 0, 0, s * 0.14); P(Cy(0.07, 0.04), hips, s * 0.23, 0.07, 0.08, G, Math.PI / 2); }
-  P(bev(0.2, 0.16, 0.07, 0.04), hips, 0, -0.02, -0.14, A2);
+  // pelvis, cinturón con hebilla luminosa y bolsas
+  P(Ty(0.33, 0.36, 0.2), hips, 0, 0, 0, Su, 0, 0, 0, [1, 1, 0.78]);
+  P(Ty(0.41, 0.41, 0.07), hips, 0, 0.085, 0, D, 0, 0, 0, [1, 1, 0.8]); P(bev(0.09, 0.06, 0.03, 0.015), hips, 0, 0.085, 0.165, A); P(bev(0.05, 0.012, 0.012, 0.004), hips, 0, 0.085, 0.185, G);
+  P(bev(0.17, 0.15, 0.05, 0.04, 0.8), hips, 0, -0.06, 0.135, A);
+  for (const s of [-1, 1]) {
+    P(bev(0.07, 0.22, 0.2, 0.03), hips, s * 0.2, -0.06, 0, A, 0, 0, s * 0.12);
+    P(bev(0.09, 0.12, 0.07, 0.03), hips, s * 0.175, -0.01, 0.105, D, 0, s * 0.4); P(bev(0.095, 0.035, 0.078, 0.012), hips, s * 0.175, 0.045, 0.108, A2, 0, s * 0.4);
+    P(bev(0.1, 0.1, 0.06, 0.025), hips, s * 0.12, -0.0, -0.14, D, 0, -s * 0.3);
+  }
+  P(bev(0.2, 0.11, 0.06, 0.03), hips, 0, -0.01, -0.15, D); P(bev(0.2, 0.03, 0.066, 0.01), hips, 0, 0.045, -0.152, A2);
   const legs = [];
   for (const s of [-1, 1]) {
     const hip = J(hips, s * 0.115, -0.06, 0);
-    P(Cp(0.1, 0.48), hip, 0, -0.22, 0, Su); P(bev(0.19, 0.28, 0.1, 0.04, 0.85), hip, s * 0.005, -0.2, 0.075, A, 0.06); P(bev(0.06, 0.26, 0.17, 0.02), hip, s * 0.1, -0.2, 0, A2);
-    P(bev(0.12, 0.06, 0.06, 0.02), hip, s * 0.1, -0.12, 0.08, D);
+    P(Sp(0.17), hip, 0, 0, 0, Su); // articulación de la cadera
+    P(Ty(0.21, 0.165, 0.46), hip, 0, -0.23, 0, Su);
+    P(bev(0.17, 0.29, 0.09, 0.04, 0.8), hip, 0, -0.2, 0.075, A, 0.05); P(bev(0.05, 0.25, 0.16, 0.025), hip, s * 0.098, -0.2, 0, A2);
+    P(bev(0.13, 0.2, 0.05, 0.02), hip, 0, -0.2, -0.085, D); P(bev(0.012, 0.2, 0.01, 0.003), hip, 0, -0.2, 0.123, G, 0.05);
+    P(bev(0.08, 0.035, 0.06, 0.012), hip, s * 0.098, -0.07, 0.06, D);
     const knee = J(hip, 0, -0.44, 0);
-    P(bev(0.16, 0.14, 0.12, 0.05, 0.8), knee, 0, 0, 0.08, A2, -0.1);
-    P(Cp(0.09, 0.42), knee, 0, -0.21, 0, Su); P(bev(0.18, 0.32, 0.13, 0.05, 0.85), knee, 0, -0.19, 0.045, A, -0.05); P(bev(0.025, 0.17, 0.02, 0.008), knee, 0, -0.18, 0.115, G, -0.05);
-    P(bev(0.13, 0.2, 0.06, 0.03), knee, 0, -0.2, -0.08, A2);
-    P(bev(0.19, 0.14, 0.34, 0.05), knee, 0, -0.415, 0.05, D); P(bev(0.18, 0.08, 0.13, 0.035, 0.85), knee, 0, -0.37, 0.17, A); P(bev(0.2, 0.04, 0.36, 0.015), knee, 0, -0.47, 0.05, Su);
+    P(Sp(0.15), knee, 0, 0, 0, Su); P(Ty(0.17, 0.17, 0.05), knee, 0, 0, 0, D, 0, 0, Math.PI / 2, [1, 1, 1]); // rodilla visible
+    P(bev(0.15, 0.13, 0.1, 0.05, 0.8), knee, 0, 0, 0.07, A2, -0.1); P(bev(0.07, 0.02, 0.02, 0.006), knee, 0, 0.0, 0.125, G, -0.1);
+    P(Ty(0.155, 0.12, 0.4), knee, 0, -0.21, 0, Su); P(Sp(0.12), knee, 0, -0.12, -0.05, Su, 0, 0, 0, [1, 1.6, 1]);
+    P(bev(0.15, 0.3, 0.1, 0.04, 0.8), knee, 0, -0.2, 0.05, A, -0.04); P(bev(0.04, 0.24, 0.12, 0.02), knee, s * 0.078, -0.2, 0, A2); P(bev(0.012, 0.18, 0.01, 0.003), knee, 0, -0.19, 0.105, G, -0.04);
+    P(Ty(0.125, 0.125, 0.04), knee, 0, -0.4, 0, D);
+    P(bev(0.17, 0.13, 0.3, 0.05), knee, 0, -0.43, 0.05, D); P(bev(0.16, 0.07, 0.12, 0.03, 0.85), knee, 0, -0.4, 0.17, A); P(bev(0.185, 0.04, 0.34, 0.015), knee, 0, -0.485, 0.05, Su);
     legs.push({ hip, knee });
   }
   const torso = J(hips, 0, 0.1, 0);
-  P(bev(0.36, 0.3, 0.26, 0.08), torso, 0, 0.13, 0, Su);
-  P(bev(0.27, 0.08, 0.06, 0.025), torso, 0, 0.1, 0.15, A2); P(bev(0.3, 0.08, 0.06, 0.025), torso, 0, 0.19, 0.155, A2);
-  P(bev(0.56, 0.36, 0.34, 0.08, 0.9), torso, 0, 0.43, 0, A);
-  for (const s of [-1, 1]) { P(bev(0.25, 0.21, 0.08, 0.05), torso, s * 0.125, 0.46, 0.17, A2, -0.1, -s * 0.18); P(bev(0.06, 0.22, 0.22, 0.03), torso, s * 0.3, 0.38, 0, D); P(bev(0.1, 0.035, 0.03, 0.01), torso, s * 0.13, 0.36, 0.2, G, -0.1, -s * 0.18); }
-  P(bev(0.05, 0.09, 0.03, 0.015), torso, 0, 0.36, 0.21, G);
-  // emblema (insignia en el pecho, lado izquierdo del soldado)
+  P(Ty(0.3, 0.34, 0.22), torso, 0, 0.07, 0, Su, 0, 0, 0, [1, 1, 0.8]);
+  for (let i = 0; i < 3; i++) P(bev(0.24 - i * 0.02, 0.045, 0.04, 0.015), torso, 0, 0.0 + i * 0.07, 0.135, i === 1 ? A2 : D);
+  P(bev(0.4, 0.3, 0.28, 0.09), torso, 0, 0.3, 0, Su);
+  P(bev(0.56, 0.36, 0.34, 0.09, 0.9), torso, 0, 0.43, 0, A);
+  P(bev(0.36, 0.2, 0.06, 0.03), torso, 0, 0.47, 0.17, A2, -0.08);
+  for (const s of [-1, 1]) { P(bev(0.1, 0.03, 0.03, 0.01), torso, s * 0.1, 0.36, 0.2, G, -0.1, -s * 0.18); P(bev(0.06, 0.22, 0.22, 0.03), torso, s * 0.3, 0.38, 0, D); P(bev(0.01, 0.16, 0.01, 0.003), torso, s * 0.2, 0.48, 0.2, G, -0.08); }
+  P(bev(0.05, 0.09, 0.03, 0.015), torso, 0, 0.36, 0.205, G);
   const em = MB.CreatePlane('p', { size: 0.13 }, scene); P(em, torso, 0.125, 0.5, 0.222, emblemMat(lo.emblem, lo.visor), -0.1, Math.PI + 0.18, 0);
   P(bev(0.38, 0.1, 0.3, 0.035), torso, 0, 0.63, 0, D);
+  // sello del cuello
+  P(Ty(0.12, 0.14, 0.13), torso, 0, 0.71, 0, Su); P(Ty(0.19, 0.21, 0.05), torso, 0, 0.67, 0, D); P(Tr(0.17, 0.018), torso, 0, 0.7, 0, G, 0, 0, 0, [1, 0.6, 1]);
   // mochila
-  if (lo.pack === 0) {
-    P(bev(0.44, 0.44, 0.18, 0.07), torso, 0, 0.42, -0.24, D); P(bev(0.38, 0.1, 0.08, 0.03), torso, 0, 0.62, -0.3, A2); P(bev(0.3, 0.12, 0.06, 0.03), torso, 0, 0.3, -0.33, A2);
-    for (const s of [-1, 1]) { P(Cy(0.08, 0.3), torso, s * 0.11, 0.44, -0.33, G); P(Cy(0.1, 0.05), torso, s * 0.11, 0.61, -0.33, D); P(Cy(0.1, 0.05), torso, s * 0.11, 0.27, -0.33, D); }
-  } else {
-    P(bev(0.34, 0.32, 0.16, 0.06), torso, 0, 0.44, -0.23, D); P(bev(0.3, 0.08, 0.06, 0.02), torso, 0, 0.3, -0.32, A2);
-    P(Cy(0.016, 0.62, 6), torso, 0.14, 0.86, -0.27, D, -0.12); P(Sp(0.045, 6), torso, 0.14, 1.17, -0.3, G);
-    P(Cy(0.2, 0.025, 12), torso, -0.1, 0.5, -0.34, A2, Math.PI / 2 - 0.25); P(Cy(0.03, 0.06, 6), torso, -0.1, 0.5, -0.31, G, Math.PI / 2);
+  if (lo.pack === 0) { // celdas: bloque, dos celdas de energía y piloto de estado
+    P(bev(0.44, 0.44, 0.18, 0.07), torso, 0, 0.42, -0.24, D); P(bev(0.38, 0.08, 0.08, 0.03), torso, 0, 0.62, -0.3, A2); P(bev(0.3, 0.1, 0.06, 0.03), torso, 0, 0.28, -0.33, A2);
+    for (const s of [-1, 1]) { P(Ty(0.085, 0.085, 0.3), torso, s * 0.11, 0.44, -0.33, G); P(Ty(0.11, 0.11, 0.05), torso, s * 0.11, 0.61, -0.33, D); P(Ty(0.11, 0.11, 0.05), torso, s * 0.11, 0.27, -0.33, D); P(Ty(0.1, 0.07, 0.03), torso, s * 0.11, 0.65, -0.33, A2); P(bev(0.035, 0.22, 0.02, 0.01), torso, s * 0.2, 0.44, -0.3, A); }
+    for (let i = 0; i < 3; i++) P(bev(0.26, 0.012, 0.02, 0.004), torso, 0, 0.5 + i * 0.03, -0.152, A2);
+    P(Sp(0.05, 8), torso, 0, 0.6, -0.34, G);
+  } else { // antena: caja de radio, plato, mástil y baliza
+    P(bev(0.34, 0.32, 0.16, 0.06), torso, 0, 0.44, -0.23, D); P(bev(0.3, 0.08, 0.06, 0.02), torso, 0, 0.3, -0.32, A2); P(bev(0.26, 0.05, 0.05, 0.02), torso, 0, 0.58, -0.32, A);
+    P(Ty(0.016, 0.016, 0.62, 6), torso, 0.14, 0.86, -0.27, D, -0.12); P(Sp(0.05, 8), torso, 0.14, 1.17, -0.3, G); P(Ty(0.028, 0.028, 0.1, 6), torso, -0.12, 0.74, -0.27, D, -0.12);
+    P(Ty(0.2, 0.05, 0.03), torso, -0.1, 0.5, -0.34, A2, Math.PI / 2 - 0.25); P(Ty(0.03, 0.03, 0.06, 6), torso, -0.1, 0.5, -0.31, G, Math.PI / 2);
+    P(bev(0.04, 0.04, 0.012, 0.006), torso, 0.08, 0.36, -0.32, G);
   }
-  P(Cy(0.13, 0.12), torso, 0, 0.7, 0, Su);
   for (const s of [-1, 1]) {
     const sh = J(torso, s * 0.35, 0.55, 0);
-    if (lo.shoulder === 0) { P(bev(0.27, 0.1, 0.3, 0.045), sh, s * 0.04, 0.07, 0, A, 0, 0, s * 0.38); P(bev(0.24, 0.08, 0.27, 0.035), sh, s * 0.1, -0.02, 0, A2, 0, 0, s * 0.6); P(bev(0.2, 0.02, 0.02, 0.006), sh, s * 0.1, -0.06, 0.135, G, 0, 0, s * 0.6); }
-    else if (lo.shoulder === 1) { P(bev(0.34, 0.15, 0.37, 0.06), sh, s * 0.06, 0.09, 0, A, 0, 0, s * 0.3); P(bev(0.3, 0.1, 0.33, 0.045), sh, s * 0.12, -0.03, 0, A2, 0, 0, s * 0.55); P(bev(0.06, 0.12, 0.06, 0.02), sh, s * 0.17, 0.2, 0, D, 0, 0, s * 0.3); P(bev(0.24, 0.025, 0.025, 0.008), sh, s * 0.12, -0.09, 0.17, G, 0, 0, s * 0.55); }
-    else { P(bev(0.2, 0.05, 0.24, 0.03), sh, s * 0.05, 0.06, 0, A, 0, 0, s * 0.25); P(bev(0.12, 0.02, 0.02, 0.006), sh, s * 0.07, 0.03, 0.11, G, 0, 0, s * 0.25); }
+    P(Sp(0.16), sh, 0, 0, 0, Su); // hombro
+    if (lo.shoulder === 0) { P(bev(0.27, 0.1, 0.3, 0.045), sh, s * 0.04, 0.07, 0, A, 0, 0, s * 0.38); P(bev(0.24, 0.08, 0.27, 0.035), sh, s * 0.1, -0.02, 0, A2, 0, 0, s * 0.6); P(bev(0.2, 0.02, 0.02, 0.006), sh, s * 0.1, -0.06, 0.135, G, 0, 0, s * 0.6); P(Tr(0.1, 0.015), sh, s * 0.05, 0.12, 0, D, 0, 0, s * 0.38, [1, 1, 1]); }
+    else if (lo.shoulder === 1) { P(bev(0.34, 0.15, 0.37, 0.06), sh, s * 0.06, 0.09, 0, A, 0, 0, s * 0.3); P(bev(0.3, 0.1, 0.33, 0.045), sh, s * 0.12, -0.03, 0, A2, 0, 0, s * 0.55); P(bev(0.06, 0.12, 0.06, 0.02), sh, s * 0.17, 0.2, 0, D, 0, 0, s * 0.3); P(bev(0.24, 0.025, 0.025, 0.008), sh, s * 0.12, -0.09, 0.17, G, 0, 0, s * 0.55); P(bev(0.3, 0.02, 0.02, 0.006), sh, s * 0.07, 0.17, 0.18, G, 0, 0, s * 0.3); }
+    else { P(bev(0.2, 0.05, 0.24, 0.03), sh, s * 0.05, 0.06, 0, A, 0, 0, s * 0.25); P(bev(0.12, 0.02, 0.02, 0.006), sh, s * 0.07, 0.03, 0.11, G, 0, 0, s * 0.25); P(bev(0.15, 0.035, 0.2, 0.02), sh, s * 0.08, 0.02, 0, A2, 0, 0, s * 0.3); }
   }
   const head = J(torso, 0, 0.82, 0);
-  if (lo.helmet === 0) { // Halcón: cúpula con rendija horizontal
+  // visor: pieza brillante + marco oscuro (reborde) + reflejo (destello luminoso)
+  const visor = (w, h, x, y, z, rx = 0, ry = 0, rz = 0) => { P(Sp(1, 12), head, x, y, z - 0.004, D, rx, ry, rz, [w * 1.1, h * 1.18, w * 0.5]); P(Sp(1, 12), head, x, y, z, Vz, rx, ry, rz, [w, h, w * 0.5]); };
+  if (lo.helmet === 0) { // Halcón: cúpula con visor envolvente, aletas y antena
     P(Sp(0.3, 20), head, 0, 0, -0.01, A, 0, 0, 0, [0.94, 1.02, 1.12]); P(bev(0.3, 0.07, 0.2, 0.03, 0.9), head, 0, 0.1, 0.05, A2, -0.25); P(bev(0.05, 0.08, 0.3, 0.02), head, 0, 0.155, -0.03, A2);
-    P(bev(0.25, 0.13, 0.12, 0.05, 0.7), head, 0, -0.085, 0.1, D, 0.15); P(bev(0.17, 0.06, 0.05, 0.018), head, 0, 0.025, 0.155, Vz);
-    for (const s of [-1, 1]) { P(bev(0.09, 0.058, 0.045, 0.016), head, s * 0.11, 0.025, 0.12, Vz, 0, s * 0.75); P(bev(0.05, 0.12, 0.12, 0.02), head, s * 0.14, -0.06, 0.06, A2, 0, s * 0.3); P(Cy(0.08, 0.05), head, s * 0.158, 0, -0.03, D, 0, 0, Math.PI / 2); P(bev(0.03, 0.03, 0.04, 0.008), head, s * 0.06, -0.1, 0.17, G, 0.15); }
-    P(Cy(0.014, 0.26, 6), head, 0.165, 0.16, -0.08, D, -0.35); P(Sp(0.03, 6), head, 0.165, 0.28, -0.13, G);
-  } else if (lo.helmet === 1) { // Bastión: visor en T invertida, mandíbula pesada
-    P(Sp(0.31, 20), head, 0, -0.01, -0.01, A, 0, 0, 0, [1.0, 0.9, 1.12]); P(bev(0.32, 0.06, 0.26, 0.025), head, 0, 0.125, 0.0, A2); P(bev(0.1, 0.05, 0.28, 0.02), head, 0, 0.16, -0.01, D);
-    P(bev(0.3, 0.17, 0.15, 0.05, 0.8), head, 0, -0.085, 0.09, D, 0.1); P(bev(0.24, 0.05, 0.05, 0.02), head, 0, 0.045, 0.16, Vz); P(bev(0.06, 0.12, 0.05, 0.02), head, 0, -0.02, 0.165, Vz);
-    for (const s of [-1, 1]) { P(bev(0.07, 0.2, 0.2, 0.03), head, s * 0.16, -0.03, 0.02, A2, 0, s * 0.2); P(bev(0.04, 0.03, 0.06, 0.01), head, s * 0.1, -0.12, 0.175, G); }
-    P(bev(0.1, 0.03, 0.03, 0.01), head, 0, -0.14, 0.17, G);
-  } else { // Espectro: visor en V y crestas afiladas
+    P(bev(0.25, 0.13, 0.12, 0.05, 0.7), head, 0, -0.085, 0.1, D, 0.15);
+    visor(0.2, 0.075, 0, 0.025, 0.145); P(bev(0.06, 0.012, 0.01, 0.004), head, -0.05, 0.048, 0.178, G, -0.1);
+    for (const s of [-1, 1]) { visor(0.1, 0.064, s * 0.11, 0.025, 0.115, 0, s * 0.75); P(bev(0.05, 0.12, 0.12, 0.02), head, s * 0.14, -0.06, 0.06, A2, 0, s * 0.3); P(Ty(0.085, 0.085, 0.05), head, s * 0.158, 0, -0.03, D, 0, 0, Math.PI / 2); P(Ty(0.045, 0.045, 0.054), head, s * 0.16, 0, -0.03, G, 0, 0, Math.PI / 2); for (let i = 0; i < 3; i++) P(bev(0.012, 0.012, 0.05, 0.003), head, s * 0.12, -0.1 + i * 0.016, 0.145, D, 0.1); }
+    P(Ty(0.014, 0.014, 0.26, 6), head, 0.165, 0.16, -0.08, D, -0.35); P(Sp(0.035, 8), head, 0.165, 0.28, -0.13, G);
+  } else if (lo.helmet === 1) { // Bastión: visor en T, mandíbula pesada, cresta y orejeras con rejillas
+    P(Sp(0.31, 20), head, 0, -0.01, -0.01, A, 0, 0, 0, [1.0, 0.9, 1.12]); P(bev(0.32, 0.06, 0.26, 0.025), head, 0, 0.125, 0.0, A2); P(bev(0.1, 0.05, 0.28, 0.02), head, 0, 0.16, -0.01, D); P(bev(0.02, 0.03, 0.24, 0.006), head, 0, 0.19, -0.01, G);
+    P(bev(0.3, 0.17, 0.15, 0.05, 0.8), head, 0, -0.085, 0.09, D, 0.1);
+    visor(0.24, 0.06, 0, 0.045, 0.145); visor(0.065, 0.12, 0, -0.02, 0.15); P(bev(0.07, 0.012, 0.01, 0.004), head, -0.07, 0.07, 0.18, G, -0.1);
+    for (const s of [-1, 1]) { P(bev(0.07, 0.2, 0.2, 0.03), head, s * 0.16, -0.03, 0.02, A2, 0, s * 0.2); P(bev(0.04, 0.03, 0.06, 0.01), head, s * 0.1, -0.12, 0.175, G); for (let i = 0; i < 4; i++) P(bev(0.012, 0.012, 0.15, 0.003), head, s * 0.2, -0.07 + i * 0.03, 0.02, D, 0, s * 0.2); P(bev(0.05, 0.07, 0.07, 0.02), head, s * 0.12, 0.1, 0.09, A2, 0, s * 0.4); }
+    P(bev(0.1, 0.03, 0.03, 0.01), head, 0, -0.14, 0.17, G); P(Ty(0.012, 0.012, 0.14, 6), head, -0.17, 0.12, -0.05, D, 0, 0, -0.1); P(Sp(0.03, 8), head, -0.18, 0.19, -0.05, G);
+  } else { // Espectro: visor en V, crestas afiladas y sensor
     P(Sp(0.29, 20), head, 0, 0, -0.03, A, 0, 0, 0, [0.9, 1.0, 1.25]); P(bev(0.24, 0.05, 0.2, 0.02, 0.8), head, 0, 0.115, 0.06, A2, -0.3);
-    for (const s of [-1, 1]) { P(bev(0.1, 0.045, 0.05, 0.015), head, s * 0.052, 0.035, 0.158, Vz, 0, s * 0.2, -s * 0.5); P(bev(0.025, 0.1, 0.24, 0.008), head, s * 0.085, 0.16, -0.12, A2, -0.6, 0, s * 0.15); P(bev(0.05, 0.1, 0.1, 0.02), head, s * 0.14, -0.06, 0.04, A2, 0, s * 0.3); P(bev(0.02, 0.1, 0.06, 0.006), head, s * 0.06, -0.12, 0.16, D, 0.2); }
-    P(bev(0.17, 0.1, 0.1, 0.04, 0.6), head, 0, -0.09, 0.1, D, 0.25); P(bev(0.04, 0.12, 0.2, 0.01), head, 0, 0.16, -0.06, G, -0.2);
+    for (const s of [-1, 1]) { visor(0.12, 0.055, s * 0.055, 0.035, 0.145, 0, s * 0.2, -s * 0.5); P(bev(0.025, 0.1, 0.24, 0.008), head, s * 0.085, 0.16, -0.12, A2, -0.6, 0, s * 0.15); P(bev(0.05, 0.1, 0.1, 0.02), head, s * 0.14, -0.06, 0.04, A2, 0, s * 0.3); P(bev(0.02, 0.1, 0.06, 0.006), head, s * 0.06, -0.12, 0.16, D, 0.2); P(bev(0.012, 0.012, 0.1, 0.003), head, s * 0.115, -0.085, 0.07, G, 0, s * 0.3); P(bev(0.015, 0.1, 0.16, 0.005), head, s * 0.17, 0.0, -0.1, A, 0, s * 0.2, s * 0.15); }
+    P(bev(0.17, 0.1, 0.1, 0.04, 0.6), head, 0, -0.09, 0.1, D, 0.25); P(bev(0.04, 0.12, 0.2, 0.01), head, 0, 0.16, -0.06, G, -0.2); P(Sp(0.032, 8), head, 0, 0.075, 0.178, G); P(Ty(0.01, 0.01, 0.2, 6), head, -0.11, 0.2, -0.17, D, -0.7);
   }
-  const sold = { root, hips, torso, head, legs, phase: 0, lo, armsNode: null, weapon: null, wkey: null, reload: 0, ads: 0, reloadK: 0 };
+  const sold = { root, hips, torso, head, legs, phase: 0, t: Math.random() * 6, deadK: 0, crouchK: 0, lo, armsNode: null, weapon: null, wkey: null, reload: 0, ads: 0, reloadK: 0 };
   const cs = casts();
   for (const n of [hips, torso, head, ...legs.flatMap((l) => [l.hip, l.knee]), ...torso.getChildTransformNodes(true).filter((t) => t.name === 'j' && t !== head)]) mergeChildren(n, cs);
   setSoldierWeapon(sold, wkey);
@@ -140,40 +167,72 @@ export function setSoldierWeapon(s, key) {
   const scene = s.root.getScene();
   if (s.armsNode) s.armsNode.dispose();
   const an = new B.TransformNode('arms', scene); an.parent = s.torso; s.armsNode = an;
-  const W = new V3(0.1, 0.4, 0.24), A = teamMat(s.lo.c1), A2 = teamMat(s.lo.c2), G = glowMat(s.lo.visor);
+  const W = new V3(0.1, 0.4, 0.24), A = teamMat(s.lo.c1), A2 = teamMat(s.lo.c2), G = glowMat(s.lo.visor), Su = S.suit, D = S.dark;
   const wp = buildWeapon(key, s.lo.c1, an, W, A);
   s.weapon = wp;
-  const rh = W.add(wp.grip), lh = W.add(wp.fore);
+  const rh = W.add(wp.grip), lh = W.add(wp.fore), hq = casts(), T = hq ? 12 : 8;
+  const UPV = new V3(0, 1, 0);
+  // segmento cónico entre dos puntos (+ piezas opcionales que se orientan con él); se fusiona después
+  const seg = (a, b, ra, rb, mt, extra) => {
+    const d = b.subtract(a), L = d.length(), n = new B.TransformNode('lb', scene);
+    n.parent = an; n.position = V3.Center(a, b); n.rotationQuaternion = new B.Quaternion(); B.Quaternion.FromUnitVectorsToRef(UPV, d.normalize(), n.rotationQuaternion);
+    const c = MB.CreateCylinder('p', { diameterTop: rb * 2, diameterBottom: ra * 2, height: L, tessellation: T }, scene); c.parent = n; c.material = mt; c.isPickable = false;
+    if (extra) extra(n, L);
+    return n;
+  };
+  const ball = (p, d, mt) => { const m = MB.CreateSphere('p', { diameter: d, segments: hq ? 10 : 6 }, scene); m.parent = an; m.position.copyFrom(p); m.material = mt; m.isPickable = false; return m; };
+  const add = (n, m, mt, y, z = 0, x = 0) => { m.parent = n; m.material = mt; m.position.set(x, y, z); m.isPickable = false; return m; };
   for (const [sx, hand, elb] of [[1, rh, new V3(0.33, 0.3, -0.04)], [-1, lh, new V3(-0.24, 0.27, 0.17)]]) {
-    const sh = new V3(sx * 0.35, 0.53, 0);
-    limb(an, sh, elb, 0.085, S.suit, A2); limb(an, elb, hand.add(new V3(0, 0, -0.03)), 0.08, S.suit, A, G);
-    const h = bev(0.1, 0.11, 0.12, 0.03); h.parent = an; h.position.copyFrom(hand); h.material = S.dark; h.isPickable = false;
+    const sh = new V3(sx * 0.35, 0.53, 0), wr = hand.add(new V3(0, 0.0, -0.05));
+    // brazo: tubo cónico + manga de armadura; codo con articulación y rodillera; antebrazo con guarda, cinta luminosa y muñequera
+    seg(sh, elb, 0.075, 0.062, Su, (n, L) => { add(n, bev(0.15, L * 0.5, 0.15, 0.045, 0.9), A2, L * 0.08); });
+    ball(elb, 0.13, Su);
+    seg(elb, wr, 0.062, 0.05, Su, (n, L) => {
+      add(n, bev(0.125, L * 0.62, 0.125, 0.04, 0.88), A, L * 0.04); add(n, bev(0.012, L * 0.4, 0.01, 0.003), G, L * 0.04, -0.066);
+      add(n, MB.CreateCylinder('p', { diameter: 0.115, height: 0.04, tessellation: T }, scene), D, L * 0.5 - 0.035);
+      add(n, bev(0.09, 0.07, 0.05, 0.02), D, -L * 0.5 + 0.02, 0.05); // codera
+    });
+    const h = bev(0.1, 0.11, 0.12, 0.03); h.parent = an; h.position.copyFrom(hand); h.material = D; h.isPickable = false;
+    const kn = bev(0.1, 0.035, 0.05, 0.012); kn.parent = an; kn.position.set(hand.x, hand.y + 0.06, hand.z + 0.02); kn.material = A2; kn.isPickable = false;
   }
   an.getChildTransformNodes(true).filter((n) => n.name === 'lb').forEach((n) => mergeChildren(n, casts()));
   mergeChildren(an, casts());
 }
 
-/** Anima el soldado. st = {speed,pitch,air,dead}; s.reload (0..1 progreso, 0 = no recarga), s.ads (0..1). */
+const ez = (k, a, b) => Math.max(0, Math.min(1, (k - a) / (b - a)));
+/** Anima el soldado. st = {speed,pitch,air,dead, crouch?}; s.reload (0..1 progreso, 0 = no recarga), s.ads (0..1). */
 export function animateSoldier(s, dt, st) {
-  const amt = Math.min(1, st.speed / 6);
-  s.phase += dt * st.speed * 1.6;
-  const sw = Math.sin(s.phase), air = st.air;
-  s.legs[0].hip.rotation.x = air ? -0.6 : -sw * 0.65 * amt; s.legs[1].hip.rotation.x = air ? -0.2 : sw * 0.65 * amt;
-  s.legs[0].knee.rotation.x = air ? 0.9 : (0.08 + Math.max(0, Math.sin(s.phase + 1.2)) * 0.9) * amt;
-  s.legs[1].knee.rotation.x = air ? 0.5 : (0.08 + Math.max(0, -Math.sin(s.phase + 1.2)) * 0.9) * amt;
-  s.hips.position.y = 0.98 - Math.abs(Math.cos(s.phase)) * 0.04 * amt - (air ? 0.03 : 0);
-  s.torso.rotation.x = st.pitch * 0.45 + 0.06 * amt + s.ads * 0.04;
-  s.head.rotation.x = st.pitch * 0.35;
+  const amt = Math.min(1, st.speed / 6), k = Math.min(1, dt * 8);
+  s.phase += dt * st.speed * 1.6; s.t += dt;
+  s.crouchK += ((st.crouch ? 1 : 0) - s.crouchK) * Math.min(1, dt * 9);
+  s.deadK += ((st.dead ? 1 : 0) - s.deadK) * Math.min(1, dt * 4);
+  const cr = s.crouchK * (1 - s.deadK), dk = s.deadK;
+  const sw = Math.sin(s.phase), air = st.air, idle = (1 - amt) * (1 - dk);
+  const br = Math.sin(s.t * 1.9) * idle; // respiración
+  let h0 = -sw * 0.65 * amt, h1 = sw * 0.65 * amt, k0 = (0.08 + Math.max(0, Math.sin(s.phase + 1.2)) * 0.9) * amt, k1 = (0.08 + Math.max(0, -Math.sin(s.phase + 1.2)) * 0.9) * amt;
+  if (air) { h0 = -0.6; h1 = -0.2; k0 = 0.9; k1 = 0.5; }
+  // agachado: muslos adelante, rodillas flexionadas, cadera baja y torso inclinado
+  h0 = h0 * (1 - cr) - 1.05 * cr; h1 = h1 * (1 - cr) - 1.05 * cr; k0 = k0 * (1 - cr) + 1.7 * cr; k1 = k1 * (1 - cr) + 1.7 * cr;
+  // caída: las piernas se doblan ligeramente
+  h0 += dk * -0.5; h1 += dk * 0.15; k0 += dk * 0.9; k1 += dk * 0.5;
+  s.legs[0].hip.rotation.x = h0; s.legs[1].hip.rotation.x = h1; s.legs[0].knee.rotation.x = k0; s.legs[1].knee.rotation.x = k1;
+  s.hips.position.y = 0.98 - Math.abs(Math.cos(s.phase)) * 0.04 * amt - (air ? 0.03 : 0) - cr * 0.3 + br * 0.004;
+  s.torso.rotation.x = st.pitch * 0.45 + (0.12 * amt + 0.28 * cr) + s.ads * 0.04 + br * 0.012 - dk * 0.2;
+  s.torso.rotation.z = Math.sin(s.phase) * 0.03 * amt;
+  s.torso.scaling.y = 1 + br * 0.012; s.torso.scaling.z = 1 + br * 0.008;
+  s.head.rotation.x = st.pitch * 0.35 - 0.06 * amt - 0.1 * cr;
   s.torso.rotation.y = sw * 0.08 * amt * (1 - s.ads * 0.7);
-  // brazos: apuntar levanta el arma hacia el rostro; recargar baja y sacude el cargador
+  // brazos: apuntar levanta el arma hacia el rostro; recargar baja y sacude el cargador; respiración mueve el arma
   const an = s.armsNode, r = s.reload > 0 ? Math.sin(Math.min(1, s.reload) * Math.PI) : 0;
   if (an) {
-    an.position.y += (s.ads * 0.045 - r * 0.04 - an.position.y) * Math.min(1, dt * 12);
-    an.position.z += (s.ads * 0.05 - r * 0.02 - an.position.z) * Math.min(1, dt * 12);
-    an.rotation.x = -s.ads * 0.05 + r * (0.32 + 0.06 * Math.sin(s.reload * 30));
-    an.rotation.z = -r * 0.22;
+    an.position.y += (s.ads * 0.045 - r * 0.04 + br * 0.004 - dk * 0.1 - an.position.y) * k * 1.5;
+    an.position.z += (s.ads * 0.05 - r * 0.02 - dk * 0.05 - an.position.z) * k * 1.5;
+    an.rotation.x = -s.ads * 0.05 + r * (0.32 + 0.06 * Math.sin(s.reload * 30)) + br * 0.01 + dk * 0.7 - Math.abs(sw) * 0.03 * amt;
+    an.rotation.z = -r * 0.22 + dk * 0.3;
   }
+  // muerte: se desploma hacia atrás con un pequeño giro; la raíz baja un poco para no hundirse
   const tgt = st.dead ? -Math.PI / 2 : 0;
   s.root.rotation.x += (tgt - s.root.rotation.x) * Math.min(1, dt * 6);
+  s.root.rotation.z += ((st.dead ? 0.18 : 0) - s.root.rotation.z) * Math.min(1, dt * 5);
 }
 export const disposeSoldier = (s) => s.root.dispose(false, false);

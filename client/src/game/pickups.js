@@ -32,6 +32,11 @@ export class Pickups {
     n.label = lb; lb.setEnabled(false);
     return n;
   }
+  /** Cambia de mapa: descarta los puntos de arma anteriores y crea los del nuevo. */
+  setDefs(defs) {
+    for (const s of this.spawns) s.node.dispose();
+    this.spawns = []; this.clearDrops(); this.defs = defs; this.build();
+  }
   build() {
     this.defs.forEach((d, i) => {
       const n = this._model(d.w); n.position.set(d.p[0], d.p[1] + 0.9, d.p[2]);

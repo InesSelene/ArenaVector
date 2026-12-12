@@ -13,7 +13,6 @@ import { Storage } from './engine/Storage.js';
 import { UI, $ } from './engine/UI.js';
 import { Fx } from './game/fx.js';
 import { initSoldier, defaultLoadout, sanitizeLoadout } from './game/soldier.js';
-import { buildMap } from './game/map.js';
 import { HUD, buildTouchLayer } from './game/hud.js';
 import { Game } from './game/Game.js';
 import { initMenu } from './game/menu.js';
@@ -37,7 +36,6 @@ function boot() {
   initGeometry(scene, renderer.shadows, renderer.q.charShadows);
   const TX = createTextures(scene, { size: renderer.q.tex, bump: renderer.q.bump });
   initSoldier(scene, TX);
-  buildMap(scene, renderer, TX);
   const engine = new Engine(renderer);
   const input = new Input(canvas, { touch: TOUCH });
   const audio = new GameAudio(), net = new Net(), lobby = new Lobby('');
@@ -49,7 +47,7 @@ function boot() {
   app.append(uiRoot); hud.mount(app); app.append(touchUI.layer);
   input.bindTouch(touchUI.layer, touchUI.joy, touchUI.knob, touchUI.hint);
   UI.register = ((reg) => function (name, el) { reg.call(this, name, el); uiRoot.append(el); })(UI.register);
-  const game = new Game({ renderer, engine, input, audio, net, lobby, hud, physics, fx, settings, touch: TOUCH, ui: UI });
+  const game = new Game({ renderer, engine, input, audio, net, lobby, hud, physics, fx, settings, touch: TOUCH, ui: UI, TX });
   initMenu(game, { touch: TOUCH, lobby, defaults });
   initCustomize(game, { onDone: () => game.closeCustomize() });
   game.camFor('main');
@@ -61,7 +59,7 @@ function boot() {
   window.__av = {
     game, engine, renderer, input, net, lobby, hud, scene, settings, UI,
     get P() { return game.P; }, get ENT() { return game.ENT; }, get me() { return game.me; }, get mode() { return game.mode; }, get code() { return game.net.code; },
-    start: (m) => (m === 'practice' ? game.startPractice() : null),
+    start: (m, map) => (m === 'practice' ? game.startPractice(map) : null),
     forceActive: (v = true) => { game.forceOn = v; input.locked = v; },
     set god(v) { game.god = !!v; },
     set yaw(v) { game.yaw = v; }, set pitch(v) { game.pitch = v; },

@@ -9,7 +9,7 @@ import { ViewModel } from './viewmodel.js';
 import { Pickups } from './pickups.js';
 import { Rules, SHIELD, HEALTH, MELEE } from './rules.js';
 import { Bots, BOTNAMES } from './bots.js';
-import { PICKS, SPAWNS, PADS } from './map.js';
+import { loadMap, getMap, isMapId, DEFAULT_MAP } from './maps/index.js';
 import { arr, jitter } from './util.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
@@ -37,9 +37,9 @@ export class Game {
     this.showCam.maxZ = 1200; this.showCam.minZ = 0.1; this.scene.activeCamera = this.showCam;
     this.showcase = null; this.spin = 0.25; this.showAdd = 0;
     this.vm = new ViewModel(this.scene, this.cam); this.vm.root.setEnabled(false);
-    this.pickups = new Pickups(this.scene, PICKS); this.pickups.build();
-    this.pickups.spawns.forEach((s) => s.node.setEnabled(false));
-    this.physics.pads = PADS; this.physics.onPad = (m) => { if (m === this.me) this.audio.play('pad'); };
+    this.pickups = new Pickups(this.scene, []);
+    this.physics.onPad = (m) => { if (m === this.me) this.audio.play('pad'); };
+    this.physics.onFall = (m) => this.onFall(m);
     this.bots = new Bots({
       physics: this.physics, fx: this.fx, audio: this.audio, pickups: this.pickups,
       posOf: (id) => this.posOf(id), ray: (s, o, d, r) => this.ray(s, o, d, r), ended: () => !!this.rules.matchEnd,
@@ -48,6 +48,7 @@ export class Game {
       grenade: (id, o, v) => { this.throwGrenade(id, o, v); this.net.broadcast({ t: 'gr', id, o: arr(o), v: arr(v) }); },
       onBotFire: (id, wk, o, ends) => { this.lastFire[id] = now(); if (this.net.role === 'host') this.net.broadcast({ t: 'fx', id, w: wk, o: arr(o), e: ends.map(arr) }); },
     });
+    this.setMap(DEFAULT_MAP);
     this.rules = new Rules(this.P, {});
     this.rules.onKill = (m) => this.onKillAuth(m);
     this.rules.onEnd = (m) => { this.onEnd(m); this.net.broadcast(m); };
@@ -72,6 +73,30 @@ export class Game {
     this.baseFov = (s.fov * Math.PI) / 180;
   }
 
+  /* ---------- mapa ---------- */
+  /** Carga el mapa `id` (destruye el anterior). Solo en menú / sala de espera: reinicia puntos de arma, bots y grafo de navegación. */
+  setMap(id) {
+    id = isMapId(id) ? id : DEFAULT_MAP;
+    if (this.map && this.map.id === id) return;
+    if (this.map) this.map.dispose();
+    this.map = loadMap(id, this.scene, this.renderer, this.TX);
+    const d = this.map.def, E = d.ENV;
+    this.mapId = id; this.SPAWNS = d.SPAWNS;
+    this.pickups.setDefs(d.PICKS); this.pickups.spawns.forEach((s) => s.node.setEnabled(this.phase === 'play'));
+    this.physics.pads = d.PADS; this.physics.killY = E.killY !== undefined ? E.killY : -10; this.physics.fallTo = E.fall || [0, 1, -30];
+    this.bots.setMap(d); this.fx.floorY = 0;
+    this.showCam.target.set(0, E.showcase[1] + 0.9, 0);
+    if (this.showcase) this.showcase.root.position.set(...E.showcase);
+  }
+  /** Un mover (jugador local o bot) ha caído al abismo (lava): baja inmediata. */
+  onFall(m) {
+    let id = null;
+    if (m === this.me) id = this.myId; else { const b = this.bots.list.find((x) => x.mv === m); if (b) id = b.id; }
+    if (!id || this.phase !== 'play') return;
+    if (this.isAuth()) this.damage(id, 999, id, false, 'lava', null, '');
+    else if (this.net.role === 'client') this.net.send({ t: 'fall' });
+  }
+
   /* ---------- utilidades ---------- */
   isAuth() { return this.mode === 'practice' || this.mode === 'host'; }
   active() { return this.phase === 'play' && !this.paused && (this.touch || this.input.locked || this.forceOn); }
@@ -83,8 +108,8 @@ export class Game {
     return this.ENT[id] ? this.ENT[id].pos : null;
   }
   pickSpawn() {
-    let best = SPAWNS[0], bd = -1;
-    for (const s of SPAWNS) {
+    let best = this.SPAWNS[0], bd = -1;
+    for (const s of this.SPAWNS) {
       let d = 1e9;
       for (const id in this.P) { if (this.P[id].dead) continue; const q = this.posOf(id); if (q) d = Math.min(d, V3.Distance(q, new V3(...s))); }
       d += Math.random() * 14; if (d > bd) { bd = d; best = s; }
@@ -162,7 +187,7 @@ export class Game {
     else if (this.bots.get(m.v)) { const b = this.bots.get(m.v); w = b.w; a = Math.max(1, b.ammo); r = Math.round(WEAPONS[b.w].reserve * 0.5); }
     else if (v.w && WEAPONS[v.w]) { w = v.w; a = v.am ?? WEAPONS[w].mag; r = v.rs ?? 0; }
     const q = this.posOf(m.v);
-    if (w && q) this.makeDrop(w, a, r, [q.x, q.y, q.z]);
+    if (w && q && q.y > this.physics.killY) this.makeDrop(w, a, r, [q.x, q.y, q.z]);
   }
   makeDrop(w, a, r, p) {
     const id = 'd' + this.ctr++ + (this.myId || '');
@@ -180,7 +205,7 @@ export class Game {
   /* ---------- inicio de partida ---------- */
   initLocal(mode, id) {
     this.mode = mode; this.myId = id;
-    this.P = {}; this.bots.P = this.P; this.rules.P = this.P;
+    this.P = {}; this.bots.P = this.P; this.rules.P = this.P; this.bots.clear();
     this.addPlayer(id, this.name, this.lo);
     this.input.releaseAll();
   }
@@ -198,7 +223,7 @@ export class Game {
     this.vm.setWeapon(this.curSlot().k, this.P[this.myId].lo, true);
     this.pickups.spawns.forEach((s) => s.node.setEnabled(s.on));
     if (m === 'client') this.P[this.myId].dead = true; else this.spawnAt(this.myId, this.pickSpawn());
-    this.fx.floorY = 0; this.bots.prepare();
+    this.bots.prepare();
     if (m === 'practice') this.spawnBots(this.renderer.q.bots);
     else if (m === 'host' && this.hostBots > 0) this.spawnBots(this.hostBots);
     this.scene.activeCamera = this.cam;
@@ -219,7 +244,7 @@ export class Game {
       if (this.mode === 'host') this.net.broadcast({ t: 'join', id, name: BOTNAMES[i], lo });
     }
   }
-  startPractice() { this.initLocal('practice', 'h'); this.beginPlay(); }
+  startPractice(mapId) { if (mapId) this.setMap(mapId); this.initLocal('practice', 'h'); this.beginPlay(); }
 
   /* ---------- pausa y salida ---------- */
   setPaused(v) {
@@ -240,6 +265,7 @@ export class Game {
     this.P = {}; this.bots.P = this.P; this.rules.P = this.P;
     this.mode = null; this.myId = null; this.phase = 'menu'; this.started = false;
     this.pickups.clearDrops(); this.pickups.spawns.forEach((s) => { s.on = true; });
+    this.bots.clear(); this.setMap(DEFAULT_MAP); // el menú se ve siempre sobre Kepler
   }
 
   /* ---------- acciones del jugador ---------- */
@@ -686,12 +712,13 @@ export class Game {
   async hostRoom(opts) {
     const kind = opts.kind || 'lan', code = makeCode();
     const info = await this.net.host(kind, { name: opts.name, max: opts.max, code, signal: opts.signal });
+    this.setMap(opts.map);
     this.killLimit = opts.kills; this.rules.killLimit = opts.kills; this.maxPlayers = opts.max; this.hostBots = Math.max(0, Math.min(6, opts.bots | 0));
     this.initLocal('host', 'h'); this.phase = 'lobby'; this.roomName = opts.name; this.started = false;
     this.net.code = info.code || code;
     if (kind === 'node') {
       try {
-        const room = await this.lobby.create({ name: opts.name, hostPeerId: this.net.prefix + code, code, max: opts.max, kills: opts.kills });
+        const room = await this.lobby.create({ name: opts.name, hostPeerId: this.net.prefix + code, code, max: opts.max, kills: opts.kills, map: getMap(this.mapId).name });
         this.roomRec = room; this.net.code = room.code;
       } catch (e) { this.ui.toast('La sala no se pudo publicar en el servidor: ' + e.message, 4000); }
     }
@@ -716,7 +743,7 @@ export class Game {
       const lo = sanitizeLoadout(d.lo);
       this.addPlayer(id, String(d.name || 'Soldado').slice(0, 14), lo);
       this.P[id].dead = true; this.P[id].respawnAt = 0;
-      c.send({ t: 'welcome', id, players: Object.values(this.P).map((p) => ({ id: p.id, name: p.name, lo: p.lo, k: p.k, d: p.d })), pk: this.pickups.spawns.map((s) => (s.on ? 1 : 0)), drops: [...this.pickups.drops.values()].map((x) => ({ id: x.id, w: x.w, a: x.a, r: x.r, p: x.p })), rt: Math.round(this.rules.timeLeft), kills: this.killLimit, started: this.started, name: this.roomName });
+      c.send({ t: 'welcome', id, players: Object.values(this.P).map((p) => ({ id: p.id, name: p.name, lo: p.lo, k: p.k, d: p.d })), pk: this.pickups.spawns.map((s) => (s.on ? 1 : 0)), drops: [...this.pickups.drops.values()].map((x) => ({ id: x.id, w: x.w, a: x.a, r: x.r, p: x.p })), rt: Math.round(this.rules.timeLeft), kills: this.killLimit, started: this.started, name: this.roomName, map: this.mapId });
       this.net.broadcast({ t: 'join', id, name: this.P[id].name, lo }, id);
       this.hud.feed(`${esc(this.P[id].name)} entró`);
       return;
@@ -740,6 +767,7 @@ export class Game {
     } else if (d.t === 'pick') this.grant(id, { kind: d.kind, id: d.id }, d.cw);
     else if (d.t === 'reload') { const m = { t: 'reload', id, d: +d.d || 1.5 }; this.applyReload(m); this.net.broadcast(m, id); }
     else if (d.t === 'ads') { const m = { t: 'ads', id, v: d.v ? 1 : 0 }; this.applyAds(m); this.net.broadcast(m, id); }
+    else if (d.t === 'fall') { const q = this.posOf(id); if (this.map.def.ENV.killY !== undefined && (!q || q.y < this.map.def.ENV.killY + 6)) this.damage(id, 999, id, false, 'lava', null, ''); }
     else if (d.t === 'loadout') { const lo = sanitizeLoadout(d.lo); this.setLoadout(id, lo); this.net.broadcast({ t: 'loadout', id, lo }, id); }
   }
   onConnClose(c) {
@@ -757,7 +785,7 @@ export class Game {
     if (!d || typeof d !== 'object') return;
     const t = d.t;
     if (t === 'welcome') {
-      this.myId = d.id; this.killLimit = d.kills || 15; this.timeLeft = d.rt || 600; this.roomName = d.name;
+      this.myId = d.id; this.killLimit = d.kills || 15; this.timeLeft = d.rt || 600; this.roomName = d.name; this.setMap(d.map);
       this.P = {}; this.bots.P = this.P; this.rules.P = this.P;
       this.addPlayer(d.id, this.name, this.lo);
       for (const p of d.players) { if (p.id === d.id) continue; this.addPlayer(p.id, p.name, p.lo); Object.assign(this.P[p.id], { k: p.k | 0, d: p.d | 0 }); }

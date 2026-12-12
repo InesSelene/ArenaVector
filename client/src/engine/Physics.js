@@ -10,6 +10,7 @@ export class Physics {
     this.pads = [];
     this.ray = new B.Ray(V3.Zero(), new V3(0, -1, 0), 0.32);
     this.onPad = null;
+    this.killY = -10; this.fallTo = [0, 1, -30]; this.onFall = null; // abismo del mapa activo (p. ej. lava)
   }
   makeMover(p) {
     const c = B.MeshBuilder.CreateBox('col', { size: 0.5 }, this.scene);
@@ -46,7 +47,7 @@ export class Physics {
       if (h.hit) m.c.position.y = Math.max(m.c.position.y, h.pickedPoint.y);
     } else m.ground = false;
     if (m.vy > 0 && moved < m.vy * dt * 0.3) m.vy = 0;
-    if (m.c.position.y < -10) m.c.position.set(0, 1, -30);
+    if (m.c.position.y < this.killY) { if (this.onFall) this.onFall(m); m.c.position.set(...this.fallTo); m.vx = m.vy = m.vz = 0; }
   }
   /** Raycast con filtro de predicado sobre mallas. */
   cast(o, dir, range, filter) {
