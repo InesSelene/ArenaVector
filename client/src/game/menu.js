@@ -4,6 +4,7 @@ import { Storage } from '../engine/Storage.js';
 import { QUALITY } from '../engine/Renderer.js';
 import { Net, lanDiscover } from '../engine/Net.js';
 import { MAPS, MAP_IDS, getMap, isMapId, randomMapId } from './maps/index.js';
+import { drawEmblem } from './soldier.js';
 
 export function initMenu(game, { touch, lobby, defaults }) {
   const S = game.settings, save = () => Storage.set('settings', S);
@@ -47,19 +48,43 @@ export function initMenu(game, { touch, lobby, defaults }) {
   }
   const pickMap = () => (mapSel === 'random' ? randomMapId() : mapSel);
 
-  /* ---------- principal ---------- */
+  /* ---------- principal (estilo lista vertical de acero) ---------- */
+  const snd = (k, gesture) => { if (gesture) game.audio.resume(); if (game.audio.ctx && game.audio.ctx.state === 'running') game.audio.play(k, 1); };
   const nm = h('input', { id: 'nm', maxlength: 14, value: game.name, 'aria-label': 'Tu nombre', oninput: () => { game.name = nm.value.trim().slice(0, 14) || 'Soldado'; S.name = game.name; save(); } });
   const bMapTxt = h('span', {}, ''); mapLabels.push(() => { bMapTxt.textContent = 'MAPA: ' + mapName(mapSel).toUpperCase(); }); mapLabels[0]();
-  const main = h('section', { id: 'main' }, h('div', { class: 'card' },
-    h('h1', {}, 'Arena Vector'), h('p', { class: 'sub' }, 'Estación Kepler · shooter de arena para 2 a 8 jugadores, en el móvil o en el ordenador.'),
-    h('label', { for: 'nm' }, 'Tu nombre'), nm,
-    h('div', { class: 'two' }, h('button', { class: 'btn pri', id: 'bPractice', type: 'button', onclick: () => { game.audio.resume(); game.startPractice(pickMap()); } }, 'JUGAR PRÁCTICA'),
-      h('button', { class: 'btn', id: 'bMap', type: 'button', onclick: () => UI.show('maps') }, bMapTxt)),
-    h('button', { class: 'btn', id: 'bMulti', type: 'button', onclick: () => { status(mStatus, ''); UI.show('multi'); } }, 'MULTIJUGADOR'),
-    h('div', { class: 'two' }, h('button', { class: 'btn', id: 'bCust', type: 'button', onclick: () => open('customize') }, 'PERSONALIZAR'), h('button', { class: 'btn', id: 'bSet', type: 'button', onclick: () => UI.show('settings') }, 'AJUSTES')),
-    h('div', { class: 'keys desk' }, h('kbd', {}, 'WASD'), ' moverse · ', h('kbd', {}, 'Espacio'), ' saltar · ', h('kbd', {}, 'Clic'), ' disparar · ', h('kbd', {}, 'Clic der.'), ' apuntar · ', h('kbd', {}, 'R'), ' recargar · ', h('kbd', {}, 'E'), ' recoger arma · ', h('kbd', {}, 'Q'), ' cambiar · ', h('kbd', {}, 'G'), ' granada · ', h('kbd', {}, 'V'), ' golpe · ', h('kbd', {}, 'Tab'), ' marcador'),
-    h('div', { class: 'keys mob' }, 'Joystick a la izquierda, desliza a la derecha para mirar. Pulsa RECOGER cuando estés sobre un arma en el suelo.')));
+  const OPTS = [
+    ['bPractice', 'JUGAR PRÁCTICA', 'Combate contra bots en el mapa elegido.', () => { game.audio.resume(); game.startPractice(pickMap()); }, 'pri'],
+    ['bMulti', 'MULTIJUGADOR', 'Crea o únete a una partida por Wi-Fi o internet.', () => { status(mStatus, ''); UI.show('multi'); }],
+    ['bMap', bMapTxt, 'Elige el escenario de la partida.', () => UI.show('maps')],
+    ['bCust', 'ARMADURA', 'Cambia casco, pecho, hombros, colores y emblema.', () => open('customize')],
+    ['bArmory', 'ARMERO', 'Equipa accesorios en tus armas.', () => (game.openArmory ? game.openArmory() : UI.toast('El armero llega pronto'))],
+    ['bSet', 'AJUSTES', 'Gráficos, controles, sonido y dificultad.', () => UI.show('settings')],
+  ];
+  let mIdx = 0;
+  const mDesc = h('div', { class: 'mdesc', id: 'mdesc', 'aria-live': 'polite' });
+  const mOpts = OPTS.map(([id, label, , fn], i) => h('button', { class: 'mopt', id, type: 'button', role: 'menuitem', onmouseenter: () => mFocus(i, true), onpointerdown: () => mFocus(i), onclick: () => { snd('ui_ok', true); fn(); } }, h('i', { class: 'arr' }, '▸'), label));
+  function mFocus(i, hover) {
+    if (i === mIdx && mOpts[i].classList.contains('on')) return;
+    mIdx = (i + mOpts.length) % mOpts.length; mOpts.forEach((b, k) => b.classList.toggle('on', k === mIdx));
+    mDesc.textContent = OPTS[mIdx][2]; snd('ui_move', !hover);
+    if (!hover || document.activeElement !== nm) mOpts[mIdx].focus({ preventScroll: true });
+  }
+  // tarjeta del jugador: emblema (con los colores del loadout), nombre editable y etiqueta
+  const pEmb = h('canvas', { width: 44, height: 44, id: 'pemb' });
+  function drawCard() {
+    const g = pEmb.getContext('2d'), lo = game.lo; g.clearRect(0, 0, 44, 44); g.fillStyle = lo.c1; g.fillRect(0, 0, 44, 44); g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(3, 3, 38, 38);
+    drawEmblem(g, lo.emblem, 44, lo.ec); if (document.activeElement !== nm) nm.value = game.name;
+  }
+  game.onLoadoutChange = drawCard; drawCard();
+  const main = h('section', { id: 'main' }, h('div', { class: 'mfx' }),
+    h('div', { class: 'mtop' }, h('div', { class: 'brand' }, h('small', {}, 'ARENA VECTOR'), h('b', {}, 'MENÚ PRINCIPAL')),
+      h('div', { class: 'pcard' }, pEmb, h('div', { class: 'pinfo' }, nm, h('small', {}, 'SOLDADO · KEPLER')))),
+    h('div', { class: 'mbody' }, h('div', { class: 'mleft' }, h('div', { class: 'mlist', role: 'menu', 'aria-label': 'Menú principal' }, mOpts), mDesc)),
+    h('div', { class: 'mhelp desk' }, h('span', {}, h('kbd', {}, '↑↓'), ' Navegar'), h('span', {}, h('kbd', {}, 'Enter'), ' Seleccionar'), h('span', {}, h('kbd', {}, 'Esc'), ' Atrás')));
   UI.register('main', main);
+  mFocus(0, true); mOpts[0].blur();
+  main.refresh = () => { drawCard(); mOpts[mIdx].focus({ preventScroll: true }); };
+  { const show = UI.show.bind(UI); UI.show = (n) => { show(n); if (n === 'main') main.refresh(); }; }
   const mapsEl = h('section', { id: 'maps' }, h('div', { class: 'card wide' }, h('h2', {}, 'Elegir mapa'), mapPicker(false),
     h('div', { class: 'two' }, h('button', { class: 'btn pri', id: 'bMapPlay', type: 'button', onclick: () => { game.audio.resume(); game.startPractice(pickMap()); } }, 'JUGAR PRÁCTICA'), h('button', { class: 'btn', id: 'bMapBack', type: 'button', onclick: () => UI.show('main') }, 'VOLVER'))));
   UI.register('maps', mapsEl);
@@ -76,7 +101,8 @@ export function initMenu(game, { touch, lobby, defaults }) {
   }
   game.camFor = camFor;
   game.openCustomize = () => open('customize');
-  game.closeCustomize = () => { camFor('main'); game.spin = 0.25; UI.show('main'); };
+  game.closeCustomize = () => { game.backToMain(); game.spin = 0.25; };
+  game.backToMain = () => { game.camFor('main'); UI.show('main'); if (UI.screens.main.refresh) UI.screens.main.refresh(); };
 
   /* ---------- ajustes ---------- */
   const slider = (id, label, min, max, step, key, fmt = (v) => v) => {
@@ -110,6 +136,8 @@ export function initMenu(game, { touch, lobby, defaults }) {
       check('sHap', 'Vibración al disparar y acertar', 'haptics'),
       slider('sBtn', 'Tamaño de los botones', 80, 130, 5, 'btnScale', (v) => v + '%')),
     check('sFps', 'Mostrar FPS', 'fps'),
+    h('div', { class: 'keys desk' }, h('kbd', {}, 'WASD'), ' moverse · ', h('kbd', {}, 'Espacio'), ' saltar · ', h('kbd', {}, 'Clic'), ' disparar · ', h('kbd', {}, 'Clic der.'), ' apuntar · ', h('kbd', {}, 'R'), ' recargar · ', h('kbd', {}, 'E'), ' recoger arma · ', h('kbd', {}, 'Q'), ' cambiar · ', h('kbd', {}, 'G'), ' granada · ', h('kbd', {}, 'V'), ' golpe · ', h('kbd', {}, 'Tab'), ' marcador'),
+    h('div', { class: 'keys mob' }, 'Joystick a la izquierda, desliza a la derecha para mirar. Pulsa RECOGER cuando estés sobre un arma en el suelo.'),
     h('button', { class: 'btn pri', type: 'button', onclick: () => UI.show('main') }, 'VOLVER')));
   UI.register('settings', settings);
 
@@ -355,6 +383,27 @@ export function initMenu(game, { touch, lobby, defaults }) {
   document.body.append(pauseEl);
   game.onPause = (v) => { pauseEl.style.display = v && goneEl.style.display !== 'flex' ? 'flex' : 'none'; };
   addEventListener('beforeunload', () => { if (game.roomRec) lobby.removeBeacon(game.roomRec.id); });
+
+
+  /* ---------- navegación con teclado y botón atrás (solo pantallas de menú, nunca en partida) ---------- */
+  // pantalla -> a dónde vuelve
+  const BACK = { settings: () => UI.show('main'), maps: () => UI.show('main'), multi: () => UI.show('main'), customize: () => document.getElementById('bCustDone').click(), create: () => UI.show(createBack), find: () => goMulti(), ipjoin: () => goMulti(), inet: () => goMulti(), node: () => goMulti() };
+  const goBack = () => {
+    if (game.phase === 'play' || !UI.current || !BACK[UI.current]) return false;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    snd('ui_back', true); BACK[UI.current](); return true;
+  };
+  addEventListener('keydown', (e) => {
+    if (game.phase === 'play' || UI.current == null) return;
+    if (e.key === 'Escape') { if (goBack()) e.preventDefault(); return; }
+    if (UI.current !== 'main' || e.altKey || e.ctrlKey || e.metaKey) return;
+    const t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA');
+    if (typing) return;
+    if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { e.preventDefault(); mFocus(mIdx + 1); }
+    else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); mFocus(mIdx - 1); }
+    else if ((e.key === 'Enter' || e.key === ' ') && !(t && t.tagName === 'BUTTON')) { e.preventDefault(); mOpts[mIdx].click(); }
+  });
+  document.addEventListener('backbutton', (e) => { if (goBack()) e.preventDefault(); });
 
   return { main, open, refresh, probe };
 }
