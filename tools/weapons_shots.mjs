@@ -35,6 +35,11 @@ try {
     if (only !== 'ads') await shot(`hip_${k}`);
     if (only !== 'hip') { await p.mouse.down({ button: 'right' }); await sleep(900); await shot(`ads_${k}`); await p.mouse.up({ button: 'right' }); await sleep(400); }
   }
+  if (only === 'optics') for (const o of (process.env.OPTICS || 'holo,red,acog,scope4,iron').split(',')) {
+    await ev((o, k) => { localStorage.setItem('av3-armory', JSON.stringify({ [k]: { optic: o } })); __av.game.WA = {}; }, o, onlyW || 'rifle');
+    await setW(onlyW || 'rifle'); await sleep(400); await shot(`optic_${o}_hip`);
+    await p.mouse.down({ button: 'right' }); await sleep(1000); await shot(`optic_${o}_ads`); await p.mouse.up({ button: 'right' }); await sleep(400);
+  }
   if (!only || only === 'reload') for (const k of (onlyW ? wk : ['pistol', 'rifle', 'smg', 'carbine', 'shotgun', 'rail', 'launcher', 'arc'])) for (const f of [0.25, 0.5, 0.75]) {
     await setW(k, 0); await sleep(150);
     // congela el progreso de la recarga en f: reloadT decrece una cantidad despreciable

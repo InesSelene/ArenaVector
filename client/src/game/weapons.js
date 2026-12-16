@@ -44,10 +44,35 @@ function reticleMat(scene, style, color) {
   return (RT[key] = m);
 }
 
+/* cristal de las ópticas: tinte suave + destello diagonal; sin iluminación para que se note incluso en sombra */
+const GL = {};
+function glassMat(scene, kind, rgb) {
+  const key = 'glass' + kind;
+  if (GL[key] && !GL[key].getScene().isDisposed) return GL[key];
+  const t = new B.DynamicTexture(key, { width: 64, height: 64 }, scene, true), g = t.getContext(), c = rgb.join(',');
+  g.clearRect(0, 0, 64, 64);
+  const rd = g.createRadialGradient(32, 32, 8, 32, 32, 46); rd.addColorStop(0, `rgba(${c},0.07)`); rd.addColorStop(1, `rgba(${c},0.34)`);
+  g.fillStyle = rd; g.fillRect(0, 0, 64, 64);
+  const st = g.createLinearGradient(0, 64, 64, 0); st.addColorStop(0.18, 'rgba(255,255,255,0)'); st.addColorStop(0.3, 'rgba(255,255,255,0.2)'); st.addColorStop(0.4, 'rgba(255,255,255,0)'); st.addColorStop(0.55, 'rgba(255,255,255,0.08)'); st.addColorStop(0.62, 'rgba(255,255,255,0)');
+  g.fillStyle = st; g.fillRect(0, 0, 64, 64);
+  t.hasAlpha = true; t.update();
+  const m = new B.StandardMaterial(key, scene);
+  m.diffuseTexture = t; m.useAlphaFromDiffuseTexture = true; m.emissiveColor = new B.Color3(0.55, 0.55, 0.6); m.disableLighting = true; m.specularColor = B.Color3.Black(); m.backFaceCulling = false;
+  m.emissiveFresnelParameters = new B.FresnelParameters({ bias: 0.55, power: 2, leftColor: B.Color3.White(), rightColor: new B.Color3(0.4, 0.5, 0.6) });
+  return (GL[key] = m);
+}
+
+const PLUG = {};
+function plugMat(scene) {
+  if (PLUG.m && !PLUG.m.getScene().isDisposed) return PLUG.m;
+  const m = new B.StandardMaterial('plug', scene); m.disableColorWrite = true; m.backFaceCulling = false; m.disableLighting = true;
+  return (PLUG.m = m);
+}
+
 /* ---------- modelos ---------- */
 // Devuelve un TransformNode con: muzzle, grip (pos mano derecha), fore (pos mano izquierda), magNode, magRest, magDir, charge (pos del cerrojo), optic {type, eye:[y,z]}
 // opts.cfg = accesorios elegidos (ver attachments.js); sin cfg se construye la versión de fábrica.
-export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: cfg0 } = {}) {
+export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: cfg0, glass: glassOpt = false } = {}) {
   const scene = parent.getScene();
   const cfg = sanitizeCfg(key, cfg0);
   const g = new B.TransformNode('w_' + key, scene);
@@ -61,63 +86,124 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
   const To = (dm, th, t = 12) => MB.CreateTorus('g', { diameter: dm, thickness: th, tessellation: t }, scene);
   // tubo abierto (sin tapas): visto desde dentro no tapa la imagen
   const Tu = (dm, h, t = 14) => MB.CreateCylinder('g', { diameter: dm, height: h, tessellation: t, cap: B.Mesh.NO_CAP }, scene);
-  const glass = mat('gGlass', '#8fd6ff', { em: '#6fb8dc', noLight: true, alpha: 0.1 });
-  glass.backFaceCulling = false;
   const ret = reticleColor();
   // cristal + retícula: mallas aparte (alfa); solo en primera persona
-  const Glass = (w, hh, x, y, z) => { if (!forView) return; const m = MB.CreatePlane('keep', { width: w, height: hh }, scene); A(m, glass, x, y, z); m.renderingGroupId = 1; };
-  const Ret = (style, size, x, y, z, col) => { if (!forView) return; const m = MB.CreatePlane('keep', { size }, scene); A(m, reticleMat(scene, style, col || ret || '#ff4b4b'), x, y, z); m.renderingGroupId = 1; };
   const gmDim = mat('gEmD' + key, '#000000', { em: C3(WEAPONS[key].col).scale(0.45).toHexString(), noLight: true });
 
   /* --- raíl picatinny: barra con dientes sobre la tapa superior --- */
-  const Rail = (ry, z0, z1, w = 0.034) => {
+  const rw = key === 'pistol' ? 0.028 : 0.034;
+  const Rail = (ry, z0, z1, w = rw) => {
     const L = z1 - z0, n = Math.floor(L / 0.022);
     A(Bx(w - 0.006, 0.01, L, 0.002), dk, 0, ry - 0.007, (z0 + z1) / 2);
     for (let i = 0; i < n; i++) A(Bx(w, 0.006, 0.011, 0.001), mid, 0, ry - 0.003, z0 + 0.012 + i * ((L - 0.024) / Math.max(1, n - 1)));
   };
+  /* --- materiales de óptica: negro mate con bordes claros; detalle de color de equipo (tc) --- */
+  const od = mat('oDark', '#262c33', { spec: 0.2, pow: 18, em: '#14181d' }), om = mat('oMid', '#3a424b', { spec: 0.32, pow: 30, em: '#1c2229' }), ol = mat('oLite', '#66717d', { spec: 0.55, pow: 50, em: '#2a323a' });
+  const Cn = (dTop, dBot, hh, t = 18, open = true) => MB.CreateCylinder('g', { diameterTop: dTop, diameterBottom: dBot, height: hh, tessellation: t, cap: open ? B.Mesh.NO_CAP : B.Mesh.CAP_ALL }, scene);
+  // pieza de revolución a partir de un perfil [radio, posición axial]; se tumba sobre el eje z (rear -> front)
+  const Lt = (pts, t = 26) => MB.CreateLathe('g', { shape: pts.map(([r, a]) => new V3(r, a, 0)), tessellation: t, sideOrientation: B.Mesh.DOUBLESIDE }, scene);
+  // tapón de profundidad: tapa el interior del tubo (no pinta color) para que solo se vea el mundo por el ocular
+  const Plug = (r, y, z) => { if (!forView) return; const m = MB.CreateDisc('keep', { radius: r, tessellation: 28 }, scene); A(m, plugMat(scene), 0, y, z); m.renderingGroupId = 1; m.alphaIndex = 0; };
+  const Ax = Math.PI / 2; // giro para tumbar un cilindro sobre el eje z (+y pasa a +z)
+  /* montura al raíl: placa maciza, mordazas laterales que abrazan el raíl, tornillos y palanca */
+  const Mount = (ry, zc, len, w, lever = true) => {
+    A(Bx(w, 0.014, len, 0.004), od, 0, ry + 0.007, zc);
+    for (const z of [-0.3, 0.3]) for (const s of [-1, 1]) {
+      A(Bx(0.009, 0.026, len * 0.26, 0.002), om, s * (rw / 2 + 0.0045), ry - 0.007, zc + z * len);
+      A(Cy(0.011, 0.012, 8), ol, s * (rw / 2 + 0.011), ry - 0.006, zc + z * len, 0, 0, Ax);
+    }
+    if (lever) { A(Cy(0.014, 0.01, 10), ol, rw / 2 + 0.019, ry - 0.006, zc, 0, 0, Ax); A(Bx(0.006, 0.006, 0.026, 0.001), ol, rw / 2 + 0.026, ry - 0.006, zc); }
+  };
+  const GLASS_TINT = { holo: [120, 190, 255], red: [255, 200, 120], lens: [150, 205, 255] };
+  const Glass = (w, hh, x, y, z, kind = 'holo', round = false) => {
+    if (!forView && !glassOpt) return;
+    const m = round ? MB.CreateDisc('keep', { radius: w / 2, tessellation: 28 }, scene) : MB.CreatePlane('keep', { width: w, height: hh }, scene);
+    A(m, glassMat(scene, kind, GLASS_TINT[kind] || GLASS_TINT.holo), x, y, z); if (forView) m.renderingGroupId = 1;
+  };
+  const Ret = (style, size, x, y, z, col) => { if (!forView) return; const m = MB.CreatePlane('keep', { size }, scene); A(m, reticleMat(scene, style, col || ret || '#ff4b4b'), x, y, z); m.renderingGroupId = 1; };
+  /* torreta de ajuste: cuerpo + tapa con muescas */
+  const Turret = (x, y, z, rz, dm = 0.024, hh = 0.03) => {
+    const dx = -Math.sin(rz), dy = Math.cos(rz), at = (k) => [x + dx * k, y + dy * k, z];
+    A(Cy(dm, hh, 12), om, x, y, z, 0, 0, rz); A(Cy(dm + 0.008, 0.012, 12), ol, ...at(hh / 2 + 0.005), 0, 0, rz); A(Cy(dm + 0.011, 0.004, 12), od, ...at(hh / 2 + 0.0105), 0, 0, rz);
+  };
+
   /* --- ópticas montadas en el raíl: cada una devuelve {type, eye:[altura, z del ojo]} ---
      ry = altura de la cara superior del raíl, zc = centro de la montura. Todas se apoyan en ry. */
-  const Holo = (ry, zc, w = 0.06) => {
-    const sl = ry + 0.07, zf = zc + 0.05;
-    A(Bx(w + 0.006, 0.014, 0.1, 0.005), dk, 0, ry + 0.007, zc);
-    for (const s of [-1, 1]) { A(Bx(0.012, 0.014, 0.034, 0.003), mid, s * 0.025, ry - 0.004, zc); A(Bx(0.006, 0.075, 0.025, 0.002), dk, s * (w / 2 + 0.002), sl, zf - 0.01); }
-    A(Bx(w + 0.01, 0.008, 0.025, 0.003), mid, 0, sl + 0.041, zf - 0.01);
-    Glass(w - 0.004, 0.068, 0, sl, zf); Ret('holo', 0.036, 0, sl, zf - 0.002, ret || '#ff4b4b');
-    return { type: 'holo', eye: [sl, zf - 0.3] };
+  // Holográfica: caja con carcasa gruesa, techo con capucha, base maciza sobre el raíl y botones laterales. int = integrada en el cuerpo (sin raíl)
+  const Holo = (ry, zc, int = false) => {
+    const L = 0.115, hw = 0.037, y0 = ry + 0.024, wH = 0.05, sl = y0 + wH / 2, top = y0 + wH;
+    if (int) { A(Bx(0.094, 0.026, L + 0.05, 0.01), om, 0, ry + 0.003, zc); A(Bx(0.07, 0.014, L, 0.004), od, 0, ry + 0.02, zc); }
+    else { Mount(ry, zc, L, 0.07); A(Bx(0.072, 0.014, L, 0.005), od, 0, ry + 0.017, zc); }
+    for (const s of [-1, 1]) {
+      A(Bx(0.016, wH + 0.012, L, 0.004), od, s * (hw - 0.008), sl + 0.006, zc);                // pared lateral ancha
+      A(Bx(0.003, 0.008, 0.07, 0.001), gmDim, s * (hw + 0.0005), sl - 0.012, zc - 0.005);           // tira luminosa de equipo
+      A(Bx(0.008, wH + 0.012, 0.012, 0.003), om, s * (hw - 0.005), sl + 0.006, zc + L / 2 - 0.004); // marco delantero
+    }
+    A(Bx(2 * hw + 0.004, 0.014, L + 0.014, 0.005), od, 0, top + 0.007 + 0.004, zc + 0.005);      // techo con capucha
+    A(Bx(0.03, 0.005, 0.06, 0.001), tc, 0, top + 0.0165, zc + 0.002);
+    for (const s of [-1, 1]) A(Bx(0.004, wH * 0.55, 0.003, 0.001), tc, s * (hw - 0.008), sl, zc - L / 2 - 0.0015);                              // franja de equipo
+    A(Bx(2 * hw - 0.016, 0.008, 0.012, 0.003), om, 0, y0 + 0.004, zc + L / 2 - 0.004);            // peana delantera
+    A(Bx(0.024, 0.008, 0.03, 0.003), om, 0, y0 + 0.006, zc - 0.03);                                // emisor
+    for (const dz of [-0.026, 0.002]) A(Cy(0.013, 0.01, 10), ol, hw + 0.0045, sl - 0.004, zc + dz, 0, 0, Ax);  // botones laterales
+    A(Cy(0.016, 0.008, 12), om, -hw - 0.003, sl - 0.004, zc - 0.012, 0, 0, Ax);                   // rueda de brillo
+    Glass(2 * hw - 0.032 + 0.004, wH, 0, sl, zc + 0.04, 'holo'); Ret('holo', 0.042, 0, sl, zc + 0.038, ret || '#ff4b4b');
+    return { type: 'holo', eye: [sl, zc - 0.22] };
   };
-  const Reflex = (ry, zc) => {
-    const cy = ry + 0.037;
-    A(Bx(0.046, 0.012, 0.08, 0.004), dk, 0, ry + 0.006, zc);
-    for (const s of [-1, 1]) { A(Bx(0.012, 0.014, 0.03, 0.003), mid, s * 0.023, ry - 0.004, zc); A(Bx(0.006, 0.064, 0.05, 0.002), dk, s * 0.022, ry + 0.037, zc + 0.006); }
-    A(Bx(0.05, 0.008, 0.06, 0.003), mid, 0, ry + 0.066, zc + 0.004); A(Bx(0.05, 0.012, 0.008, 0.003), dk, 0, ry + 0.016, zc + 0.034);
-    Glass(0.04, 0.046, 0, cy, zc + 0.032); Ret('red', 0.034, 0, cy, zc + 0.03, ret || '#ff4b4b');
-    return { type: 'red', eye: [cy, zc - 0.28] };
+  // Réflex: cuerpo compacto en cuña con aro grueso alrededor del cristal
+  const Reflex = (ry, zc, int = false) => {
+    const cy = ry + 0.062, zr = zc + 0.03;
+    if (int) A(Bx(0.08, 0.026, 0.1, 0.01), om, 0, ry + 0.003, zc); else Mount(ry, zc, 0.085, 0.05);
+    A(Bx(0.056, 0.036, 0.09, 0.01, 0.84), od, 0, ry + 0.021, zc - 0.002);                         // cuña inferior
+    for (const s of [-1, 1]) { A(Bx(0.012, 0.05, 0.034, 0.004), od, s * 0.028, ry + 0.045, zr - 0.004); A(Bx(0.003, 0.008, 0.04, 0.001), gmDim, s * 0.0345, ry + 0.03, zc - 0.005); }
+    A(To(0.058, 0.014, 24), om, 0, cy, zr, Ax);                                                   // aro grueso
+    A(To(0.066, 0.004, 24), ol, 0, cy, zr + 0.005, Ax);
+    A(Bx(0.05, 0.012, 0.062, 0.005), od, 0, cy + 0.036, zr - 0.02);                               // visera superior
+    A(Bx(0.02, 0.004, 0.034, 0.001), tc, 0, cy + 0.043, zr - 0.02);
+    A(Bx(0.034, 0.02, 0.016, 0.004), od, 0, ry + 0.045, zc - 0.036);                              // cola trasera
+    A(Cy(0.012, 0.008, 10), ol, 0.0395, ry + 0.045, zr - 0.018, 0, 0, Ax);
+    Glass(0.046, 0, 0, cy, zr, 'red', true); Ret('red', 0.034, 0, cy, zr - 0.002, ret || '#ff4b4b');
+    return { type: 'red', eye: [cy, zr - 0.2] };
   };
+  // ACOG 2x: tubo grueso con ocular ancho y campana delantera, dos anillos con abrazaderas al raíl, torretas
   const Acog = (ry, zc) => {
-    const cy = ry + 0.065;
-    A(Tu(0.062, 0.26), dk, 0, cy, zc, Math.PI / 2); A(Tu(0.085, 0.07), mid, 0, cy, zc + 0.14, Math.PI / 2); A(Tu(0.072, 0.045), mid, 0, cy, zc - 0.135, Math.PI / 2);
-    A(To(0.075, 0.005, 18), lt, 0, cy, zc + 0.175, Math.PI / 2); A(Bx(0.03, 0.025, 0.12, 0.006), dk, 0, cy + 0.04, zc + 0.02); A(Bx(0.008, 0.006, 0.06, 0.002), gm, 0, cy + 0.054, zc + 0.02);
-    for (const z of [-0.07, 0.09]) A(Bx(0.034, 0.044, 0.04, 0.006), dk, 0, ry + 0.021, zc + z);
-    Glass(0.07, 0.07, 0, cy, zc + 0.16);
-    return { type: 'lens', zoom: 2, eye: [cy, zc - 0.3] };
+    const cy = ry + 0.058, R = 0.03, rim = zc - 0.145;
+    Mount(ry, zc + 0.02, 0.15, 0.044);
+    for (const z of [-0.045, 0.08]) A(Bx(0.04, 0.032, 0.034, 0.008), od, 0, ry + 0.027, zc + z);
+    A(Lt([[0.0285, -0.145], [0.04, -0.145], [0.0435, -0.141], [0.0435, -0.118], [0.037, -0.099], [0.031, -0.09], [0.031, -0.06], [0.0375, -0.058], [0.0375, -0.034], [0.031, -0.032], [0.031, 0.065], [0.0375, 0.067], [0.0375, 0.091], [0.033, 0.093],
+      [0.034, 0.1], [0.054, 0.14], [0.054, 0.186], [0.048, 0.188]]), om, 0, cy, zc, Ax);
+    A(Lt([[0.0446, -0.128], [0.0446, -0.121]], 26), tc, 0, cy, zc, Ax); A(Lt([[0.0555, 0.15], [0.0555, 0.16]], 26), tc, 0, cy, zc, Ax); // anillos de color de equipo
+    Turret(0, cy + R + 0.012, zc - 0.03, 0);                                                         // elevación
+    Turret(R + 0.012, cy, zc - 0.03, -Ax);                                                           // deriva
+    A(Bx(0.026, 0.012, 0.13, 0.004), od, 0, cy + R + 0.004, zc + 0.07); A(Bx(0.008, 0.004, 0.1, 0.001), tc, 0, cy + R + 0.0105, zc + 0.07); // asa con tira de equipo
+    Plug(0.0287, cy, rim + 0.004); Glass(0.057, 0, 0, cy, rim + 0.0025, 'lens', true); Glass(0.09, 0, 0, cy, zc + 0.18, 'lens', true);
+    return { type: 'lens', zoom: 2, eye: [cy, rim - 0.15], ring: { r: 0.0285, d: 0.15 }, kind: 'acog' };
   };
+  // Telescopio 4x: tubo largo, ocular ancho, gran campana, tres anillos y torretas grandes
   const Scope = (ry, zc) => {
-    const cy = ry + 0.06;
-    A(Tu(0.05, 0.32), dk, 0, cy, zc, Math.PI / 2); A(Tu(0.08, 0.1), mid, 0, cy, zc + 0.17, Math.PI / 2); A(Tu(0.062, 0.05), mid, 0, cy, zc - 0.17, Math.PI / 2); A(To(0.075, 0.008), gm, 0, cy, zc + 0.22, Math.PI / 2);
-    A(Cy(0.02, 0.03), mid, 0, cy + 0.032, zc); A(Cy(0.02, 0.03), mid, 0.032, cy, zc, 0, 0, Math.PI / 2);
-    for (const z of [-0.06, 0.08]) A(Bx(0.03, 0.048, 0.03, 0.006), dk, 0, ry + 0.024, zc + z);
-    return { type: 'scope', zoom: 4, eye: [cy, zc - 0.34] };
+    const cy = ry + 0.068, R = 0.028, rim = zc - 0.24;
+    Mount(ry, zc, 0.22, 0.046);
+    for (const z of [-0.08, 0.02, 0.1]) A(Bx(0.04, 0.042, 0.036, 0.008), od, 0, ry + 0.033, zc + z);
+    A(Lt([[0.031, -0.24], [0.0415, -0.24], [0.0445, -0.235], [0.0445, -0.2], [0.037, -0.175], [0.0285, -0.16], [0.0285, -0.1], [0.036, -0.098], [0.036, -0.07], [0.0285, -0.068], [0.0285, 0.0], [0.036, 0.002], [0.036, 0.04], [0.0285, 0.042], [0.0285, 0.08], [0.036, 0.082], [0.036, 0.12], [0.0285, 0.122],
+      [0.0285, 0.16], [0.032, 0.17], [0.057, 0.215], [0.057, 0.3], [0.051, 0.302]], 28), om, 0, cy, zc, Ax);
+    A(Lt([[0.0455, -0.225], [0.0455, -0.215]], 28), tc, 0, cy, zc, Ax); A(Lt([[0.0585, 0.27], [0.0585, 0.28]], 28), tc, 0, cy, zc, Ax);
+    Turret(0, cy + R + 0.014, zc - 0.02, 0, 0.028, 0.034); Turret(R + 0.014, cy, zc - 0.02, -Ax, 0.028, 0.034);
+    A(Cy(0.044, 0.02, 16), om, -R - 0.012, cy, zc + 0.02, 0, 0, Ax); A(Cy(0.05, 0.006, 16), ol, -R - 0.025, cy, zc + 0.02, 0, 0, Ax); // dial de paralaje
+    Plug(0.0325, cy, rim + 0.004); Glass(0.064, 0, 0, cy, rim + 0.0025, 'lens', true); Glass(0.1, 0, 0, cy, zc + 0.3, 'lens', true);
+    return { type: 'scope', zoom: 4, eye: [cy, rim - 0.4], ring: { r: 0.0315, d: 0.4 }, kind: 'scope' };
   };
-  // alza de hierro genérica sobre el raíl: aro trasero y punto delantero a la misma altura
-  const Iron = (ry, zr, zf) => {
-    const L = ry + 0.044;
-    A(Bx(0.04, 0.016, 0.026, 0.004), dk, 0, ry + 0.008, zr);
-    for (const s of [-1, 1]) A(Bx(0.006, 0.03, 0.014, 0.002), dk, s * 0.014, ry + 0.028, zr);
-    A(To(0.03, 0.006, 16), mid, 0, L, zr, Math.PI / 2);
-    A(Bx(0.03, 0.012, 0.03, 0.004), dk, 0, ry + 0.006, zf);
-    for (const s of [-1, 1]) A(Bx(0.004, 0.04, 0.012, 0.001), mid, s * 0.012, ry + 0.02, zf);
-    A(Bx(0.007, 0.036, 0.01, 0.002), mid, 0, ry + 0.024, zf); A(Bx(0.006, 0.006, 0.004, 0.001), gm, 0, L - 0.003, zf - 0.006);
-    return { type: 'iron', eye: [L, zr - 0.2] };
+  // Alza de hierro maciza: bloque trasero con muesca en U y punto delantero con alas protectoras, ambos fijados a una base
+  // yr/yf = altura de la superficie donde apoyan; la línea de mira pasa por la punta del punto
+  const Iron = (yr, zr, yf, zf, wr = 0.046, wf = 0.036) => {
+    const hr = 0.05, sy = yr + hr - 0.006;
+    A(Bx(wr, 0.012, 0.034, 0.003), om, 0, yr + 0.006, zr);                                           // base trasera
+    for (const s of [-1, 1]) { A(Bx(0.015, hr, 0.026, 0.004), od, s * (wr / 2 - 0.0075), yr + hr / 2 + 0.006, zr); A(Bx(0.005, 0.006, 0.003, 0.001), gmDim, s * (wr / 2 - 0.0075), yr + hr + 0.002, zr - 0.0135); }
+    A(Bx(wr - 0.012, 0.014, 0.026, 0.003), od, 0, yr + 0.019, zr);                                   // fondo de la muesca
+    A(Bx(wf, 0.014, 0.04, 0.003), om, 0, yf + 0.007, zf);                                            // base delantera
+    const ph = sy - yf + 0.003;                                                                      // altura del punto sobre su apoyo
+    for (const s of [-1, 1]) A(Bx(0.005, ph - 0.002, 0.016, 0.002), od, s * (wf / 2 - 0.004), yf + 0.014 + (ph - 0.014) / 2, zf - 0.004); // alas protectoras
+    A(Bx(0.009, ph - 0.006, 0.012, 0.002), ol, 0, yf + 0.014 + (ph - 0.02) / 2 + 0.003, zf);
+    A(Bx(0.006, 0.006, 0.004, 0.001), gmDim, 0, yf + ph - 0.003, zf - 0.007);
+    return { type: 'iron', eye: [sy - 0.002, zr - 0.2] };
   };
 
   /* --- accesorios de cañón / agarre / culata --- */
@@ -175,11 +261,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     case 'pistol':
       A(Bx(0.06, 0.09, 0.3, 0.015), dk, 0, 0.02, 0.06); cur = slideNode; A(Bx(0.065, 0.04, 0.26, 0.012), tc, 0, 0.075, 0.06); cur = g; Brl(0.03, 0.1, 0.19, 0.03);
       A(Bx(0.055, 0.15, 0.08, 0.012), dk, 0, -0.09, -0.06, -0.25); A(Bx(0.015, 0.02, 0.12), gm, 0.035, 0.03, 0.06);
-      nativeIron = () => {
-        for (const s of [-1, 1]) { A(Bx(0.01, 0.04, 0.02, 0.003), mid, s * 0.017, 0.11, -0.06); A(Bx(0.005, 0.005, 0.004, 0.001), gm, s * 0.017, 0.12, -0.0695); }
-        A(Bx(0.044, 0.012, 0.03, 0.004), mid, 0, 0.097, -0.06); A(Bx(0.01, 0.034, 0.012, 0.003), mid, 0, 0.109, 0.17); A(Bx(0.006, 0.006, 0.004, 0.001), gm, 0, 0.1195, 0.1635);
-        return { type: 'iron', eye: [0.126, -0.3] };
-      };
+      nativeIron = () => Iron(0.095, -0.06, 0.095, 0.17, 0.05, 0.03);
       Mag(0, -0.1, -0.06, -0.25, { w: 0.05, h: 0.13, d: 0.07 }, (P) => P(Bx(0.05, 0.13, 0.07, 0.01), dk, 0, -0.03, 0));
       mz = 0.3 + dz; by = 0.03; mw = 0.03; ry = 0.095; rz0 = -0.02; rz1 = 0.14; oz = 0.04; showRail = cfg.optic !== 'iron';
       grip = new V3(0, -0.1, -0.06); fore = new V3(0, -0.13, -0.02); charge = new V3(0, 0.08, 0); break;
@@ -197,11 +279,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       A(Bx(0.12, 0.13, 0.5, 0.025), dk, 0, 0, 0); A(Cy(0.06, 0.46 + dz), mid, -0.032, 0.03, 0.4 + dz / 2, Math.PI / 2); A(Cy(0.06, 0.46 + dz), mid, 0.032, 0.03, 0.4 + dz / 2, Math.PI / 2);
       A(Bx(0.14, 0.07, 0.22, 0.02), tc, 0, -0.06, 0.3); A(Bx(0.012, 0.012, 0.2), gm, 0.066, 0.06, 0.3); A(Bx(0.07, 0.15, 0.08, 0.015), dk, 0, -0.11, -0.13, -0.3);
       Stock(0.09, 0.12, 0.26, 0.025, 0.8, tc, -0.02, -0.36);
-      nativeIron = () => {
-        A(To(0.038, 0.005, 18), mid, 0, 0.122, -0.04, Math.PI / 2); A(Bx(0.007, 0.03, 0.012, 0.002), dk, 0, 0.082, -0.04);
-        A(Bx(0.01, 0.065, 0.012, 0.003), mid, 0, 0.0925, 0.62 + dz); A(Bx(0.008, 0.008, 0.004, 0.001), gm, 0, 0.1235, 0.6135 + dz);
-        return { type: 'ghost', eye: [0.122, -0.2] };
-      };
+      nativeIron = () => Iron(0.065, -0.04, 0.058, 0.6 + dz, 0.06, 0.04);
       Mag(0.0, -0.08, 0.02, 0, { w: 0.12, h: 0.09, d: 0.04 }, (P) => { for (let i = 0; i < 3; i++) P(Cy(0.04, 0.09, 8), mat('gShell', '#c4472f', { spec: 0.3 }), (i - 1) * 0.04, 0, 0).rotation.x = Math.PI / 2; });
       mz = 0.64 + dz; by = 0.03; mw = 0.1; ry = 0.065; rz0 = -0.2; rz1 = 0.2; oz = 0.0; fore = new V3(0, -0.1, 0.3); charge = new V3(0, -0.05, 0.3); break;
     case 'rail':
@@ -214,12 +292,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     case 'launcher':
       A(Cy(0.17, 0.62, 12), dk, 0, 0.03, 0.12, Math.PI / 2); A(Cy(0.21, 0.14, 12), mid, 0, 0.03, 0.46, Math.PI / 2); A(Cy(0.14, 0.04, 12), gm, 0, 0.03, 0.54, Math.PI / 2);
       A(Bx(0.09, 0.06, 0.36, 0.015), tc, 0, 0.14, 0.1);
-      nativeIron = () => {
-        for (const s of [-1, 1]) A(Bx(0.008, 0.12, 0.01, 0.002), mid, s * 0.026, 0.23, -0.02);
-        A(Bx(0.06, 0.005, 0.008, 0.001), mid, 0, 0.2, -0.02); A(Bx(0.06, 0.005, 0.008, 0.001), mid, 0, 0.235, -0.02); A(Bx(0.06, 0.008, 0.01, 0.002), mid, 0, 0.292, -0.02);
-        A(Bx(0.007, 0.13, 0.008, 0.002), mid, 0, 0.2, 0.5); A(Bx(0.006, 0.006, 0.004, 0.001), gm, 0, 0.267, 0.496);
-        return { type: 'ladder', eye: [0.265, -0.42] };
-      };
+      nativeIron = () => Reflex(0.17, 0.04, true); // mira réflex integrada en la carcasa superior
       A(Bx(0.07, 0.15, 0.08, 0.015), dk, 0, -0.11, -0.1, -0.3); Stock(0.1, 0.11, 0.2, 0.025, 0.8, mid, 0.0, -0.3); A(Bx(0.07, 0.07, 0.2, 0.015), dk, 0, -0.1, 0.22);
       for (const s of [-1, 1]) A(Bx(0.008, 0.06, 0.34, 0.003), gm, s * 0.0875, 0.03, 0.2);
       Mag(0, 0.0, 0.1, 0, { w: 0.14, h: 0.18, d: 0.14 }, (P) => P(Cy(0.14, 0.18, 10), tc, 0, 0.0, 0).rotation.x = Math.PI / 2);
@@ -228,7 +301,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     default:
       A(Bx(0.09, 0.13, 0.4, 0.025), dk, 0, 0, 0); A(Bx(0.1, 0.05, 0.3, 0.015), tc, 0, 0.09, 0.0);
       A(To(0.09, 0.004, 24), gm, 0, 0.17, 0.62, Math.PI / 2); A(To(0.06, 0.003, 16), lt, 0, 0.17, 0.62, Math.PI / 2); A(Bx(0.006, 0.12, 0.01, 0.002), mid, 0, 0.1, 0.62);
-      nativeIron = () => { for (const s of [-1, 1]) A(Bx(0.007, 0.04, 0.012, 0.002), mid, s * 0.026, 0.135, -0.1); return { type: 'emitter', eye: [0.17, -0.36] }; };
+      nativeIron = () => Holo(0.115, 0.0, true); // holográfica integrada en el cuerpo
       for (let i = 0; i < 4; i++) A(To(0.14 - i * 0.012, 0.02), i % 2 ? gm : lt, 0, 0.02, 0.24 + i * 0.075, Math.PI / 2);
       g.fins = [];
       for (const s of [-1, 1]) {
@@ -243,11 +316,11 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
   }
   // raíl superior + óptica elegida (la de fábrica de cada arma es DEFAULTS[key])
   if (slideNode) cur = slideNode;
-  if (showRail) Rail(ry, rz0, rz1, key === 'pistol' ? 0.028 : 0.034);
-  const oid = cfg.optic;
+  const oid = cfg.optic, oid0 = oid;
+  if (showRail && !(oid0 === 'iron' && nativeIron && (key === 'launcher' || key === 'arc' || key === 'shotgun'))) Rail(ry, rz0, rz1, key === 'pistol' ? 0.028 : 0.034);
   if (oid === 'iron' && nativeIron) optic = nativeIron();
-  else if (oid === 'iron') optic = Iron(ry, rz0 + 0.04, rz1 - 0.02);
-  else if (oid === 'holo') optic = Holo(ry, oz, key === 'smg' ? 0.06 : 0.06);
+  else if (oid === 'iron') optic = Iron(ry, rz0 + 0.04, ry, rz1 - 0.02);
+  else if (oid === 'holo') optic = Holo(ry, oz);
   else if (oid === 'red') optic = Reflex(ry, oz);
   else if (oid === 'acog') optic = Acog(ry, oz);
   else optic = Scope(ry, oz);

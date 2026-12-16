@@ -632,7 +632,7 @@ export class Game {
     if (W.heat && !(trig && !this.overheated)) { s.h = Math.max(0, s.h - W.heat.cool * dt); if (this.overheated && s.h < W.heat.resume) this.overheated = false; }
     // arma en pantalla
     const speed = Math.hypot(this.me.vx, this.me.vz);
-    this.vm.update(dt, { ads: this.ads, speed: this.me.ground ? speed : speed * 0.4, reload: this.reloadT > 0 ? 1 - this.reloadT / this.reloadDur : 0, recoil: this.recoil, partial: this.reloadPart, hidden: !alive || scoped || this.phase !== 'play' });
+    this.vm.update(dt, { ads: this.ads, speed: this.me.ground ? speed : speed * 0.4, reload: this.reloadT > 0 ? 1 - this.reloadT / this.reloadDur : 0, recoil: this.recoil, partial: this.reloadPart, hidden: !alive || this.phase !== 'play' });
     for (const ev of this.vm.events) { if (ev === 'gr_release') this.releaseGrenade(); else this.vmEvent(ev); }
     this.tickHeatSmoke(dt, W);
     this.scoped = scoped; this.curW = W;

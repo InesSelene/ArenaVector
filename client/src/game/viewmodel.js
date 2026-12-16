@@ -3,6 +3,7 @@ import { B } from '../engine/babylon.js';
 import { bev, mat, mergeChildren, C3 } from '../engine/Geometry.js';
 import { buildWeapon, WEAPONS } from './weapons.js';
 import { buildGrenade } from './grenade.js';
+import { ScopeOverlay } from './scopeOverlay.js';
 import { teamMat, team2Mat, suitMat, darkMat, gloveMat } from './soldier.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder, UP = new V3(0, 1, 0);
@@ -121,7 +122,7 @@ export class ViewModel {
     this.fx = null; this.noflash = false; this.fcfg = FLASH.rifle; this.trailT = 0; this.trail = null;
     this.flash.isVisible = false; this.flash.isPickable = false; this.flash.renderingGroupId = 1;
     this.flashT = 0; this.events = [];
-    this.bobT = 0; this.melee = 0;
+    this.bobT = 0; this.melee = 0; this.scopeOv = new ScopeOverlay();
   }
   setWeapon(key, lo, noAnim, cfg) {
     if (this.g) { this.flash.parent = null; if (this.trail) this.trail.n.parent = null; this.g.dispose(false, false); this.g = null; if (this.armL) { this.armL.dispose(); this.armL = null; } }
@@ -264,6 +265,7 @@ export class ViewModel {
     } else if (this.thrT > 0) { this.thrT = 0; if (this.hg) this.hg.n.setEnabled(false); }
     this.prevReload = p;
     aimState.ads = s.hidden ? 0 : ads; aimState.optic = g.optic;
+    this.scopeOv.update(s.hidden ? 0 : s.ads, g.optic, this.cam.fov, innerHeight);
     this.aimT -= dt;
     if (this.aimT <= 0) { this.aimT = 0.1; aimState.enemy = !s.hidden && this._lookingAtEnemy(); }
     rig.position.set(px, py, pz); rig.rotation.set(rx, ry, rz);
