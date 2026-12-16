@@ -540,6 +540,7 @@ export class Game {
   }
   menuTick(dt) {
     this.showCam.alpha += dt * this.spin;
+    if (this.armoryTick) this.armoryTick(dt);
     this.showcaseT = (this.showcaseT || 0) + dt;
     for (const s of this.pickups.spawns) if (s.node.isEnabled()) s.node.rotation.y += dt;
   }

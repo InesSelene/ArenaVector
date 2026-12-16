@@ -17,6 +17,7 @@ import { HUD, buildTouchLayer } from './game/hud.js';
 import { Game } from './game/Game.js';
 import { initMenu } from './game/menu.js';
 import { initCustomize } from './game/customize.js';
+import { initArmory } from './game/armory.js';
 
 const qs = new URLSearchParams(location.search);
 const TOUCH = qs.has('touch') || ((matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window) && !qs.has('desk'));
@@ -50,6 +51,7 @@ function boot() {
   const game = new Game({ renderer, engine, input, audio, net, lobby, hud, physics, fx, settings, touch: TOUCH, ui: UI, TX });
   initMenu(game, { touch: TOUCH, lobby, defaults });
   initCustomize(game, { onDone: () => game.closeCustomize() });
+  initArmory(game);
   game.camFor('main');
   game.setShowcase(game.lo);
   hud.show(false);

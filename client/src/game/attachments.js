@@ -106,6 +106,6 @@ export function statBars(W) {
     'Precisión': cl(100 * (1 - (W.adsSpread * 0.6 + W.spread * 0.4) / 0.05)),
     'Control': cl(100 - (rc.v * 1000 + rc.h * 600) * 2),
     'Cadencia': cl(100 * Math.min(1, (0.06 / W.rate) ** 0.55)),
-    'Movilidad': cl(92 - W.adsZoom * 8 + ((W.adsK || 1) - 1) * 60 + ((W.moveK || 1) - 1) * 150),
+    'Movilidad': cl(92 - W.adsZoom * 8 + ((W.adsK || 1) - 1) * 40 + ((W.moveK || 1) - 1) * 150),
   };
 }
