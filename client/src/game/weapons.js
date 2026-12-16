@@ -2,6 +2,7 @@
 import { B } from '../engine/babylon.js';
 import { bev, mat, mergeChildren, C3 } from '../engine/Geometry.js';
 import { Storage } from '../engine/Storage.js';
+import { sanitizeCfg } from './attachments.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
 
@@ -34,7 +35,8 @@ function reticleMat(scene, style, color) {
   if (RT[key] && !RT[key].getScene().isDisposed) return RT[key];
   const t = new B.DynamicTexture(key, { width: 128, height: 128 }, scene, true), g = t.getContext();
   g.clearRect(0, 0, 128, 128); g.strokeStyle = color; g.fillStyle = color; g.lineCap = 'round'; g.shadowColor = color; g.shadowBlur = 8;
-  if (style === 'holo') { g.lineWidth = 4; g.beginPath(); g.arc(64, 64, 38, 0, 7); g.stroke(); g.beginPath(); g.arc(64, 64, 4.5, 0, 7); g.fill(); for (const a of [0, 1.5708, 3.1416, 4.7124]) { g.beginPath(); g.moveTo(64 + Math.cos(a) * 38, 64 + Math.sin(a) * 38); g.lineTo(64 + Math.cos(a) * 50, 64 + Math.sin(a) * 50); g.stroke(); } }
+  if (style === 'red') { g.lineWidth = 2; g.beginPath(); g.arc(64, 64, 7, 0, 7); g.fill(); }
+  else if (style === 'holo') { g.lineWidth = 4; g.beginPath(); g.arc(64, 64, 38, 0, 7); g.stroke(); g.beginPath(); g.arc(64, 64, 4.5, 0, 7); g.fill(); for (const a of [0, 1.5708, 3.1416, 4.7124]) { g.beginPath(); g.moveTo(64 + Math.cos(a) * 38, 64 + Math.sin(a) * 38); g.lineTo(64 + Math.cos(a) * 50, 64 + Math.sin(a) * 50); g.stroke(); } }
   else { g.lineWidth = 3; g.beginPath(); g.arc(64, 64, 3.5, 0, 7); g.fill(); g.beginPath(); g.moveTo(64, 74); g.lineTo(54, 98); g.moveTo(64, 74); g.lineTo(74, 98); g.stroke(); }
   t.hasAlpha = true; t.update();
   const m = new B.StandardMaterial(key, scene);
@@ -43,9 +45,11 @@ function reticleMat(scene, style, color) {
 }
 
 /* ---------- modelos ---------- */
-// Devuelve un TransformNode con: muzzle, grip (pos mano derecha), fore (pos mano izquierda), magNode, magRest, magDir, charge (pos del cerrojo), sight [y,z]
-export function buildWeapon(key, hex, parent, pos, tc, { forView = false } = {}) {
+// Devuelve un TransformNode con: muzzle, grip (pos mano derecha), fore (pos mano izquierda), magNode, magRest, magDir, charge (pos del cerrojo), optic {type, eye:[y,z]}
+// opts.cfg = accesorios elegidos (ver attachments.js); sin cfg se construye la versión de fábrica.
+export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: cfg0 } = {}) {
   const scene = parent.getScene();
+  const cfg = sanitizeCfg(key, cfg0);
   const g = new B.TransformNode('w_' + key, scene);
   g.parent = parent; g.position.copyFrom(pos);
   const dk = mat('gDark', '#22272d', { spec: 0.5, pow: 64 }), mid = mat('gMid', '#5e6873', { spec: 0.7, pow: 80 }), lt = mat('gLight', '#9aa6b2', { spec: 0.7, pow: 80 });
@@ -62,97 +66,188 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false } = {})
   // cristal + retícula: mallas aparte (alfa); solo en primera persona
   const Glass = (w, hh, x, y, z) => { if (!forView) return; const m = MB.CreatePlane('keep', { width: w, height: hh }, scene); A(m, glass, x, y, z); m.renderingGroupId = 1; };
   const Ret = (style, size, x, y, z, col) => { if (!forView) return; const m = MB.CreatePlane('keep', { size }, scene); A(m, reticleMat(scene, style, col || ret || '#ff4b4b'), x, y, z); m.renderingGroupId = 1; };
-  // mira holográfica abierta: base, placas laterales finas y aro frontal; devuelve la posición del ojo [y, z]
-  const Holo = (y0, zc, w = 0.06) => {
-    const sl = y0 + 0.07, zf = zc + 0.05;
-    A(Bx(w + 0.006, 0.014, 0.1, 0.005), dk, 0, y0 + 0.007, zc);
-    for (const s of [-1, 1]) A(Bx(0.006, 0.075, 0.025, 0.002), dk, s * (w / 2 + 0.002), sl, zf - 0.01);
+  const gmDim = mat('gEmD' + key, '#000000', { em: C3(WEAPONS[key].col).scale(0.45).toHexString(), noLight: true });
+
+  /* --- raíl picatinny: barra con dientes sobre la tapa superior --- */
+  const Rail = (ry, z0, z1, w = 0.034) => {
+    const L = z1 - z0, n = Math.floor(L / 0.022);
+    A(Bx(w - 0.006, 0.01, L, 0.002), dk, 0, ry - 0.007, (z0 + z1) / 2);
+    for (let i = 0; i < n; i++) A(Bx(w, 0.006, 0.011, 0.001), mid, 0, ry - 0.003, z0 + 0.012 + i * ((L - 0.024) / Math.max(1, n - 1)));
+  };
+  /* --- ópticas montadas en el raíl: cada una devuelve {type, eye:[altura, z del ojo]} ---
+     ry = altura de la cara superior del raíl, zc = centro de la montura. Todas se apoyan en ry. */
+  const Holo = (ry, zc, w = 0.06) => {
+    const sl = ry + 0.07, zf = zc + 0.05;
+    A(Bx(w + 0.006, 0.014, 0.1, 0.005), dk, 0, ry + 0.007, zc);
+    for (const s of [-1, 1]) { A(Bx(0.012, 0.014, 0.034, 0.003), mid, s * 0.025, ry - 0.004, zc); A(Bx(0.006, 0.075, 0.025, 0.002), dk, s * (w / 2 + 0.002), sl, zf - 0.01); }
     A(Bx(w + 0.01, 0.008, 0.025, 0.003), mid, 0, sl + 0.041, zf - 0.01);
     Glass(w - 0.004, 0.068, 0, sl, zf); Ret('holo', 0.036, 0, sl, zf - 0.002, ret || '#ff4b4b');
-    return [sl, zf - 0.3];
+    return { type: 'holo', eye: [sl, zf - 0.3] };
   };
-    const gmDim = mat('gEmD' + key, '#000000', { em: C3(WEAPONS[key].col).scale(0.45).toHexString(), noLight: true });
-  let optic = null;
-  // cargador como nodo aparte para animarlo en la recarga
+  const Reflex = (ry, zc) => {
+    const cy = ry + 0.037;
+    A(Bx(0.046, 0.012, 0.08, 0.004), dk, 0, ry + 0.006, zc);
+    for (const s of [-1, 1]) { A(Bx(0.012, 0.014, 0.03, 0.003), mid, s * 0.023, ry - 0.004, zc); A(Bx(0.006, 0.064, 0.05, 0.002), dk, s * 0.022, ry + 0.037, zc + 0.006); }
+    A(Bx(0.05, 0.008, 0.06, 0.003), mid, 0, ry + 0.066, zc + 0.004); A(Bx(0.05, 0.012, 0.008, 0.003), dk, 0, ry + 0.016, zc + 0.034);
+    Glass(0.04, 0.046, 0, cy, zc + 0.032); Ret('red', 0.034, 0, cy, zc + 0.03, ret || '#ff4b4b');
+    return { type: 'red', eye: [cy, zc - 0.28] };
+  };
+  const Acog = (ry, zc) => {
+    const cy = ry + 0.065;
+    A(Tu(0.062, 0.26), dk, 0, cy, zc, Math.PI / 2); A(Tu(0.085, 0.07), mid, 0, cy, zc + 0.14, Math.PI / 2); A(Tu(0.072, 0.045), mid, 0, cy, zc - 0.135, Math.PI / 2);
+    A(To(0.075, 0.005, 18), lt, 0, cy, zc + 0.175, Math.PI / 2); A(Bx(0.03, 0.025, 0.12, 0.006), dk, 0, cy + 0.04, zc + 0.02); A(Bx(0.008, 0.006, 0.06, 0.002), gm, 0, cy + 0.054, zc + 0.02);
+    for (const z of [-0.07, 0.09]) A(Bx(0.034, 0.044, 0.04, 0.006), dk, 0, ry + 0.021, zc + z);
+    Glass(0.07, 0.07, 0, cy, zc + 0.16);
+    return { type: 'lens', zoom: 2, eye: [cy, zc - 0.3] };
+  };
+  const Scope = (ry, zc) => {
+    const cy = ry + 0.06;
+    A(Tu(0.05, 0.32), dk, 0, cy, zc, Math.PI / 2); A(Tu(0.08, 0.1), mid, 0, cy, zc + 0.17, Math.PI / 2); A(Tu(0.062, 0.05), mid, 0, cy, zc - 0.17, Math.PI / 2); A(To(0.075, 0.008), gm, 0, cy, zc + 0.22, Math.PI / 2);
+    A(Cy(0.02, 0.03), mid, 0, cy + 0.032, zc); A(Cy(0.02, 0.03), mid, 0.032, cy, zc, 0, 0, Math.PI / 2);
+    for (const z of [-0.06, 0.08]) A(Bx(0.03, 0.048, 0.03, 0.006), dk, 0, ry + 0.024, zc + z);
+    return { type: 'scope', zoom: 4, eye: [cy, zc - 0.34] };
+  };
+  // alza de hierro genérica sobre el raíl: aro trasero y punto delantero a la misma altura
+  const Iron = (ry, zr, zf) => {
+    const L = ry + 0.044;
+    A(Bx(0.04, 0.016, 0.026, 0.004), dk, 0, ry + 0.008, zr);
+    for (const s of [-1, 1]) A(Bx(0.006, 0.03, 0.014, 0.002), dk, s * 0.014, ry + 0.028, zr);
+    A(To(0.03, 0.006, 16), mid, 0, L, zr, Math.PI / 2);
+    A(Bx(0.03, 0.012, 0.03, 0.004), dk, 0, ry + 0.006, zf);
+    for (const s of [-1, 1]) A(Bx(0.004, 0.04, 0.012, 0.001), mid, s * 0.012, ry + 0.02, zf);
+    A(Bx(0.007, 0.036, 0.01, 0.002), mid, 0, ry + 0.024, zf); A(Bx(0.006, 0.006, 0.004, 0.001), gm, 0, L - 0.003, zf - 0.006);
+    return { type: 'iron', eye: [L, zr - 0.2] };
+  };
+
+  /* --- accesorios de cañón / agarre / culata --- */
+  const dz0 = { rifle: 0.12, smg: 0.1, carbine: 0.12, pistol: 0.06, shotgun: 0.1 }[key] || 0;
+  const dz = cfg.barrel === 'long' ? dz0 : cfg.barrel === 'short' ? -dz0 * 0.55 : 0;
+  const Brl = (d, len, z0, y) => A(Cy(d, len + dz), mid, 0, y, z0 + (len + dz) / 2, Math.PI / 2);
+  const Muzzle = (zEnd, y, big = 0.05) => {
+    switch (cfg.muzzle) {
+      case 'supp': { const L = key === 'pistol' ? 0.17 : 0.22; A(Cy(Math.max(big, 0.052), L, 12), dk, 0, y, zEnd + L / 2 - 0.01, Math.PI / 2); A(Cy(Math.max(big, 0.052) + 0.006, 0.02, 12), mid, 0, y, zEnd + 0.01, Math.PI / 2); A(Cy(Math.max(big, 0.052) + 0.006, 0.02, 12), mid, 0, y, zEnd + L - 0.02, Math.PI / 2); return L - 0.01; }
+      case 'brake': A(Cy(big + 0.012, 0.06, 10), dk, 0, y, zEnd + 0.02, Math.PI / 2); for (const dz2 of [0.008, 0.032]) A(Bx(big + 0.03, 0.012, 0.012, 0.002), mid, 0, y, zEnd + dz2); A(Bx(0.012, big + 0.03, 0.012, 0.002), mid, 0, y, zEnd + 0.02); return 0.05;
+      case 'comp': A(Cy(big + 0.01, 0.05, 10), dk, 0, y, zEnd + 0.015, Math.PI / 2); A(Bx(0.022, 0.018, 0.04, 0.004), mid, 0, y + big / 2 + 0.006, zEnd + 0.02); A(Bx(0.022, 0.006, 0.02, 0.002), gm, 0, y + big / 2 + 0.016, zEnd + 0.02); return 0.04;
+      default: return 0;
+    }
+  };
+  // empuñadura bajo el guardamanos; devuelve la nueva posición de la mano izquierda (o null)
+  const Grip = (hy, hz) => {
+    if (cfg.grip === 'vert') { A(Bx(0.04, 0.11, 0.042, 0.01), dk, 0, hy - 0.055, hz); A(Bx(0.05, 0.022, 0.05, 0.006), mid, 0, hy - 0.012, hz); A(Bx(0.044, 0.014, 0.046, 0.004), mid, 0, hy - 0.11, hz); return new V3(0, hy - 0.06, hz); }
+    if (cfg.grip === 'angled') { A(Bx(0.04, 0.1, 0.05, 0.01), dk, 0, hy - 0.04, hz + 0.025, -0.75); A(Bx(0.05, 0.02, 0.06, 0.006), mid, 0, hy - 0.008, hz + 0.01); return new V3(0, hy - 0.05, hz + 0.04); }
+    return null;
+  };
+  const Stock = (w, h, d, c, t, mt, y, z) => {
+    if (cfg.stock === 'light') { w *= 0.85; h *= 0.78; d *= 0.72; z += d * 0.17; } else if (cfg.stock === 'heavy') { w *= 1.16; h *= 1.22; d *= 1.1; z -= d * 0.04; A(Bx(w * 1.05, h * 1.1, 0.025, 0.008), dk, 0, y, z - d / 2 - 0.004); A(Bx(w * 0.6, 0.03, d * 0.6, 0.008), tc, 0, y + h / 2 + 0.012, z + d * 0.08); }
+    return A(Bx(w, h, d, c, t), mt, 0, y, z);
+  };
+  // cargador como nodo aparte para animarlo en la recarga; sz = tamaño aproximado para ampliarlo / decorar el rápido
   let magNode = null;
-  const Mag = (x, y, z, tilt, build) => {
-    magNode = new B.TransformNode('mag', scene); magNode.parent = g; magNode.position.set(x, y, z); magNode.rotation.x = tilt;
-    build((m, mt, mx = 0, my = 0, mz = 0) => { m.parent = magNode; m.position.set(mx, my, mz); m.material = mt; m.isPickable = false; return m; });
-    g.magRest = new V3(x, y, z); g.magDir = new V3(0, -Math.cos(tilt), -Math.sin(tilt));
+  const Mag = (x, y, z, tilt, sz, build) => {
+    const sc = cfg.mag === 'ext' ? 1.38 : 1, dir = new V3(0, -Math.cos(tilt), -Math.sin(tilt)), off = dir.scale((sz.h * (sc - 1)) / 2);
+    magNode = new B.TransformNode('mag', scene); magNode.parent = g; magNode.position.set(x + off.x, y + off.y, z + off.z); magNode.rotation.x = tilt; magNode.scaling.y = sc;
+    build((m, mt, mx = 0, my = 0, mz2 = 0) => { m.parent = magNode; m.position.set(mx, my, mz2); m.material = mt; m.isPickable = false; return m; });
+    const P = (m, mt, mx, my, mz2) => { m.parent = magNode; m.position.set(mx, my, mz2); m.material = mt; m.isPickable = false; return m; };
+    if (cfg.mag === 'fast') { P(Bx(sz.w + 0.012, 0.022, sz.d + 0.012, 0.004), gm, 0, -sz.h / 2 + 0.005, 0); P(Bx(sz.w + 0.004, 0.02, sz.d + 0.004, 0.004), tc, 0, sz.h * 0.28, 0); }
+    if (cfg.mag === 'ext') P(Bx(sz.w + 0.01, 0.02, sz.d + 0.01, 0.004), mid, 0, -sz.h / 2 + 0.005, 0);
+    g.magRest = magNode.position.clone(); g.magDir = dir;
   };
-  let mz = 0.56, grip = new V3(0, -0.12, -0.12), fore = new V3(0, -0.07, 0.22), charge = new V3(0, 0.1, -0.05), sight = [0.14, 0.02];
+  let mz = 0.56, grip = new V3(0, -0.12, -0.12), fore = new V3(0, -0.07, 0.22), charge = new V3(0, 0.1, -0.05), by = 0.02, mw = 0.05;
+  let ry = 0.105, rz0 = -0.2, rz1 = 0.18, oz = 0.02, nativeIron = null, showRail = true, optic = null;
+  // mazo de piezas por arma (cuerpo, culata, cargador); las ópticas se montan al final según cfg.optic
   switch (key) {
     case 'rifle':
-      A(Bx(0.09, 0.12, 0.52, 0.02), dk, 0, 0, 0); A(Bx(0.1, 0.05, 0.42, 0.015), tc, 0, 0.08, -0.02); A(Cy(0.045, 0.32), mid, 0, 0.01, 0.4, Math.PI / 2);
+      A(Bx(0.09, 0.12, 0.52, 0.02), dk, 0, 0, 0); A(Bx(0.1, 0.05, 0.42, 0.015), tc, 0, 0.08, -0.02); Brl(0.045, 0.32, 0.24, 0.01);
       A(Bx(0.11, 0.1, 0.14, 0.02), dk, 0, 0, 0.24); A(Bx(0.02, 0.03, 0.1), gm, 0.058, 0, 0.24);
-      Mag(0, -0.14, 0.08, 0.3, (P) => P(Bx(0.07, 0.2, 0.09, 0.015), dk));
-      A(Bx(0.06, 0.15, 0.07, 0.015), dk, 0, -0.11, -0.13, -0.3); A(Bx(0.07, 0.1, 0.24, 0.02, 0.85), mid, 0, -0.01, -0.36); optic = { type: 'holo', eye: Holo(0.105, 0.02) };
-      A(Cy(0.06, 0.04), dk, 0, 0.01, 0.56, Math.PI / 2); break;
+      Mag(0, -0.14, 0.08, 0.3, { w: 0.07, h: 0.2, d: 0.09 }, (P) => P(Bx(0.07, 0.2, 0.09, 0.015), dk));
+      A(Bx(0.06, 0.15, 0.07, 0.015), dk, 0, -0.11, -0.13, -0.3); Stock(0.07, 0.1, 0.24, 0.02, 0.85, mid, -0.01, -0.36);
+      A(Cy(0.06, 0.04), dk, 0, 0.01, 0.56 + dz, Math.PI / 2); mz = 0.58 + dz; by = 0.01; mw = 0.05;
+      ry = 0.105; rz0 = -0.2; rz1 = 0.18; oz = 0.02; break;
     case 'pistol':
-      A(Bx(0.06, 0.09, 0.3, 0.015), dk, 0, 0.02, 0.06); A(Bx(0.065, 0.04, 0.26, 0.012), tc, 0, 0.075, 0.06); A(Cy(0.03, 0.1), mid, 0, 0.03, 0.24, Math.PI / 2);
+      A(Bx(0.06, 0.09, 0.3, 0.015), dk, 0, 0.02, 0.06); A(Bx(0.065, 0.04, 0.26, 0.012), tc, 0, 0.075, 0.06); Brl(0.03, 0.1, 0.19, 0.03);
       A(Bx(0.055, 0.15, 0.08, 0.012), dk, 0, -0.09, -0.06, -0.25); A(Bx(0.015, 0.02, 0.12), gm, 0.035, 0.03, 0.06);
-      for (const s of [-1, 1]) { A(Bx(0.01, 0.04, 0.02, 0.003), mid, s * 0.017, 0.11, -0.06); A(Bx(0.005, 0.005, 0.004, 0.001), gm, s * 0.017, 0.12, -0.0695); }
-      A(Bx(0.044, 0.012, 0.03, 0.004), mid, 0, 0.097, -0.06); A(Bx(0.01, 0.034, 0.012, 0.003), mid, 0, 0.109, 0.17); A(Bx(0.006, 0.006, 0.004, 0.001), gm, 0, 0.1195, 0.1635);
-      optic = { type: 'iron', eye: [0.126, -0.3] };
-      Mag(0, -0.1, -0.06, -0.25, (P) => P(Bx(0.05, 0.13, 0.07, 0.01), mid, 0, -0.03, 0));
-      mz = 0.3; grip = new V3(0, -0.1, -0.06); fore = new V3(0, -0.13, -0.02); charge = new V3(0, 0.08, 0); break;
+      A(Bx(0.05, 0.012, 0.02, 0.004), dk, 0, 0.1, 0.19 + dz); // boquilla
+      nativeIron = () => {
+        for (const s of [-1, 1]) { A(Bx(0.01, 0.04, 0.02, 0.003), mid, s * 0.017, 0.11, -0.06); A(Bx(0.005, 0.005, 0.004, 0.001), gm, s * 0.017, 0.12, -0.0695); }
+        A(Bx(0.044, 0.012, 0.03, 0.004), mid, 0, 0.097, -0.06); A(Bx(0.01, 0.034, 0.012, 0.003), mid, 0, 0.109, 0.17); A(Bx(0.006, 0.006, 0.004, 0.001), gm, 0, 0.1195, 0.1635);
+        return { type: 'iron', eye: [0.126, -0.3] };
+      };
+      Mag(0, -0.1, -0.06, -0.25, { w: 0.05, h: 0.13, d: 0.07 }, (P) => P(Bx(0.05, 0.13, 0.07, 0.01), mid, 0, -0.03, 0));
+      mz = 0.24 + dz; by = 0.03; mw = 0.03; ry = 0.095; rz0 = -0.02; rz1 = 0.14; oz = 0.04; showRail = cfg.optic !== 'iron';
+      grip = new V3(0, -0.1, -0.06); fore = new V3(0, -0.13, -0.02); charge = new V3(0, 0.08, 0); break;
     case 'smg':
-      A(Bx(0.08, 0.12, 0.4, 0.02), dk, 0, 0, 0.02); A(Bx(0.085, 0.04, 0.3, 0.012), tc, 0, 0.08, 0); A(Cy(0.04, 0.2), mid, 0, 0.02, 0.32, Math.PI / 2); A(Cy(0.065, 0.12), dk, 0, 0.02, 0.4, Math.PI / 2);
-      Mag(0, -0.2, 0.06, 0.04, (P) => P(Bx(0.05, 0.3, 0.08, 0.012), dk));
-      A(Bx(0.055, 0.14, 0.07, 0.015), dk, 0, -0.1, -0.14, -0.28); A(Bx(0.06, 0.07, 0.26, 0.015, 0.7), mid, 0, 0.0, -0.3); A(Bx(0.015, 0.03, 0.18), gm, 0.043, 0.01, 0.08); optic = { type: 'holo', eye: Holo(0.095, 0.06, 0.06) };
-      mz = 0.47; fore = new V3(0, -0.06, 0.2); break;
+      A(Bx(0.08, 0.12, 0.4, 0.02), dk, 0, 0, 0.02); A(Bx(0.085, 0.04, 0.3, 0.012), tc, 0, 0.08, 0); Brl(0.04, 0.2, 0.22, 0.02); A(Cy(0.065, 0.12), dk, 0, 0.02, 0.4 + dz, Math.PI / 2);
+      Mag(0, -0.2, 0.06, 0.04, { w: 0.05, h: 0.3, d: 0.08 }, (P) => P(Bx(0.05, 0.3, 0.08, 0.012), dk));
+      A(Bx(0.055, 0.14, 0.07, 0.015), dk, 0, -0.1, -0.14, -0.28); Stock(0.06, 0.07, 0.26, 0.015, 0.7, mid, 0.0, -0.3); A(Bx(0.015, 0.03, 0.18), gm, 0.043, 0.01, 0.08);
+      mz = 0.47 + dz; by = 0.02; mw = 0.04; ry = 0.1; rz0 = -0.15; rz1 = 0.15; oz = 0.05; fore = new V3(0, -0.06, 0.2); break;
     case 'carbine':
-      A(Bx(0.075, 0.11, 0.62, 0.018), dk, 0, 0, 0.06); A(Bx(0.08, 0.04, 0.5, 0.012), tc, 0, 0.075, 0.04); A(Cy(0.035, 0.5), mid, 0, 0.02, 0.5, Math.PI / 2); A(Bx(0.03, 0.05, 0.16), gm, 0.043, 0.0, 0.22);
-      A(Tu(0.062, 0.26), dk, 0, 0.16, 0.04, Math.PI / 2); A(Tu(0.085, 0.07), mid, 0, 0.16, 0.18, Math.PI / 2); A(Tu(0.072, 0.045), mid, 0, 0.16, -0.095, Math.PI / 2); A(To(0.075, 0.005, 18), lt, 0, 0.16, 0.215, Math.PI / 2);
-      A(Bx(0.03, 0.03, 0.03), dk, 0, 0.09, 0.0); A(Bx(0.03, 0.03, 0.03), dk, 0, 0.09, 0.11);
-      Glass(0.07, 0.07, 0, 0.16, 0.2); optic = { type: 'lens', zoom: 2, eye: [0.16, -0.26] };
-      Mag(0, -0.14, 0.06, 0.12, (P) => P(Bx(0.06, 0.19, 0.08, 0.013), dk));
-      A(Bx(0.055, 0.15, 0.07, 0.015), dk, 0, -0.11, -0.14, -0.3); A(Bx(0.065, 0.1, 0.3, 0.02, 0.8), mid, 0, -0.015, -0.4); A(Cy(0.05, 0.05), dk, 0, 0.02, 0.77, Math.PI / 2);
-      mz = 0.8; fore = new V3(0, -0.07, 0.3); break;
+      A(Bx(0.075, 0.11, 0.62, 0.018), dk, 0, 0, 0.06); A(Bx(0.08, 0.04, 0.5, 0.012), tc, 0, 0.075, 0.04); Brl(0.035, 0.5, 0.25, 0.02); A(Bx(0.03, 0.05, 0.16), gm, 0.043, 0.0, 0.22);
+      Mag(0, -0.14, 0.06, 0.12, { w: 0.06, h: 0.19, d: 0.08 }, (P) => P(Bx(0.06, 0.19, 0.08, 0.013), dk));
+      A(Bx(0.055, 0.15, 0.07, 0.015), dk, 0, -0.11, -0.14, -0.3); Stock(0.065, 0.1, 0.3, 0.02, 0.8, mid, -0.015, -0.4); A(Cy(0.05, 0.05), dk, 0, 0.02, 0.77 + dz, Math.PI / 2);
+      mz = 0.8 + dz; by = 0.02; mw = 0.035; ry = 0.095; rz0 = -0.2; rz1 = 0.3; oz = 0.04; fore = new V3(0, -0.07, 0.3); break;
     case 'shotgun':
-      A(Bx(0.12, 0.13, 0.5, 0.025), dk, 0, 0, 0); A(Cy(0.06, 0.46), mid, -0.032, 0.03, 0.4, Math.PI / 2); A(Cy(0.06, 0.46), mid, 0.032, 0.03, 0.4, Math.PI / 2);
+      A(Bx(0.12, 0.13, 0.5, 0.025), dk, 0, 0, 0); A(Cy(0.06, 0.46 + dz), mid, -0.032, 0.03, 0.4 + dz / 2, Math.PI / 2); A(Cy(0.06, 0.46 + dz), mid, 0.032, 0.03, 0.4 + dz / 2, Math.PI / 2);
       A(Bx(0.14, 0.07, 0.22, 0.02), tc, 0, -0.06, 0.3); A(Bx(0.012, 0.012, 0.2), gm, 0.066, 0.06, 0.3); A(Bx(0.07, 0.15, 0.08, 0.015), dk, 0, -0.11, -0.13, -0.3);
-      A(Bx(0.09, 0.12, 0.26, 0.025, 0.8), tc, 0, -0.02, -0.36);
-      A(To(0.038, 0.005, 18), mid, 0, 0.122, -0.04, Math.PI / 2); A(Bx(0.007, 0.03, 0.012, 0.002), dk, 0, 0.082, -0.04);
-      A(Bx(0.01, 0.065, 0.012, 0.003), mid, 0, 0.0925, 0.62); A(Bx(0.008, 0.008, 0.004, 0.001), gm, 0, 0.1235, 0.6135); optic = { type: 'ghost', eye: [0.122, -0.2] };
-      Mag(0.0, -0.08, 0.02, 0, (P) => { for (let i = 0; i < 3; i++) P(Cy(0.04, 0.09, 8), mat('gShell', '#c4472f', { spec: 0.3 }), (i - 1) * 0.04, 0, 0).rotation.x = Math.PI / 2; });
-      mz = 0.64; fore = new V3(0, -0.1, 0.3); charge = new V3(0, -0.05, 0.3); break;
+      Stock(0.09, 0.12, 0.26, 0.025, 0.8, tc, -0.02, -0.36);
+      nativeIron = () => {
+        A(To(0.038, 0.005, 18), mid, 0, 0.122, -0.04, Math.PI / 2); A(Bx(0.007, 0.03, 0.012, 0.002), dk, 0, 0.082, -0.04);
+        A(Bx(0.01, 0.065, 0.012, 0.003), mid, 0, 0.0925, 0.62 + dz); A(Bx(0.008, 0.008, 0.004, 0.001), gm, 0, 0.1235, 0.6135 + dz);
+        return { type: 'ghost', eye: [0.122, -0.2] };
+      };
+      Mag(0.0, -0.08, 0.02, 0, { w: 0.12, h: 0.09, d: 0.04 }, (P) => { for (let i = 0; i < 3; i++) P(Cy(0.04, 0.09, 8), mat('gShell', '#c4472f', { spec: 0.3 }), (i - 1) * 0.04, 0, 0).rotation.x = Math.PI / 2; });
+      mz = 0.64 + dz; by = 0.03; mw = 0.1; ry = 0.065; rz0 = -0.2; rz1 = 0.2; oz = 0.0; fore = new V3(0, -0.1, 0.3); charge = new V3(0, -0.05, 0.3); break;
     case 'rail':
       A(Bx(0.08, 0.12, 0.7, 0.02), dk, 0, 0, 0.05); A(Bx(0.09, 0.05, 0.5, 0.015), tc, 0, 0.085, 0);
       for (let i = 0; i < 4; i++) A(To(0.1, 0.025), i % 2 ? gm : mid, 0, 0.02, 0.32 + i * 0.08, Math.PI / 2);
-      A(Cy(0.03, 0.42), mid, 0, 0.02, 0.5, Math.PI / 2); A(Tu(0.05, 0.32), dk, 0, 0.17, 0.0, Math.PI / 2); A(Tu(0.08, 0.1), mid, 0, 0.17, 0.17, Math.PI / 2); A(Tu(0.062, 0.05), mid, 0, 0.17, -0.17, Math.PI / 2);
-      for (const z of [-0.06, 0.08]) A(Bx(0.03, 0.06, 0.03, 0.006), dk, 0, 0.125, z); A(To(0.075, 0.008), gm, 0, 0.17, 0.22, Math.PI / 2); optic = { type: 'scope', zoom: 4, eye: [0.17, -0.34] };
-      A(Bx(0.07, 0.15, 0.08, 0.015), dk, 0, -0.12, -0.13, -0.3); A(Bx(0.07, 0.12, 0.28, 0.02, 0.8), mid, 0, -0.02, -0.42);
-      Mag(0, -0.07, 0.14, 0, (P) => P(Bx(0.07, 0.08, 0.14, 0.015), gm));
-      mz = 0.72; fore = new V3(0, -0.08, 0.25); break;
+      A(Cy(0.03, 0.42), mid, 0, 0.02, 0.5, Math.PI / 2);
+      A(Bx(0.07, 0.15, 0.08, 0.015), dk, 0, -0.12, -0.13, -0.3); Stock(0.07, 0.12, 0.28, 0.02, 0.8, mid, -0.02, -0.42);
+      Mag(0, -0.07, 0.14, 0, { w: 0.07, h: 0.08, d: 0.14 }, (P) => P(Bx(0.07, 0.08, 0.14, 0.015), gm));
+      mz = 0.72; by = 0.02; ry = 0.11; rz0 = -0.25; rz1 = 0.25; oz = 0.0; fore = new V3(0, -0.08, 0.25); break;
     case 'launcher':
       A(Cy(0.17, 0.62, 12), dk, 0, 0.03, 0.12, Math.PI / 2); A(Cy(0.21, 0.14, 12), mid, 0, 0.03, 0.46, Math.PI / 2); A(Cy(0.14, 0.04, 12), gm, 0, 0.03, 0.54, Math.PI / 2);
-      A(Bx(0.09, 0.06, 0.36, 0.015), tc, 0, 0.14, 0.1); for (const s of [-1, 1]) A(Bx(0.008, 0.12, 0.01, 0.002), mid, s * 0.026, 0.23, -0.02);
-      A(Bx(0.06, 0.005, 0.008, 0.001), mid, 0, 0.2, -0.02); A(Bx(0.06, 0.005, 0.008, 0.001), mid, 0, 0.235, -0.02); A(Bx(0.06, 0.008, 0.01, 0.002), mid, 0, 0.292, -0.02);
-      A(Bx(0.007, 0.13, 0.008, 0.002), mid, 0, 0.2, 0.5); A(Bx(0.006, 0.006, 0.004, 0.001), gm, 0, 0.267, 0.496); optic = { type: 'ladder', eye: [0.265, -0.42] };
-      A(Bx(0.07, 0.15, 0.08, 0.015), dk, 0, -0.11, -0.1, -0.3); A(Bx(0.1, 0.11, 0.2, 0.025, 0.8), mid, 0, 0.0, -0.3); A(Bx(0.07, 0.07, 0.2, 0.015), dk, 0, -0.1, 0.22);
+      A(Bx(0.09, 0.06, 0.36, 0.015), tc, 0, 0.14, 0.1);
+      nativeIron = () => {
+        for (const s of [-1, 1]) A(Bx(0.008, 0.12, 0.01, 0.002), mid, s * 0.026, 0.23, -0.02);
+        A(Bx(0.06, 0.005, 0.008, 0.001), mid, 0, 0.2, -0.02); A(Bx(0.06, 0.005, 0.008, 0.001), mid, 0, 0.235, -0.02); A(Bx(0.06, 0.008, 0.01, 0.002), mid, 0, 0.292, -0.02);
+        A(Bx(0.007, 0.13, 0.008, 0.002), mid, 0, 0.2, 0.5); A(Bx(0.006, 0.006, 0.004, 0.001), gm, 0, 0.267, 0.496);
+        return { type: 'ladder', eye: [0.265, -0.42] };
+      };
+      A(Bx(0.07, 0.15, 0.08, 0.015), dk, 0, -0.11, -0.1, -0.3); Stock(0.1, 0.11, 0.2, 0.025, 0.8, mid, 0.0, -0.3); A(Bx(0.07, 0.07, 0.2, 0.015), dk, 0, -0.1, 0.22);
       for (const s of [-1, 1]) A(Bx(0.008, 0.06, 0.34, 0.003), gm, s * 0.0875, 0.03, 0.2);
-      Mag(0, 0.0, 0.1, 0, (P) => P(Cy(0.14, 0.18, 10), tc, 0, 0.0, 0).rotation.x = Math.PI / 2);
-      mz = 0.62; fore = new V3(0, -0.12, 0.22); charge = new V3(0, 0.03, 0.46); break;
+      Mag(0, 0.0, 0.1, 0, { w: 0.14, h: 0.18, d: 0.14 }, (P) => P(Cy(0.14, 0.18, 10), tc, 0, 0.0, 0).rotation.x = Math.PI / 2);
+      mz = 0.62; by = 0.03; ry = 0.17; rz0 = -0.1; rz1 = 0.28; oz = 0.04; fore = new V3(0, -0.12, 0.22); charge = new V3(0, 0.03, 0.46); break;
     case 'arc':
     default:
       A(Bx(0.09, 0.13, 0.4, 0.025), dk, 0, 0, 0); A(Bx(0.1, 0.05, 0.3, 0.015), tc, 0, 0.09, 0.0);
       A(To(0.09, 0.004, 24), gm, 0, 0.17, 0.62, Math.PI / 2); A(To(0.06, 0.003, 16), lt, 0, 0.17, 0.62, Math.PI / 2); A(Bx(0.006, 0.12, 0.01, 0.002), mid, 0, 0.1, 0.62);
-      for (const s of [-1, 1]) A(Bx(0.007, 0.04, 0.012, 0.002), mid, s * 0.026, 0.135, -0.1); optic = { type: 'emitter', eye: [0.17, -0.36] };
+      nativeIron = () => { for (const s of [-1, 1]) A(Bx(0.007, 0.04, 0.012, 0.002), mid, s * 0.026, 0.135, -0.1); return { type: 'emitter', eye: [0.17, -0.36] }; };
       for (let i = 0; i < 4; i++) A(To(0.14 - i * 0.012, 0.02), i % 2 ? gm : lt, 0, 0.02, 0.24 + i * 0.075, Math.PI / 2);
       for (const s of [-1, 1]) { A(Bx(0.02, 0.02, 0.34, 0.006), mid, s * 0.065, 0.045, 0.4); A(Bx(0.02, 0.02, 0.34, 0.006), mid, s * 0.065, -0.005, 0.4); A(Bx(0.025, 0.05, 0.02, 0.006), gm, s * 0.065, 0.02, 0.58); }
       A(MB.CreateSphere('g', { diameter: 0.07, segments: 6 }, scene), gmDim, 0, 0.02, 0.52);
-      A(Bx(0.07, 0.15, 0.08, 0.015), dk, 0, -0.11, -0.13, -0.3); A(Bx(0.08, 0.1, 0.22, 0.02, 0.85), mid, 0, -0.015, -0.3);
+      A(Bx(0.07, 0.15, 0.08, 0.015), dk, 0, -0.11, -0.13, -0.3); Stock(0.08, 0.1, 0.22, 0.02, 0.85, mid, -0.015, -0.3);
       A(Cy(0.07, 0.2, 10), dk, 0, -0.1, 0.06, Math.PI / 2); A(Bx(0.02, 0.025, 0.16), gm, 0.047, 0.0, 0.12);
-      Mag(0, 0.105, -0.03, 0, (P) => P(Cy(0.06, 0.05, 8), gmDim, 0, 0, 0));
-      mz = 0.64; fore = new V3(0, -0.075, 0.2); break;
+      Mag(0, 0.105, -0.03, 0, { w: 0.06, h: 0.05, d: 0.06 }, (P) => P(Cy(0.06, 0.05, 8), gmDim, 0, 0, 0));
+      mz = 0.64; by = 0.02; ry = 0.115; rz0 = -0.15; rz1 = 0.15; oz = 0.0; fore = new V3(0, -0.075, 0.2); break;
   }
+  // raíl superior + óptica elegida (la de fábrica de cada arma es DEFAULTS[key])
+  if (showRail) Rail(ry, rz0, rz1, key === 'pistol' ? 0.028 : 0.034);
+  const oid = cfg.optic;
+  if (oid === 'iron' && nativeIron) optic = nativeIron();
+  else if (oid === 'iron') optic = Iron(ry, rz0 + 0.04, rz1 - 0.02);
+  else if (oid === 'holo') optic = Holo(ry, oz, key === 'smg' ? 0.06 : 0.06);
+  else if (oid === 'red') optic = Reflex(ry, oz);
+  else if (oid === 'acog') optic = Acog(ry, oz);
+  else optic = Scope(ry, oz);
+  // piezas de cañón y empuñadura
+  const mex = Muzzle(mz, by, mw);
+  const gf = (() => { const hg = { rifle: [-0.06, 0.26], smg: [-0.06, 0.12], carbine: [-0.055, 0.3], shotgun: [-0.095, 0.3], rail: [-0.06, 0.3], launcher: [-0.135, 0.22], arc: [-0.135, 0.2] }[key]; return hg && Grip(hg[0], hg[1]); })();
+  if (gf) fore = gf;
   mergeChildren(g, false);
   if (magNode) mergeChildren(magNode, false);
   g.magNode = magNode;
-  g.muzzle = new B.TransformNode('mz', scene); g.muzzle.parent = g; g.muzzle.position.set(0, 0.02, mz);
-  g.optic = optic || { type: 'iron', eye: sight }; g.sight = g.optic.eye;
-  g.grip = grip; g.fore = fore; g.charge = charge; g.mzLen = mz;
+  g.muzzle = new B.TransformNode('mz', scene); g.muzzle.parent = g; g.muzzle.position.set(0, by, mz + mex);
+  g.optic = optic; g.sight = g.optic.eye; g.cfg = cfg;
+  g.grip = grip; g.fore = fore; g.charge = charge; g.mzLen = mz + mex;
   return g;
 }
 

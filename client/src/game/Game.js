@@ -4,6 +4,7 @@ import { levelOnly } from '../engine/Physics.js';
 import { makeCode } from '../engine/Net.js';
 import { esc } from '../engine/UI.js';
 import { WEAPONS, START, newSlot, RC_PAT } from './weapons.js';
+import { applyAttachments, getCfg } from './attachments.js';
 import { buildSoldier, setSoldierWeapon, animateSoldier, disposeSoldier, sanitizeLoadout } from './soldier.js';
 import { ViewModel } from './viewmodel.js';
 import { Pickups } from './pickups.js';
@@ -14,6 +15,7 @@ import { arr, jitter } from './util.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
 const EYE = 1.62, GRAV = 19;
+const SUPP = { f: [900, 140], dur: 0.08, vol: 0.1, sfx: 'suppressed' };
 const capOf = (k) => Math.round(WEAPONS[k].reserve * 1.5);
 const now = () => performance.now();
 
@@ -157,8 +159,8 @@ export class Game {
     if (id === this.myId && this.me) {
       this.me.c.position.set(...sp); this.me.vy = this.me.vx = this.me.vz = 0;
       this.yaw = Math.atan2(-sp[0], -sp[2]); this.pitch = 0;
-      this.inv = { slots: START.map(newSlot), cur: 0 }; this.grenades = 2; this.reloadT = 0; this.ads = 0; this.chargeT = 0; this.overheated = false; this.burstLeft = 0;
-      this.vm.setWeapon(this.curSlot().k, this.P[this.myId].lo, true);
+      this.WA = {}; this.inv = { slots: START.map((k) => ({ ...newSlot(k), a: this.wOf(k).mag })), cur: 0 }; this.grenades = 2; this.reloadT = 0; this.ads = 0; this.chargeT = 0; this.overheated = false; this.burstLeft = 0;
+      this.vm.setWeapon(this.curSlot().k, this.P[this.myId].lo, true, getCfg(this.curSlot().k));
     }
     const b = this.bots.get(id);
     if (b) { b.mv.c.position.set(...sp); b.mv.vy = 0; b.mv.vx = b.mv.vz = 0; this.bots.reset(b); }
@@ -219,8 +221,8 @@ export class Game {
     for (const [mesh, hd] of [[MB.CreateCapsule('myhb', { radius: 0.36, height: 1.55 }, this.scene), 0], [MB.CreateSphere('myhh', { diameter: 0.36, segments: 6 }, this.scene), 1]]) {
       mesh.parent = this.me.c; mesh.position.y = hd ? 1.68 : 0.78; mesh.visibility = 0; mesh.isPickable = true; mesh.metadata = { pid: this.myId, head: hd };
     }
-    this.inv = { slots: START.map(newSlot), cur: 0 };
-    this.vm.setWeapon(this.curSlot().k, this.P[this.myId].lo, true);
+    this.WA = {}; this.inv = { slots: START.map((k) => ({ ...newSlot(k), a: this.wOf(k).mag })), cur: 0 };
+    this.vm.setWeapon(this.curSlot().k, this.P[this.myId].lo, true, getCfg(this.curSlot().k));
     this.pickups.spawns.forEach((s) => s.node.setEnabled(s.on));
     if (m === 'client') this.P[this.myId].dead = true; else this.spawnAt(this.myId, this.pickSpawn());
     this.bots.prepare();
@@ -280,18 +282,22 @@ export class Game {
     else if (n === 'grenade') { if (this.meleeT <= 0) this.throwMine(); }
     else if (n === 'melee') { if (this.meleeT <= 0) { this.meleeT = 0.55; this.vm.startMelee(); this.meleeDone = false; } }
   }
+  /** Arma con los accesorios del jugador local (cacheada; se invalida al cambiar el armero). */
+  wOf(k) { this.WA = this.WA || {}; return this.WA[k] || (this.WA[k] = applyAttachments(k, getCfg(k))); }
+  refreshAttach() { this.WA = {}; if (this.vm && this.inv && this.phase === 'play') this.vm.setWeapon(this.curSlot().k, this.P[this.myId].lo, true, getCfg(this.curSlot().k)); }
+  cfgFor(k) { return getCfg(k); }
   startReload() {
-    const s = this.curSlot(), W = WEAPONS[s.k];
+    const s = this.curSlot(), W = this.wOf(s.k);
     if (this.reloadT > 0 || this.chargeT > 0) return;
     if (W.heat) { if (s.h < 0.15) return; } else if (s.a >= W.mag || s.r <= 0) return;
-    this.reloadT = this.reloadDur = W.reload; this.ads = Math.min(this.ads, 0.3); this.input.held.aim = false; this.burstLeft = 0;
-    this.net.send({ t: 'reload', d: W.reload }); this.net.broadcast({ t: 'reload', id: this.myId, d: W.reload });
+    this.reloadT = this.reloadDur = W.reload * (s.a > 0 ? 0.9 : 1); this.reloadPart = s.a > 0 && !W.shells; this.ads = Math.min(this.ads, 0.3); this.input.held.aim = false; this.burstLeft = 0;
+    this.net.send({ t: 'reload', d: this.reloadDur }); this.net.broadcast({ t: 'reload', id: this.myId, d: this.reloadDur });
     this.sendAds(0);
   }
   swap() {
     if (this.reloadT > 0 && !WEAPONS[this.curSlot().k].heat) this.reloadT = 0;
     this.reloadT = 0; this.inv.cur = 1 - this.inv.cur; this.ads = 0; this.input.held.aim = false; this.chargeT = 0; this.burstLeft = 0; this.fireT = 0.38; this.overheated = false;
-    this.vm.setWeapon(this.curSlot().k, this.P[this.myId].lo); this.audio.play('swap');
+    this.vm.setWeapon(this.curSlot().k, this.P[this.myId].lo, false, getCfg(this.curSlot().k)); this.audio.play('swap');
     this.hud.tip(WEAPONS[this.curSlot().k].name);
   }
   sendAds(v) { if (this._ads === v) return; this._ads = v; this.net.send({ t: 'ads', v }); this.net.broadcast({ t: 'ads', id: this.myId, v }); }
@@ -322,7 +328,7 @@ export class Game {
     this.yaw += dy * k; this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + dp * k));
   }
   curSpread() {
-    const W = WEAPONS[this.curSlot().k], sp = Math.hypot(this.me.vx, this.me.vz), cr = 1 - this.crouchT * 0.4;
+    const W = this.wOf(this.curSlot().k), sp = Math.hypot(this.me.vx, this.me.vz), cr = 1 - this.crouchT * 0.4;
     const base = (W.spread + (W.adsSpread - W.spread) * this.ads) * cr;
     return base + this.bloom * (1 - this.ads * 0.5) + (sp / 7.2) * 0.008 * (1 - this.ads) * (1 - this.crouchT * 0.5) + (this.me.ground ? 0 : 0.014);
   }
@@ -339,7 +345,7 @@ export class Game {
 
   /* ---------- disparo ---------- */
   shoot(melee) {
-    const s = this.curSlot(), W = melee ? null : WEAPONS[s.k];
+    const s = this.curSlot(), W = melee ? null : this.wOf(s.k);
     const o = this.cam.globalPosition.clone(), dir = this.cam.getDirection(B.Axis.Z);
     if (W && W.projectile) { this.fireProjectile(o, dir, W, s); return; }
     const hits = {}, ends = [], n = melee ? 1 : W.pellets, sp = melee ? 0 : this.curSpread(), imp = [];
@@ -372,8 +378,8 @@ export class Game {
     const wn = melee ? 'golpe' : W.name, wk = melee ? '' : s.k;
     if (this.isAuth()) {
       for (const [v, h] of hl) this.damage(v, h.d, this.myId, h.h, wn, [this.me.c.position.x, this.me.c.position.z], wk);
-      if (!melee) this.net.broadcast({ t: 'fx', id: this.myId, w: s.k, o: arr(mz), e: ends.map(arr) });
-    } else this.net.send({ t: 'shot', w: melee ? 'melee' : s.k, o: melee ? null : arr(mz), e: ends.map(arr), hits: hl.map(([v, h]) => [v, Math.round(h.d), h.h]) });
+      if (!melee) this.net.broadcast({ t: 'fx', id: this.myId, w: s.k, o: arr(mz), e: ends.map(arr), sp: W.supp ? 1 : 0 });
+    } else this.net.send({ t: 'shot', sp: !melee && W.supp ? 1 : 0, w: melee ? 'melee' : s.k, o: melee ? null : arr(mz), e: ends.map(arr), hits: hl.map(([v, h]) => [v, Math.round(h.d), h.h]) });
   }
   /** Casquillo expulsado por el lado derecho del arma. */
   casingOut(W, key) {
@@ -510,7 +516,7 @@ export class Game {
   applyGot(w, a, r) {
     const j = this.inv.slots.findIndex((s) => s.k === w);
     if (j >= 0) { const s = this.inv.slots[j]; s.r = Math.min(capOf(w), s.r + a + r); }
-    else { this.inv.slots[this.inv.cur] = { k: w, a, r, h: 0 }; this.vm.setWeapon(w, this.P[this.myId].lo); this.reloadT = 0; this.ads = 0; this.chargeT = 0; this.overheated = false; this.pickCd = 0.9; }
+    else { this.inv.slots[this.inv.cur] = { k: w, a, r, h: 0 }; this.vm.setWeapon(w, this.P[this.myId].lo, false, getCfg(w)); this.reloadT = 0; this.ads = 0; this.chargeT = 0; this.overheated = false; this.pickCd = 0.9; }
     this.audio.play('pick'); this.hud.tip(j >= 0 ? `+ munición · ${WEAPONS[w].name}` : WEAPONS[w].name);
   }
 
@@ -540,7 +546,7 @@ export class Game {
   tickLocal(dt) {
     const mine = this.P[this.myId], inp = this.input;
     const alive = !!mine && !mine.dead && !this.rules.matchEnd && !this.endUntil;
-    const on = this.active(), W = WEAPONS[this.curSlot().k], s = this.curSlot();
+    const on = this.active(), W = this.wOf(this.curSlot().k), s = this.curSlot();
     // vista
     if (on) {
       const adsMul = this.cam.fov / this.baseFov;
@@ -554,12 +560,12 @@ export class Game {
       const f = on ? inp.move.y : 0, r = on ? inp.move.x : 0;
       const sx = Math.sin(this.yaw), cz = Math.cos(this.yaw);
       let wx = sx * f + cz * r, wz = cz * f - sx * r; const l = Math.hypot(wx, wz); if (l > 1) { wx /= l; wz /= l; }
-      this.physics.step(this.me, wx, wz, on && inp.held.jump && this.crouchT < 0.5, dt, (1 - this.ads * 0.25) * (1 - this.crouchT * 0.45));
+      this.physics.step(this.me, wx, wz, on && inp.held.jump && this.crouchT < 0.5, dt, (1 - this.ads * 0.25) * (1 - this.crouchT * 0.45) * (W.moveK || 1));
     } else if (this.me) { this.me.vx *= 0.9; this.me.vz *= 0.9; this.physics.step(this.me, 0, 0, false, dt); }
     this.tickPickup(dt, alive && on);
     // apuntar
     const wantAds = alive && on && inp.held.aim && this.reloadT <= 0 && this.vm.swapT >= 0.6 && this.meleeT <= 0;
-    const prevAds = this.ads; this.ads += ((wantAds ? 1 : 0) - this.ads) * Math.min(1, dt * 11);
+    const prevAds = this.ads; this.ads += ((wantAds ? 1 : 0) - this.ads) * Math.min(1, dt * 11 * (W.adsK || 1));
     if (Math.abs(this.ads - (wantAds ? 1 : 0)) < 0.01) this.ads = wantAds ? 1 : 0;
     this.sendAds(this.ads > 0.5 ? 1 : 0);
     if (!wantAds && inp.held.aim && this.touch === false && !alive) inp.held.aim = false;
@@ -664,7 +670,7 @@ export class Game {
   /* ---------- HUD ---------- */
   hudTick(dt, alive) {
     const mine = this.P[this.myId]; if (!mine) return;
-    const s = this.curSlot(), W = WEAPONS[s.k];
+    const s = this.curSlot(), W = this.wOf(s.k);
     const list = Object.values(this.P).sort((a, b) => b.k - a.k), lead = list[0];
     const tl = Math.max(0, Math.ceil(this.timeLeft));
     if (!this.rules.matchEnd && !this.endUntil) this.hud.setCenter(mine.dead ? 'Reapareciendo…' : '');
@@ -755,9 +761,9 @@ export class Game {
       d.id = id; this.applyState(d); this.net.broadcast(d, id);
       p.w = WEAPONS[d.w] ? d.w : p.w; p.am = d.am | 0; p.rs = d.rs | 0;
     } else if (d.t === 'shot') {
-      const W = WEAPONS[d.w]; if (W && d.o) { const e = (d.e || []).slice(0, 8); for (const x of e) this.fx.tracer(new V3(...d.o), new V3(...x), W.col); this.net.broadcast({ t: 'fx', id, w: d.w, o: d.o, e }, id); this.audio.play('shot', this.volAt(this.posOf(id)), W.snd); this.lastFire[id] = now(); }
+      const W = WEAPONS[d.w]; if (W && d.o) { const e = (d.e || []).slice(0, 8); for (const x of e) this.fx.tracer(new V3(...d.o), new V3(...x), W.col); this.net.broadcast({ t: 'fx', id, w: d.w, o: d.o, e, sp: d.sp ? 1 : 0 }, id); this.audio.play('shot', this.volAt(this.posOf(id)), d.sp ? SUPP : W.snd); this.lastFire[id] = now(); }
       if (p.dead) return;
-      const max = d.w === 'melee' ? MELEE : W ? W.dmg * W.head * W.pellets : 0, from = this.posOf(id);
+      const max = d.w === 'melee' ? MELEE : W ? W.dmg * W.head * W.pellets * 1.2 : 0, from = this.posOf(id);
       for (const [v, dm, h] of (d.hits || []).slice(0, 8)) if (this.P[v]) this.damage(v, Math.min(+dm || 0, max), id, !!h, d.w === 'melee' ? 'golpe' : W.name, from ? [from.x, from.z] : null, d.w === 'melee' ? '' : d.w);
     } else if (d.t === 'gr') { d.id = id; this.throwGrenade(id, new V3(...d.o), new V3(...d.v)); this.net.broadcast(d, id); }
     else if (d.t === 'proj') {
@@ -798,7 +804,7 @@ export class Game {
     else if (t === 'join') { this.addPlayer(d.id, d.name, d.lo); this.hud.feed(`${esc(d.name)} entró`); }
     else if (t === 'leave') { const n = this.P[d.id] && this.P[d.id].name; this.removePlayer(d.id); this.hud.feed(`${esc(n || 'Alguien')} salió`); }
     else if (t === 'st') this.applyState(d);
-    else if (t === 'fx') { const W = WEAPONS[d.w] || WEAPONS.rifle; for (const e of d.e) this.fx.tracer(new V3(...d.o), new V3(...e), W.col); this.audio.play(W.type === 'beam' ? 'beam' : 'shot', this.volAt(this.posOf(d.id)), W.snd); this.lastFire[d.id] = now(); }
+    else if (t === 'fx') { const W = WEAPONS[d.w] || WEAPONS.rifle; for (const e of d.e) this.fx.tracer(new V3(...d.o), new V3(...e), W.col); this.audio.play(W.type === 'beam' ? 'beam' : 'shot', this.volAt(this.posOf(d.id)), d.sp ? SUPP : W.snd); this.lastFire[d.id] = now(); }
     else if (t === 'ps') {
       this.timeLeft = d.rt;
       for (const [id, hp, sh, dead, k, de] of d.l) { const p = this.P[id]; if (!p) continue; Object.assign(p, { hp, sh, dead: !!dead, k, d: de }); }

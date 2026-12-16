@@ -26,12 +26,12 @@ export class ViewModel {
     this.flashT = 0; this.events = [];
     this.bobT = 0; this.melee = 0;
   }
-  setWeapon(key, lo, noAnim) {
+  setWeapon(key, lo, noAnim, cfg) {
     if (this.g) { this.flash.parent = null; this.g.dispose(false, false); this.g = null; if (this.armL) { this.armL.dispose(); this.armL = null; } }
     this.key = key; const A = teamMat(lo.c1), A2 = team2Mat(lo.c2);
     const suit = suitMat(), dark = darkMat(), glove = gloveMat();
     const glow = mat('vmGlow' + lo.visor, '#000000', { em: lo.visor, noLight: true });
-    const g = (this.g = buildWeapon(key, lo.c1, this.rig, V3.Zero(), A, { forView: true }));
+    const g = (this.g = buildWeapon(key, lo.c1, this.rig, V3.Zero(), A, { forView: true, cfg }));
     g.scaling.setAll(SC);
     this.mats = { suit, dark, glove, glow, A, A2 };
     // brazo derecho fijo (en el espacio del arma): antebrazo, placa, muñequera y guante, fusionado en una malla
@@ -48,7 +48,7 @@ export class ViewModel {
     this.armPlate = pl; this.armWrist = wr; this.armStrip = st;
     an.rotationQuaternion = new B.Quaternion(); this.armL = an; this.armCap = cap; this.armBase = new V3(-0.32, -0.3, -0.46);
     g.getChildMeshes().forEach((m) => { m.renderingGroupId = 1; m.isPickable = false; });
-    this.flash.parent = g.muzzle; this.flash.position.setAll(0);
+    this.noflash = !!(g.cfg && g.cfg.muzzle === 'supp'); this.flash.parent = g.muzzle; this.flash.position.setAll(0);
     this.flash.material.emissiveColor = C3(WEAPONS[key].col).scale(0.6).add(new B.Color3(0.4, 0.4, 0.4));
     this.swapT = noAnim ? 1 : 0; this.prevReload = 0; this.handPos = g.fore.clone();
     this._placeHand(this.handPos);
@@ -92,7 +92,7 @@ export class ViewModel {
     const hit = this.scene.pickWithRay(ray, (m) => { const md = m.metadata; return !!md && m.isPickable && (md.level || (md.pid != null && !m.name.startsWith('my'))); });
     return !!(hit && hit.hit && hit.pickedMesh.metadata.pid != null);
   }
-  kick() { this.flashT = 0.055; this.flash.rotation.z = Math.random() * 3; const k = 0.55 + Math.random() * 0.5; this.flash.scaling.set(k * 1.25, k, 1); this.flash.isVisible = true; }
+  kick() { if (this.noflash) return; this.flashT = 0.055; this.flash.rotation.z = Math.random() * 3; const k = 0.55 + Math.random() * 0.5; this.flash.scaling.set(k * 1.25, k, 1); this.flash.isVisible = true; }
   startMelee() { this.melee = 1; }
   /** s = {ads, speed, reload (0..1, 0 = no), recoil, hidden, dt} */
   update(dt, s) {
