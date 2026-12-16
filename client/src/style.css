@@ -295,3 +295,4 @@ body.touch #topc .timer{font-size:1.2em}
 body.touch .sb{display:flex;gap:.3em;margin:0;font-size:.95em}
 body.touch .sbar,body.touch .ln,body.touch .lim{display:none}
 body.touch #feed{top:calc(var(--st) + 50px);right:var(--sr);font-size:.85em;max-width:19em}
+body.touch.fireleft #radar{top:var(--st);left:calc(var(--sl) + 13.2em)}
