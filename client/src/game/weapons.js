@@ -54,7 +54,8 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
   g.parent = parent; g.position.copyFrom(pos);
   const dk = mat('gDark', '#22272d', { spec: 0.5, pow: 64 }), mid = mat('gMid', '#5e6873', { spec: 0.7, pow: 80 }), lt = mat('gLight', '#9aa6b2', { spec: 0.7, pow: 80 });
   const gm = mat('gEm' + key, '#000000', { em: WEAPONS[key].col, noLight: true });
-  const A = (m, mt, x, y, z, rx = 0, ry = 0, rz = 0) => { m.parent = g; m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.material = mt; m.isPickable = false; return m; };
+  let cur = g;
+  const A = (m, mt, x, y, z, rx = 0, ry = 0, rz = 0) => { m.parent = cur; m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.material = mt; m.isPickable = false; return m; };
   const Bx = (w, h, d, c = 0.012, t = 1) => bev(w, h, d, c, t);
   const Cy = (dm, h, t = 10) => MB.CreateCylinder('g', { diameter: dm, height: h, tessellation: t }, scene);
   const To = (dm, th, t = 12) => MB.CreateTorus('g', { diameter: dm, thickness: th, tessellation: t }, scene);
@@ -152,6 +153,14 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     if (cfg.mag === 'ext') P(Bx(sz.w + 0.01, 0.02, sz.d + 0.01, 0.004), mid, 0, -sz.h / 2 + 0.005, 0);
     g.magRest = magNode.position.clone(); g.magDir = dir;
   };
+  // palanca de carga lateral (nodo aparte para animarla en la recarga)
+  let boltNode = null;
+  const Bolt = (x, y, z) => {
+    boltNode = new B.TransformNode('bolt', scene); boltNode.parent = g; boltNode.position.set(x, y, z); const was = cur; cur = boltNode;
+    A(Bx(0.026, 0.016, 0.05, 0.004), lt, 0.004, 0, 0); A(Bx(0.012, 0.012, 0.03, 0.003), dk, -0.012, 0, 0); cur = was; g.boltRest = new V3(x, y, z);
+  };
+  let slideNode = null;
+  if (key === 'pistol') { slideNode = new B.TransformNode('slide', scene); slideNode.parent = g; }
   let mz = 0.56, grip = new V3(0, -0.12, -0.12), fore = new V3(0, -0.07, 0.22), charge = new V3(0, 0.1, -0.05), by = 0.02, mw = 0.05;
   let ry = 0.105, rz0 = -0.2, rz1 = 0.18, oz = 0.02, nativeIron = null, showRail = true, optic = null;
   // mazo de piezas por arma (cuerpo, culata, cargador); las ópticas se montan al final según cfg.optic
@@ -161,27 +170,26 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       A(Bx(0.11, 0.1, 0.14, 0.02), dk, 0, 0, 0.24); A(Bx(0.02, 0.03, 0.1), gm, 0.058, 0, 0.24);
       Mag(0, -0.14, 0.08, 0.3, { w: 0.07, h: 0.2, d: 0.09 }, (P) => P(Bx(0.07, 0.2, 0.09, 0.015), dk));
       A(Bx(0.06, 0.15, 0.07, 0.015), dk, 0, -0.11, -0.13, -0.3); Stock(0.07, 0.1, 0.24, 0.02, 0.85, mid, -0.01, -0.36);
-      A(Cy(0.06, 0.04), dk, 0, 0.01, 0.56 + dz, Math.PI / 2); mz = 0.58 + dz; by = 0.01; mw = 0.05;
+      Bolt(0.062, 0.075, 0.0); A(Cy(0.06, 0.04), dk, 0, 0.01, 0.56 + dz, Math.PI / 2); mz = 0.58 + dz; by = 0.01; mw = 0.05;
       ry = 0.105; rz0 = -0.2; rz1 = 0.18; oz = 0.02; break;
     case 'pistol':
-      A(Bx(0.06, 0.09, 0.3, 0.015), dk, 0, 0.02, 0.06); A(Bx(0.065, 0.04, 0.26, 0.012), tc, 0, 0.075, 0.06); Brl(0.03, 0.1, 0.19, 0.03);
+      A(Bx(0.06, 0.09, 0.3, 0.015), dk, 0, 0.02, 0.06); cur = slideNode; A(Bx(0.065, 0.04, 0.26, 0.012), tc, 0, 0.075, 0.06); cur = g; Brl(0.03, 0.1, 0.19, 0.03);
       A(Bx(0.055, 0.15, 0.08, 0.012), dk, 0, -0.09, -0.06, -0.25); A(Bx(0.015, 0.02, 0.12), gm, 0.035, 0.03, 0.06);
-      A(Bx(0.05, 0.012, 0.02, 0.004), dk, 0, 0.1, 0.19 + dz); // boquilla
       nativeIron = () => {
         for (const s of [-1, 1]) { A(Bx(0.01, 0.04, 0.02, 0.003), mid, s * 0.017, 0.11, -0.06); A(Bx(0.005, 0.005, 0.004, 0.001), gm, s * 0.017, 0.12, -0.0695); }
         A(Bx(0.044, 0.012, 0.03, 0.004), mid, 0, 0.097, -0.06); A(Bx(0.01, 0.034, 0.012, 0.003), mid, 0, 0.109, 0.17); A(Bx(0.006, 0.006, 0.004, 0.001), gm, 0, 0.1195, 0.1635);
         return { type: 'iron', eye: [0.126, -0.3] };
       };
-      Mag(0, -0.1, -0.06, -0.25, { w: 0.05, h: 0.13, d: 0.07 }, (P) => P(Bx(0.05, 0.13, 0.07, 0.01), mid, 0, -0.03, 0));
-      mz = 0.24 + dz; by = 0.03; mw = 0.03; ry = 0.095; rz0 = -0.02; rz1 = 0.14; oz = 0.04; showRail = cfg.optic !== 'iron';
+      Mag(0, -0.1, -0.06, -0.25, { w: 0.05, h: 0.13, d: 0.07 }, (P) => P(Bx(0.05, 0.13, 0.07, 0.01), dk, 0, -0.03, 0));
+      mz = 0.3 + dz; by = 0.03; mw = 0.03; ry = 0.095; rz0 = -0.02; rz1 = 0.14; oz = 0.04; showRail = cfg.optic !== 'iron';
       grip = new V3(0, -0.1, -0.06); fore = new V3(0, -0.13, -0.02); charge = new V3(0, 0.08, 0); break;
     case 'smg':
       A(Bx(0.08, 0.12, 0.4, 0.02), dk, 0, 0, 0.02); A(Bx(0.085, 0.04, 0.3, 0.012), tc, 0, 0.08, 0); Brl(0.04, 0.2, 0.22, 0.02); A(Cy(0.065, 0.12), dk, 0, 0.02, 0.4 + dz, Math.PI / 2);
       Mag(0, -0.2, 0.06, 0.04, { w: 0.05, h: 0.3, d: 0.08 }, (P) => P(Bx(0.05, 0.3, 0.08, 0.012), dk));
-      A(Bx(0.055, 0.14, 0.07, 0.015), dk, 0, -0.1, -0.14, -0.28); Stock(0.06, 0.07, 0.26, 0.015, 0.7, mid, 0.0, -0.3); A(Bx(0.015, 0.03, 0.18), gm, 0.043, 0.01, 0.08);
+      A(Bx(0.055, 0.14, 0.07, 0.015), dk, 0, -0.1, -0.14, -0.28); Stock(0.06, 0.07, 0.26, 0.015, 0.7, mid, 0.0, -0.3); A(Bx(0.015, 0.03, 0.18), gm, 0.043, 0.01, 0.08); Bolt(0.05, 0.085, 0.06);
       mz = 0.47 + dz; by = 0.02; mw = 0.04; ry = 0.1; rz0 = -0.15; rz1 = 0.15; oz = 0.05; fore = new V3(0, -0.06, 0.2); break;
     case 'carbine':
-      A(Bx(0.075, 0.11, 0.62, 0.018), dk, 0, 0, 0.06); A(Bx(0.08, 0.04, 0.5, 0.012), tc, 0, 0.075, 0.04); Brl(0.035, 0.5, 0.25, 0.02); A(Bx(0.03, 0.05, 0.16), gm, 0.043, 0.0, 0.22);
+      A(Bx(0.075, 0.11, 0.62, 0.018), dk, 0, 0, 0.06); A(Bx(0.08, 0.04, 0.5, 0.012), tc, 0, 0.075, 0.04); Brl(0.035, 0.5, 0.25, 0.02); A(Bx(0.03, 0.05, 0.16), gm, 0.043, 0.0, 0.22); Bolt(0.046, 0.07, 0.12);
       Mag(0, -0.14, 0.06, 0.12, { w: 0.06, h: 0.19, d: 0.08 }, (P) => P(Bx(0.06, 0.19, 0.08, 0.013), dk));
       A(Bx(0.055, 0.15, 0.07, 0.015), dk, 0, -0.11, -0.14, -0.3); Stock(0.065, 0.1, 0.3, 0.02, 0.8, mid, -0.015, -0.4); A(Cy(0.05, 0.05), dk, 0, 0.02, 0.77 + dz, Math.PI / 2);
       mz = 0.8 + dz; by = 0.02; mw = 0.035; ry = 0.095; rz0 = -0.2; rz1 = 0.3; oz = 0.04; fore = new V3(0, -0.07, 0.3); break;
@@ -199,7 +207,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     case 'rail':
       A(Bx(0.08, 0.12, 0.7, 0.02), dk, 0, 0, 0.05); A(Bx(0.09, 0.05, 0.5, 0.015), tc, 0, 0.085, 0);
       for (let i = 0; i < 4; i++) A(To(0.1, 0.025), i % 2 ? gm : mid, 0, 0.02, 0.32 + i * 0.08, Math.PI / 2);
-      A(Cy(0.03, 0.42), mid, 0, 0.02, 0.5, Math.PI / 2);
+      A(Cy(0.03, 0.42), mid, 0, 0.02, 0.5, Math.PI / 2); Bolt(0.052, 0.085, 0.1);
       A(Bx(0.07, 0.15, 0.08, 0.015), dk, 0, -0.12, -0.13, -0.3); Stock(0.07, 0.12, 0.28, 0.02, 0.8, mid, -0.02, -0.42);
       Mag(0, -0.07, 0.14, 0, { w: 0.07, h: 0.08, d: 0.14 }, (P) => P(Bx(0.07, 0.08, 0.14, 0.015), gm));
       mz = 0.72; by = 0.02; ry = 0.11; rz0 = -0.25; rz1 = 0.25; oz = 0.0; fore = new V3(0, -0.08, 0.25); break;
@@ -222,7 +230,11 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       A(To(0.09, 0.004, 24), gm, 0, 0.17, 0.62, Math.PI / 2); A(To(0.06, 0.003, 16), lt, 0, 0.17, 0.62, Math.PI / 2); A(Bx(0.006, 0.12, 0.01, 0.002), mid, 0, 0.1, 0.62);
       nativeIron = () => { for (const s of [-1, 1]) A(Bx(0.007, 0.04, 0.012, 0.002), mid, s * 0.026, 0.135, -0.1); return { type: 'emitter', eye: [0.17, -0.36] }; };
       for (let i = 0; i < 4; i++) A(To(0.14 - i * 0.012, 0.02), i % 2 ? gm : lt, 0, 0.02, 0.24 + i * 0.075, Math.PI / 2);
-      for (const s of [-1, 1]) { A(Bx(0.02, 0.02, 0.34, 0.006), mid, s * 0.065, 0.045, 0.4); A(Bx(0.02, 0.02, 0.34, 0.006), mid, s * 0.065, -0.005, 0.4); A(Bx(0.025, 0.05, 0.02, 0.006), gm, s * 0.065, 0.02, 0.58); }
+      g.fins = [];
+      for (const s of [-1, 1]) {
+        const fin = new B.TransformNode('fin', scene); fin.parent = g; fin.position.set(s * 0.065, 0.02, 0.25); fin.side = s; g.fins.push(fin); cur = fin;
+        A(Bx(0.02, 0.02, 0.34, 0.006), mid, 0, 0.025, 0.15); A(Bx(0.02, 0.02, 0.34, 0.006), mid, 0, -0.025, 0.15); A(Bx(0.025, 0.05, 0.02, 0.006), gm, 0, 0, 0.33); cur = g;
+      }
       A(MB.CreateSphere('g', { diameter: 0.07, segments: 6 }, scene), gmDim, 0, 0.02, 0.52);
       A(Bx(0.07, 0.15, 0.08, 0.015), dk, 0, -0.11, -0.13, -0.3); Stock(0.08, 0.1, 0.22, 0.02, 0.85, mid, -0.015, -0.3);
       A(Cy(0.07, 0.2, 10), dk, 0, -0.1, 0.06, Math.PI / 2); A(Bx(0.02, 0.025, 0.16), gm, 0.047, 0.0, 0.12);
@@ -230,6 +242,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       mz = 0.64; by = 0.02; ry = 0.115; rz0 = -0.15; rz1 = 0.15; oz = 0.0; fore = new V3(0, -0.075, 0.2); break;
   }
   // raíl superior + óptica elegida (la de fábrica de cada arma es DEFAULTS[key])
+  if (slideNode) cur = slideNode;
   if (showRail) Rail(ry, rz0, rz1, key === 'pistol' ? 0.028 : 0.034);
   const oid = cfg.optic;
   if (oid === 'iron' && nativeIron) optic = nativeIron();
@@ -238,12 +251,15 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
   else if (oid === 'red') optic = Reflex(ry, oz);
   else if (oid === 'acog') optic = Acog(ry, oz);
   else optic = Scope(ry, oz);
+  cur = g;
   // piezas de cañón y empuñadura
   const mex = Muzzle(mz, by, mw);
   const gf = (() => { const hg = { rifle: [-0.06, 0.26], smg: [-0.06, 0.12], carbine: [-0.055, 0.3], shotgun: [-0.095, 0.3], rail: [-0.06, 0.3], launcher: [-0.135, 0.22], arc: [-0.135, 0.2] }[key]; return hg && Grip(hg[0], hg[1]); })();
   if (gf) fore = gf;
   mergeChildren(g, false);
   if (magNode) mergeChildren(magNode, false);
+  for (const n of [boltNode, slideNode, ...(g.fins || [])]) if (n) mergeChildren(n, false);
+  g.bolt = boltNode; g.slide = slideNode;
   g.magNode = magNode;
   g.muzzle = new B.TransformNode('mz', scene); g.muzzle.parent = g; g.muzzle.position.set(0, by, mz + mex);
   g.optic = optic; g.sight = g.optic.eye; g.cfg = cfg;

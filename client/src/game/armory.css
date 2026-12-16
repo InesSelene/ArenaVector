@@ -31,3 +31,4 @@
 #armory .aw-btns{display:flex;gap:8px;margin-top:auto}#armory .aw-btns .btn{margin:0;min-height:48px}
 @media (max-height:520px){#armory{gap:6px}#armory .aw-w{min-height:46px;font-size:14px}#armory .aw-title{font-size:20px}#armory .aw-stats{padding:5px 10px}#armory h2{font-size:17px}}
 @media (max-width:760px){#armory{grid-template-columns:130px 1fr minmax(210px,44vw)}#armory .aw-w img{display:none}}
+#armory[hidden]{display:none}

@@ -5,6 +5,8 @@ import { makeCode } from '../engine/Net.js';
 import { esc } from '../engine/UI.js';
 import { WEAPONS, START, newSlot, RC_PAT } from './weapons.js';
 import { applyAttachments, getCfg } from './attachments.js';
+import { kindOf } from './fx.js';
+import { buildGrenade } from './grenade.js';
 import { buildSoldier, setSoldierWeapon, animateSoldier, disposeSoldier, sanitizeLoadout } from './soldier.js';
 import { ViewModel } from './viewmodel.js';
 import { Pickups } from './pickups.js';
@@ -38,7 +40,9 @@ export class Game {
     this.showCam = new B.ArcRotateCamera('show', Math.PI / 2 + 0.5, 1.38, 4.2, new V3(0, 4.5, 0), this.scene);
     this.showCam.maxZ = 1200; this.showCam.minZ = 0.1; this.scene.activeCamera = this.showCam;
     this.showcase = null; this.spin = 0.25; this.showAdd = 0;
-    this.vm = new ViewModel(this.scene, this.cam); this.vm.root.setEnabled(false);
+    this.vm = new ViewModel(this.scene, this.cam); this.vm.root.setEnabled(false); this.vm.fx = this.fx;
+    this.fx.lowQ = this.renderer.qname === 'bajo'; this.shake = 0; this.barrelHeat = 0; this.smokeT = 0;
+    if (!this.fx.lowQ) this.fx.flashLight(new V3(0, -80, 0), '#ffffff', 0, 0.01);
     this.pickups = new Pickups(this.scene, []);
     this.physics.onPad = (m) => { if (m === this.me) this.audio.play('pad'); };
     this.physics.onFall = (m) => this.onFall(m);
@@ -159,7 +163,7 @@ export class Game {
     if (id === this.myId && this.me) {
       this.me.c.position.set(...sp); this.me.vy = this.me.vx = this.me.vz = 0;
       this.yaw = Math.atan2(-sp[0], -sp[2]); this.pitch = 0;
-      this.WA = {}; this.inv = { slots: START.map((k) => ({ ...newSlot(k), a: this.wOf(k).mag })), cur: 0 }; this.grenades = 2; this.reloadT = 0; this.ads = 0; this.chargeT = 0; this.overheated = false; this.burstLeft = 0;
+      this.WA = {}; this.inv = { slots: START.map((k) => ({ ...newSlot(k), a: this.wOf(k).mag })), cur: 0 }; this.grenades = 2; this.reloadT = 0; this.throwing = false; this.vm.thrT = 0; this.ads = 0; this.chargeT = 0; this.overheated = false; this.burstLeft = 0;
       this.vm.setWeapon(this.curSlot().k, this.P[this.myId].lo, true, getCfg(this.curSlot().k));
     }
     const b = this.bots.get(id);
@@ -279,7 +283,7 @@ export class Game {
     if (!alive || this.paused) return;
     if (n === 'reload') this.startReload();
     else if (n === 'swap') this.swap();
-    else if (n === 'grenade') { if (this.meleeT <= 0) this.throwMine(); }
+    else if (n === 'grenade') { if (this.meleeT <= 0 && this.phase === 'play') this.throwMine(); }
     else if (n === 'melee') { if (this.meleeT <= 0) { this.meleeT = 0.55; this.vm.startMelee(); this.meleeDone = false; } }
   }
   /** Arma con los accesorios del jugador local (cacheada; se invalida al cambiar el armero). */
@@ -359,12 +363,13 @@ export class Game {
       this.vm.g.computeWorldMatrix(true); mz = this.vm.g.muzzle.getAbsolutePosition().clone();
       for (let i = 0; i < ends.length; i++) {
         const r = imp.find((q) => q.end === ends[i]), hitSomething = r && r.normal;
-        const kind = r && r.normal ? (/Metal/.test(r.mat) ? 'metal' : 'wall') : null;
-        this.fx.tracer(mz, ends[i], W.col, W.type === 'beam' ? 0.04 : 0.025, W.type === 'beam' && Math.random() < 0.6 ? null : kind, r ? r.normal : null);
+        const kind = r && r.normal ? kindOf(r.mat) : null;
+        const rail = s.k === 'rail';
+        this.fx.tracer(mz, ends[i], W.col, W.type === 'beam' ? 0.04 : rail ? 0.07 : s.k === 'shotgun' ? 0.016 : 0.025, W.type === 'beam' && Math.random() < 0.6 ? null : kind, r ? r.normal : null, rail ? 0.25 : 0.07);
         if (hitSomething && (i === 0 || n > 1 && i < 3) && W.type !== 'beam') this.fx.decal(ends[i], r.normal);
       }
       this.audio.play(W.type === 'beam' ? 'beam' : 'shot', 1, W.snd);
-      const r0 = imp[0]; if (r0 && r0.normal && W.type !== 'beam' && this.shotN++ % 2 === 0) this.audio.play(/Metal/.test(r0.mat) ? 'metal' : 'wall', 0.7);
+      const r0 = imp[0]; if (r0 && r0.normal && W.type !== 'beam' && this.shotN++ % 2 === 0) this.audio.play(kindOf(r0.mat) === 'metal' ? 'metal' : 'wall', 0.7);
       this.casingOut(W, s.k);
     }
     const hl = Object.entries(hits);
@@ -383,7 +388,7 @@ export class Game {
   }
   /** Casquillo expulsado por el lado derecho del arma. */
   casingOut(W, key) {
-    if (W.type === 'beam' || W.projectile || key === 'rail') return;
+    if (W.type === 'beam' || W.projectile || key === 'rail' || this.fx.lowQ) return;
     const c = this.cam, R = c.getDirection(B.Axis.X), U = c.getDirection(B.Axis.Y), F = c.getDirection(B.Axis.Z);
     const p = c.globalPosition.add(R.scale(0.17)).add(U.scale(-0.1)).add(F.scale(0.7));
     const v = R.scale(2.4 + Math.random() * 1.6).add(U.scale(1.4 + Math.random())).add(F.scale(-0.2 + Math.random() * 0.6));
@@ -395,6 +400,7 @@ export class Game {
     this.net.broadcast({ t: 'proj', id, by: this.myId, o: arr(p0), v: arr(v) });
     this.net.send({ t: 'proj', id, o: arr(p0), v: arr(v) });
     this.audio.play('shot', 1, W.snd);
+    this.vm.g.computeWorldMatrix(true); const mp = this.vm.g.muzzle.getAbsolutePosition(); for (let i = 0; i < 5; i++) this.fx.puff(mp, new V3((Math.random() - 0.5) * 1.2, 0.3 + Math.random() * 0.8, (Math.random() - 0.5) * 1.2).add(dir.scale(1.5)), [0.8, 0.78, 0.74], 0.22, 0.9);
   }
   spawnProj(id, owner, o, v, wk = 'launcher') {
     const m = MB.CreateSphere('proj', { diameter: 0.3, segments: 8 }, this.scene);
@@ -429,6 +435,7 @@ export class Game {
   }
   boomAt(c, R, id) {
     this.fx.boom(c, R); this.audio.play('boom', this.volAt(c) + 0.15);
+    { const dc = V3.Distance(c, this.cam.globalPosition); this.shake = Math.max(this.shake, Math.max(0, 1 - dc / (R * 4.5)) * 1.3); }
     if (id) { const j = this.PR.findIndex((p) => p.id === id); if (j >= 0) { this.PR[j].m.dispose(); this.PR.splice(j, 1); } }
     // empuje (salto con cohete) al jugador local
     if (this.me && this.phase === 'play') {
@@ -439,15 +446,20 @@ export class Game {
 
   /* ---------- granadas ---------- */
   throwGrenade(owner, o, v) {
-    const m = MB.CreateSphere('gr', { diameter: 0.2, segments: 6 }, this.scene);
-    if (!this._gm) { const g = new B.StandardMaterial('grM', this.scene); g.diffuseColor = B.Color3.FromHexString('#2b3138'); g.emissiveColor = B.Color3.FromHexString('#ff7a2a'); this._gm = g; }
-    m.material = this._gm; m.isPickable = false; m.position = o.clone();
-    this.GR.push({ owner, m, v: v.clone(), t: 1.8 });
+    const { n, bands } = buildGrenade(this.scene, null, 1.5);
+    n.position.copyFrom(o);
+    this.GR.push({ owner, m: n, bands, v: v.clone(), t: 1.8, ph: 0, w: new V3((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 9), ground: false, bt: 0 });
   }
+  /** Pulsa G: empieza la animación de lanzar (suena la anilla); la granada sale en el evento gr_release. */
   throwMine() {
     if (this.grenades <= 0) { this.audio.play('empty'); return; }
-    this.grenades--;
-    const d = this.cam.getDirection(B.Axis.Z), o = this.cam.globalPosition.add(d.scale(0.6)), v = d.scale(17).add(new V3(0, 3.5, 0));
+    if (this.throwing || this.reloadT > 0) return;
+    this.grenades--; this.throwing = true; this.fireT = Math.max(this.fireT, 0.65); this.chargeT = 0; this.burstLeft = 0; this.ads = Math.min(this.ads, 0.2); this.input.held.aim = false;
+    this.vm.startThrow(); this.audio.play('gr_pin');
+  }
+  releaseGrenade() {
+    this.throwing = false;
+    const d = this.cam.getDirection(B.Axis.Z), o = this.cam.globalPosition.add(d.scale(0.6)).add(this.cam.getDirection(B.Axis.X).scale(-0.12)).add(new V3(0, -0.12, 0)), v = d.scale(17).add(new V3(0, 3.5, 0));
     this.throwGrenade(this.myId, o, v);
     const m = { t: 'gr', id: this.myId, o: arr(o), v: arr(v) };
     if (this.mode === 'host') this.net.broadcast(m); else if (this.mode === 'client') this.net.send(m);
@@ -456,8 +468,22 @@ export class Game {
     for (let i = this.GR.length - 1; i >= 0; i--) {
       const g = this.GR[i]; g.v.y -= GRAV * dt; const step = g.v.scale(dt), L = step.length();
       const h = L > 0 ? this.scene.pickWithRay(new B.Ray(g.m.position, step.clone().normalize(), L + 0.1), levelOnly) : null;
-      if (h && h.hit) { const n = h.getNormal(true, true) || new V3(0, 1, 0); g.v = g.v.subtract(n.scale(2 * V3.Dot(g.v, n))).scale(0.42); g.m.position = h.pickedPoint.add(n.scale(0.12)); } else g.m.position.addInPlace(step);
+      if (h && h.hit) {
+        const n = h.getNormal(true, true) || new V3(0, 1, 0), vn = V3.Dot(g.v, n);
+        g.m.position = h.pickedPoint.add(n.scale(0.1));
+        if (n.y > 0.6 && Math.abs(vn) < 1.6) { g.v = g.v.subtract(n.scale(vn)); g.ground = true; }  // se queda en el suelo y rueda
+        else {
+          g.v = g.v.subtract(n.scale(2 * vn)).scale(0.5); g.v.x *= 0.85; g.v.z *= 0.85; g.ground = false;
+          if (Math.abs(vn) > 2.5 && g.bt <= 0) { g.bt = 0.08; this.audio.play('gr_bounce', Math.min(1, Math.abs(vn) / 10) * this.volAt(g.m.position) * 1.6); }
+          g.w.scaleInPlace(0.7);
+        }
+      } else { g.m.position.addInPlace(step); g.ground = false; }
+      g.bt -= dt;
+      if (g.ground) { const k = Math.exp(-dt * 2.6); g.v.x *= k; g.v.z *= k; g.w.set(g.v.z / 0.075, 0, -g.v.x / 0.075); }
+      g.m.rotation.x += g.w.x * dt; g.m.rotation.y += g.w.y * dt; g.m.rotation.z += g.w.z * dt;
       g.t -= dt;
+      g.ph += dt * (3 + Math.max(0, 1.8 - g.t) * 9) * 6.283;   // parpadeo cada vez más rápido
+      g.bands.setEnabled(g.t < 0.25 || Math.sin(g.ph) > -0.25);
       if (g.t <= 0) {
         const c = g.m.position.clone(); this.boomAt(c, 6);
         if (this.isAuth()) for (const id in this.P) {
@@ -465,7 +491,7 @@ export class Game {
           const tp = q.add(new V3(0, 1, 0)), d = V3.Distance(c, tp);
           if (d < 6 && this.physics.visible(c, tp)) this.damage(id, 115 * (1 - d / 6) + 10, g.owner, 0, 'granada', [c.x, c.z], '');
         }
-        g.m.dispose(); this.GR.splice(i, 1);
+        g.m.dispose(false, true); this.GR.splice(i, 1);
       }
     }
   }
@@ -581,7 +607,7 @@ export class Game {
     const dead = !!mine && mine.dead;
     this.deadT = dead ? Math.min(1, (this.deadT || 0) + dt * 2) : 0;
     this.cam.position.set(this.me.c.position.x, this.me.c.position.y + EYE - this.deadT * 1.2 - this.crouchT * 0.55, this.me.c.position.z);
-    this.cam.rotation.set(this.pitch - this.rcP - this.recoil * 0.012 * (1 - this.ads * 0.4), this.yaw + this.rcY, this.deadT * 0.5);
+    const sk = this.shake * this.shake * 0.05; this.cam.rotation.set(this.pitch - this.rcP - this.recoil * 0.012 * (1 - this.ads * 0.4) + (sk ? (Math.random() - 0.5) * sk : 0), this.yaw + this.rcY + (sk ? (Math.random() - 0.5) * sk : 0), this.deadT * 0.5 + (sk ? (Math.random() - 0.5) * sk * 1.5 : 0));
     // temporizadores
     this.fireT = Math.max(-0.06, this.fireT - dt); this.meleeT -= dt; this.burstT = Math.max(-0.06, this.burstT - dt);
     if (!W.heat || s.h > 0) { /* el calor se gestiona abajo */ }
@@ -606,10 +632,28 @@ export class Game {
     if (W.heat && !(trig && !this.overheated)) { s.h = Math.max(0, s.h - W.heat.cool * dt); if (this.overheated && s.h < W.heat.resume) this.overheated = false; }
     // arma en pantalla
     const speed = Math.hypot(this.me.vx, this.me.vz);
-    this.vm.update(dt, { ads: this.ads, speed: this.me.ground ? speed : speed * 0.4, reload: this.reloadT > 0 ? 1 - this.reloadT / this.reloadDur : 0, recoil: this.recoil, hidden: !alive || scoped || this.phase !== 'play' });
-    for (const ev of this.vm.events) this.audio.play(ev);
+    this.vm.update(dt, { ads: this.ads, speed: this.me.ground ? speed : speed * 0.4, reload: this.reloadT > 0 ? 1 - this.reloadT / this.reloadDur : 0, recoil: this.recoil, partial: this.reloadPart, hidden: !alive || scoped || this.phase !== 'play' });
+    for (const ev of this.vm.events) { if (ev === 'gr_release') this.releaseGrenade(); else this.vmEvent(ev); }
+    this.tickHeatSmoke(dt, W);
     this.scoped = scoped; this.curW = W;
     return alive;
+  }
+  /** Eventos de la animación del arma en mano: sonidos y partículas. */
+  vmEvent(ev) {
+    if (ev === 'steam') {
+      const g = this.vm.g; if (!g || !g.fins) return; g.computeWorldMatrix(true);
+      for (const f of g.fins) { const p = f.getAbsolutePosition().add(this.cam.getDirection(B.Axis.Z).scale(0.25)); this.fx.puff(p, new V3(f.side * 0.5, 0.9 + Math.random() * 0.5, 0.2), [0.75, 0.88, 1], 0.12 + Math.random() * 0.05, 0.7); }
+    } else if (ev === 'spark') {
+      const g = this.vm.g; if (!g || !g.magNode) return; g.computeWorldMatrix(true); const p = g.magNode.getAbsolutePosition(); this.fx.impact(p, this.cam.getDirection(B.Axis.Y), 'energy', 10); this.fx.flashLight(p, '#ff7ad9', 1.2, 0.15, 5);
+    } else this.audio.play(ev);
+  }
+  /** Humo leve del cañón tras ráfagas largas. */
+  tickHeatSmoke(dt, W) {
+    this.barrelHeat = Math.max(0, this.barrelHeat - dt * 0.3); this.smokeT -= dt; this.shake = Math.max(0, this.shake - dt * 3);
+    if (this.barrelHeat > 0.55 && this.smokeT <= 0 && this.vm.g && W.type !== 'beam' && this.reloadT <= 0) {
+      this.smokeT = 0.18 + Math.random() * 0.12; this.vm.g.computeWorldMatrix(true);
+      this.fx.puff(this.vm.g.muzzle.getAbsolutePosition(), new V3((Math.random() - 0.5) * 0.2, 0.5 + Math.random() * 0.3, 0.2), [0.7, 0.7, 0.72], 0.07, 0.9);
+    }
   }
   /** Un intento de disparo. Devuelve true si disparó (el llamador puede repetir si el fotograma fue largo). */
   tickFire(dt, trig, edge, W, s, ok) {
@@ -647,7 +691,7 @@ export class Game {
     if (!inBurst) this.fireT += W.rate;
     if (W.heat) { s.h += W.heat.perShot * (W.rate / 0.05); if (s.h >= W.heat.over) { s.h = 1; this.overheated = true; this.audio.play('vent', 0.5); } }
     this.recoil = Math.min(1, this.recoil + (W.pellets > 1 || W.dmg > 50 ? 0.9 : W.type === 'beam' ? 0.02 : 0.2));
-    this.kickView(W); this.glowK = 1; if (W.dmg >= 26 && W.type !== 'burst') this.vibe(14);
+    this.barrelHeat = Math.min(1, this.barrelHeat + 0.045 * (W.rate < 0.15 ? 1 : 2.5)); this.kickView(W); this.glowK = 1; if (W.dmg >= 26 && W.type !== 'burst') this.vibe(14);
     this.vm.kick(); this.shoot(false);
   }
 
