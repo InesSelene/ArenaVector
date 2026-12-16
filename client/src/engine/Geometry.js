@@ -56,10 +56,30 @@ export function mergeChildren(node, shadow = false) {
   if (list.length === 1) { if (shadow && ctx.shadows) ctx.shadows.addShadowCaster(list[0]); return list[0]; }
   node.computeWorldMatrix(true);
   list.forEach((m) => m.computeWorldMatrix(true));
-  const mm = B.Mesh.MergeMeshes(list, true, true, undefined, false, true);
+  // ordenar por material: así las piezas del mismo material quedan contiguas y se dibujan en UNA sola llamada
+  const mats = [...new Set(list.map((m) => m.material))];
+  list.sort((a, b) => mats.indexOf(a.material) - mats.indexOf(b.material));
+  const mm = B.Mesh.MergeMeshes(list, true, true, undefined, true, true);
+  coalesceSubMeshes(mm);
   mm.isPickable = false; mm.setParent(node);
   if (shadow && ctx.shadows) ctx.shadows.addShadowCaster(mm);
   return mm;
 }
+/** Une submallas consecutivas que usan el mismo material (MergeMeshes crea una por pieza = una llamada de dibujo por pieza). */
+export function coalesceSubMeshes(mm) {
+  const subs = mm.subMeshes; if (!subs || subs.length < 2) return mm;
+  const nv = mm.getTotalVertices(), out = [];
+  for (const s of subs) {
+    const l = out[out.length - 1];
+    if (l && l.mi === s.materialIndex && l.is + l.ic === s.indexStart) l.ic += s.indexCount;
+    else out.push({ mi: s.materialIndex, is: s.indexStart, ic: s.indexCount });
+  }
+  if (out.length === subs.length) return mm;
+  mm.releaseSubMeshes();
+  for (const o of out) new B.SubMesh(o.mi, 0, nv, o.is, o.ic, mm);
+  return mm;
+}
 export const casts = () => ctx.charShadows;
+/** Añade una malla al generador de sombras (solo si la calidad lo permite). */
+export const addCaster = (m) => { if (ctx.charShadows && ctx.shadows) ctx.shadows.addShadowCaster(m); };
 export const tess = () => (ctx.charShadows ? 12 : 8);

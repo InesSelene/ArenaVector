@@ -83,8 +83,20 @@ async function hudLayout(p, label) {
   return r;
 }
 
-async function boot(p, kind) {
+/** Pantalla de título: se muestra al arrancar; Enter (escritorio) o toque (móvil) en MENÚ PRINCIPAL lleva a main. */
+async function titleFlow(p, kind) {
   await p.goto(`${BASE}/?q=bajo${kind === 'mobile' ? '&touch' : ''}`);
+  await waitFor(p, () => window.__av, 30000);
+  await sleep(1500);
+  check(`${kind}: al arrancar se ve la pantalla de título con ARENA VECTOR y v3.3`, await ev(p, () => __av.UI.current === 'title' && /ARENA VECTOR/.test(document.querySelector('#title .ttl').textContent) && /v3\.3/.test(document.querySelector('#title .tver').textContent) && document.querySelector('#title .tit.on').id === 'tMenu'));
+  await shot(p, `${kind === 'mobile' ? 'mobile' : 'desk'}_00_title`);
+  if (kind === 'mobile') await p.tap('#tMenu'); else await p.keyboard.press('Enter');
+  await sleep(400);
+  check(`${kind}: MENÚ PRINCIPAL en el título abre main`, await ev(p, () => __av.UI.current === 'main'));
+}
+
+async function boot(p, kind) {
+  await p.goto(`${BASE}/?q=bajo&skiptitle${kind === 'mobile' ? '&touch' : ''}`);
   await waitFor(p, () => window.__av, 30000);
   await sleep(1200);
 }
@@ -93,21 +105,60 @@ try {
   /* ================= práctica, escritorio ================= */
   console.log('--- práctica (escritorio 1280x720)');
   let p = await newPage('desk', 'desk');
+  await titleFlow(p, 'desk');
   await boot(p, 'desk');
   check('el motor arranca y muestra el menú', await ev(p, () => !!document.getElementById('bPractice') && __av.UI.current === 'main'));
+  
+
+  // menú principal: navegación con teclado (↓ cambia el foco, Enter abre, Esc vuelve a main)
+  const focusId = () => ev(p, () => { const o = document.querySelector('#main .mopt.on'); return o && o.id; });
+  check('menú: la primera opción (JUGAR PRÁCTICA) tiene el foco', (await focusId()) === 'bPractice');
+  await p.keyboard.press('ArrowDown'); await sleep(150);
+  check('menú: ↓ cambia el foco a MULTIJUGADOR', (await focusId()) === 'bMulti', await focusId());
+  check('menú: la descripción de la opción enfocada se muestra', await ev(p, () => document.getElementById('mdesc').textContent.length > 10));
+  await p.keyboard.press('Enter'); await sleep(300);
+  check('menú: Enter abre MULTIJUGADOR', await ev(p, () => __av.UI.current === 'multi'));
+  await p.keyboard.press('Escape'); await sleep(300);
+  check('menú: Esc vuelve a main', await ev(p, () => __av.UI.current === 'main'));
+  check('menú: ARMERO sin hilo del armero muestra el aviso', await ev(p, () => { const g = __av.game, had = g.openArmory; g.openArmory = null; document.getElementById('bArmory').click(); g.openArmory = had; return /armero/i.test(document.body.textContent) && __av.UI.current === 'main'; }));
+  check('menú: tarjeta del jugador con emblema y nombre editable', await ev(p, () => !!document.getElementById('pemb') && document.getElementById('nm').value === __av.game.name));
   await shot(p, 'desk_01_menu');
 
-  // personalizar
+  // personalizar (armadura)
   await click(p, '#bCust'); await sleep(900);
-  check('pantalla de personalizar visible', await ev(p, () => __av.UI.current === 'customize'));
+  check('pantalla de armadura visible', await ev(p, () => __av.UI.current === 'customize'));
+  check('armadura: 9 categorías y cada ficha es un botón [data-part][data-i]', await ev(p, () => document.querySelectorAll('#customize .tab').length === 9 && document.querySelectorAll('#customize [data-part]').length >= 5));
   await shot(p, 'desk_02_customize_a');
-  await ev(p, () => { const q = (s) => document.querySelectorAll(s); q('#customize .ch')[0].children[1].click(); q('#customize .ch')[1].children[1].click(); q('#customize .ch')[2].children[1].click(); q('#customize .ch')[3].children[3].click(); q('#customize .sw')[0].children[3].click(); q('#customize .sw')[1].children[5].click(); q('#customize .sw')[2].children[3].click(); });
+  const tab = async (c) => { await ev(p, (c) => document.querySelector(`#customize .tab[data-cat=${c}]`).click(), c); await sleep(250); };
+  const part = (k, i) => ev(p, (k, i) => document.querySelector(`#customize [data-part=${k}][data-i="${i}"]`).click(), k, i);
+  const color = (k, i) => ev(p, (k, i) => document.querySelectorAll(`#customize [data-color=${k}]`)[i].click(), k, i);
+  await tab('helmet'); await part('helmet', 1);
+  await tab('shoulder'); await part('shoulder', 1);
+  await tab('pack'); await part('pack', 1);
+  await tab('emblem'); await part('emblem', 3);
+  await tab('colors'); await color('c1', 3); await color('c2', 5); await color('visor', 3);
   await sleep(900);
   await shot(p, 'desk_03_customize_b');
   check('la personalización se guarda', await ev(p, () => { const l = __av.game.lo; return l.helmet === 1 && l.shoulder === 1 && l.pack === 1 && l.emblem === 3 && JSON.parse(localStorage.getItem('av3-settings')).lo.helmet === 1; }));
-  await ev(p, () => document.querySelectorAll('#customize .ch')[0].children[2].click()); await sleep(700);
-  await shot(p, 'desk_03b_customize_espectro');
-  await ev(p, () => document.querySelectorAll('#customize .ch')[0].children[0].click()); await sleep(500);
+  check('los colores se guardan (c1 jade, c2 nieve, visor magenta)', await ev(p, () => { const l = JSON.parse(localStorage.getItem('av3-settings')).lo; return l.c1 === '#1f9d74' && l.c2 === '#d9dee3' && l.visor === '#ff5ad9'; }));
+  await tab('chest'); await part('chest', 2); await sleep(900); await shot(p, 'desk_03c_customize_pecho');
+  await tab('knee'); await part('knee', 1); await sleep(900); await shot(p, 'desk_03d_customize_rodillas');
+  await tab('shoulderL'); await part('shoulderL', 3);
+  await tab('colors'); await part('fin', 2); await sleep(700);
+  check('pecho, rodillas, hombro izquierdo y acabado se guardan', await ev(p, () => { const l = JSON.parse(localStorage.getItem('av3-settings')).lo; return l.chest === 2 && l.knee === 1 && l.shoulderL === 3 && l.shoulder === 1 && l.fin === 2; }));
+  check('el soldado de vitrina se reconstruyó con la armadura nueva', await ev(p, () => __av.game.showcase && __av.game.showcase.lo.chest === 2 && __av.game.showcase.lo.knee === 1 && __av.game.showcase.lo.shoulderL === 3));
+  await tab('helmet'); await part('helmet', 4); await sleep(700); await shot(p, 'desk_03b_customize_vigia');
+  await part('helmet', 3); await sleep(500);
+  check('cascos nuevos: Centurión y Vigía se construyen sin error', await ev(p, () => __av.game.lo.helmet === 3));
+  await tab('emblem'); await ev(p, () => document.querySelectorAll('#customize [data-color=ec]')[3].click()); await part('emblem', 9);
+  check('emblema Luna y su color se guardan', await ev(p, () => { const l = JSON.parse(localStorage.getItem('av3-settings')).lo; return l.emblem === 9 && l.ec === '#ff5ad9'; }));
+  await ev(p, () => document.getElementById('bRand').click()); await sleep(300);
+  check('ALEATORIO cambia la armadura y RESTABLECER la deja por defecto', await ev(p, () => { document.getElementById('bReset').click(); const l = __av.game.lo; return l.helmet === 0 && l.chest === 0 && l.knee === 0 && l.fin === 1 && l.c1 === '#2f6fd6'; }));
+  await tab('helmet'); await part('helmet', 0); await sleep(500);
+  await tab('name'); await sleep(200); await shot(p, 'desk_03e_customize_nombre');
+  await p.keyboard.press('Escape'); await sleep(500);
+  check('Esc en armadura vuelve al menú principal', await ev(p, () => __av.UI.current === 'main'));
+  await click(p, '#bCust'); await sleep(500);
   await ev(p, () => document.querySelector('#customize .btn.pri').click()); await sleep(400);
   await click(p, '#bSet'); await sleep(300); await shot(p, 'desk_04_settings');
   check('ajustes: calidad Bajo seleccionada', await ev(p, () => document.querySelector('.q [aria-pressed=true]').dataset.q === 'bajo'));
@@ -118,6 +169,9 @@ try {
   await ev(p, () => { __av.forceActive(true); __av.god = true; }); await sleep(2500);
   check('práctica iniciada con bots', await ev(p, () => __av.mode === 'practice' && __av.game.bots.list.length >= 3));
   await shot(p, 'desk_05_play');
+  await ev(p, () => __av.game.onPause(true)); await sleep(300); await shot(p, 'desk_05b_pause');
+  check('pausa: panel visible con botón VOLVER A LA ARENA', await ev(p, () => getComputedStyle(document.getElementById('pause')).display === 'flex' && !!document.getElementById('bResume')));
+  await ev(p, () => __av.game.onPause(false));
 
   // recoger arma del suelo (Subfusil en [-30,0,-8])
   await ev(p, () => { const m = __av.me; m.c.position.set(-30, 0.2, -8); m.vx = m.vz = 0; __av.yaw = 1.2; __av.pitch = 0.35; });
@@ -215,10 +269,15 @@ try {
   /* ================= práctica, móvil ================= */
   console.log('--- práctica (móvil 844x390 dpr2 táctil)');
   p = await newPage('mobile', 'mobile');
+  await titleFlow(p, 'mobile');
   await boot(p, 'mobile');
   check('móvil: calidad Bajo por defecto', await ev(p, () => __av.renderer.qname === 'bajo' && document.body.classList.contains('touch')));
   await shot(p, 'mobile_01_menu');
+  check('móvil: las 6 opciones del menú miden ≥ 44 px y caben en pantalla', await ev(p, () => { const o = [...document.querySelectorAll('#main .mopt')], d = document.getElementById('mdesc').getBoundingClientRect(), pl = document.querySelector('#main .plate').getBoundingClientRect(); return o.length === 6 && o.every((b) => b.getBoundingClientRect().height >= 43.5) && d.bottom <= pl.top + 1 && pl.bottom <= innerHeight; }));
   await ev(p, () => document.getElementById('bCust').click()); await sleep(1000); await shot(p, 'mobile_02_customize');
+  for (const [c, i] of [['chest', 1], ['knee', 2], ['colors', -1]]) { await ev(p, (c, i) => { document.querySelector(`#customize .tab[data-cat=${c}]`).click(); if (i >= 0) document.querySelector(`#customize [data-part=${c}][data-i="${i}"]`).click(); }, c, i); await sleep(900); await shot(p, 'mobile_02_customize_' + c); }
+  check('móvil: el panel de armadura cabe en pantalla (≤55 % del ancho, sin desbordar)', await ev(p, () => { const r = document.querySelector('#customize .cpanel').getBoundingClientRect(); return r.width <= innerWidth * 0.56 && r.left >= 0 && r.bottom <= innerHeight && r.top >= 0; }));
+  check('móvil: botones y pestañas de armadura miden ≥ 44 px de alto', await ev(p, () => [...document.querySelectorAll('#customize .tab, #customize .tile, #customize .lkfoot .btn')].every((b) => b.getBoundingClientRect().height >= 43.5)));
   await ev(p, () => document.querySelector('#customize .btn.pri').click());
   await ev(p, () => document.getElementById('bMulti').click()); await sleep(600); await shot(p, 'mobile_03_multi');
   await ev(p, () => document.querySelector('#multi .two .btn').click());

@@ -4,57 +4,93 @@ import { B } from '../engine/babylon.js';
 import { mat } from '../engine/Geometry.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
-const SPARK_KINDS = { wall: [1, 0.85, 0.5], metal: [1, 0.6, 0.25], flesh: [1, 0.2, 0.18], shield: [0.35, 0.8, 1], head: [1, 0.15, 0.15], air: [1, 0.9, 0.6] };
+const SPARK_KINDS = { wall: [1, 0.85, 0.5], metal: [1, 0.6, 0.25], flesh: [1, 0.2, 0.18], shield: [0.35, 0.8, 1], head: [1, 0.15, 0.15], air: [1, 0.9, 0.6], wood: [0.85, 0.6, 0.35], dirt: [0.6, 0.47, 0.33], ice: [0.8, 0.95, 1], energy: [1, 0.45, 0.85], fire: [1, 0.65, 0.25] };
+// color del polvo que levanta cada material al recibir un impacto
+const DUST = { wall: [0.62, 0.62, 0.6], wood: [0.5, 0.36, 0.22], dirt: [0.42, 0.33, 0.24], ice: [0.85, 0.95, 1] };
+/** Tipo de impacto según el nombre del material de la malla golpeada. */
+export function kindOf(name) {
+  name = name || '';
+  if (/Metal|Rib|Trim|Ring|Core/.test(name)) return 'metal';
+  if (/Crate|Bark|Planter/.test(name)) return 'wood';
+  if (/Soil|Leaf/.test(name)) return 'dirt';
+  if (/Ice|Snow|Lake|Water|Glass/.test(name)) return 'ice';
+  return 'wall';
+}
 
 export class Fx {
   constructor(scene) {
-    this.scene = scene; this.list = []; this.pool = [];
-    this._initSparks(96); this._initDecals(32); this._initCasings(8);
+    this.scene = scene; this.list = []; this.pool = []; this.lowQ = false; this.light = null;
+    this._initSparks(140); this._initDecals(32); this._initCasings(8);
   }
   /* ---------- trazadores ---------- */
   _box() { const m = this.pool.pop() || MB.CreateBox('tr', { size: 1 }, this.scene); m.setEnabled(true); m.isPickable = false; return m; }
-  tracer(a, b, hex, thick = 0.025, kind = 'wall', normal = null) {
+  tracer(a, b, hex, thick = 0.025, kind = 'wall', normal = null, life = 0.07) {
     const len = V3.Distance(a, b); if (len < 0.1) return;
     const t = this._box();
     t.material = mat('tr' + hex, '#000000', { em: hex, noLight: 1 });
     t.scaling.set(thick, thick, len); t.position.copyFrom(V3.Center(a, b)); t.lookAt(b);
-    this.list.push({ m: t, life: 0.07, pool: true });
+    this.list.push({ m: t, life, fade: life > 0.1 ? life : 0, pool: true });
     if (kind) this.impact(b, normal, kind);
   }
   spark(p, hex, d = 0.15, life = 0.12) { this.impact(p, null, 'wall'); }
+  /** Explosión: destello, bola de fuego, onda expansiva en anillo, chispas, humo y luz breve. */
   boom(p, radius = 4.5) {
-    const s = this.boomM || (this.boomM = MB.CreateSphere('bm', { diameter: 1, segments: 8 }, this.scene));
-    const m = this.pool2 && this.pool2.length ? this.pool2.pop() : s.clone('bm');
-    m.setEnabled(true); m.position.copyFrom(p); m.material = mat('boomM', '#000000', { em: '#ffb052', noLight: 1 }); m.isPickable = false; m.scaling.setAll(1);
-    s.setEnabled(false);
-    this.list.push({ m, life: 0.35, grow: radius * 3.2, base: 1, pool2: true });
-    this.impact(p, null, 'metal', 14);
+    if (!this.boomS) {
+      this.boomS = MB.CreateSphere('bm', { diameter: 1, segments: 8 }, this.scene); this.boomS.setEnabled(false);
+      this.boomR = MB.CreateTorus('bring', { diameter: 1, thickness: 0.025, tessellation: 28 }, this.scene); this.boomR.setEnabled(false);
+      this.boomF = MB.CreateSphere('bflash', { diameter: 1, segments: 6 }, this.scene); this.boomF.setEnabled(false);
+      this.mFire = mat('boomM', '#000000', { em: '#ff8a2e', noLight: 1 }); this.mRing = mat('boomRing', '#000000', { em: '#ffd9a0', noLight: 1 }); this.mFlash = mat('boomFl', '#000000', { em: '#ffffff', noLight: 1 });
+      this.boomPool = [];
+    }
+    const mk = (src, mt) => { const m = (this.boomPool.find((q) => q.src === src && !q.m.isEnabled()) || {}).m || (() => { const c = src.clone('bx'); this.boomPool.push({ src, m: c }); return c; })(); m.setEnabled(true); m.material = mt; m.isPickable = false; m.position.copyFrom(p); m.scaling.setAll(0.2); m.visibility = 1; return m; };
+    const fl = mk(this.boomF, this.mFlash), fb = mk(this.boomS, this.mFire), rg = mk(this.boomR, this.mRing);
+    rg.position.y += 0.15;
+    this.list.push({ m: fl, life: 0.1, max: 0.1, kind: 'flash', r: radius * 0.45 }, { m: fb, life: 0.4, max: 0.4, kind: 'fire', r: radius * 0.85 }, { m: rg, life: 0.45, max: 0.45, kind: 'ring', r: radius * 2.2 });
+    this.impact(p, V3.Up(), 'fire', 34);
+    for (let i = 0; i < 12; i++) this.puff(p.add(new V3((Math.random() - 0.5) * radius * 0.6, 0.3 + Math.random() * radius * 0.4, (Math.random() - 0.5) * radius * 0.6)), new V3((Math.random() - 0.5) * 1.5, 1.2 + Math.random() * 1.6, (Math.random() - 0.5) * 1.5), [0.55, 0.5, 0.46], 0.55 + Math.random() * 0.4, 1.1 + Math.random() * 0.8);
+    this.flashLight(p.add(new V3(0, 1, 0)), '#ffb066', 1.5, 0.22, 12);
+  }
+  /** Luz puntual reutilizable (solo calidad media/alta): destello breve que decae. */
+  flashLight(p, hex, intensity, life, range = 8) {
+    if (this.lowQ) return;
+    const L = this.light || (this.light = new B.PointLight('fxl', V3.Zero(), this.scene));
+    L.position.copyFrom(p); L.diffuse = B.Color3.FromHexString(hex); L.specular = L.diffuse; L.range = range; L.intensity = intensity; this.lt = life; this.lmax = life; this.lint = intensity;
+  }
+  /** Bocanada de humo/vapor (partícula blanda que crece y se desvanece). */
+  puff(p, v, col, size = 0.3, life = 0.8) {
+    const s = this.sp[this.spNext]; this.spNext = (this.spNext + 1) % this.SN;
+    s.x = p.x; s.y = p.y; s.z = p.z; s.vx = v.x; s.vy = v.y; s.vz = v.z; s.l = s.m = life; s.s = size; s.r = col[0]; s.g = col[1]; s.b = col[2]; s.puff = 1; s.gr = 0; this.spLive = Math.max(this.spLive, life + 0.2);
   }
 
   /* ---------- chispas: una malla dinámica de N cuadrados ---------- */
   _initSparks(N) {
     this.SN = N; this.sp = [];
-    for (let i = 0; i < N; i++) this.sp.push({ l: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, m: 0.3, s: 0.05, r: 1, g: 1, b: 1 });
+    for (let i = 0; i < N; i++) this.sp.push({ l: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, m: 0.3, s: 0.05, r: 1, g: 1, b: 1, puff: 0, gr: 11 });
     this.spPos = new Float32Array(N * 12); this.spCol = new Float32Array(N * 16);
     const idx = []; for (let i = 0; i < N; i++) idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
     const m = (this.spMesh = new B.Mesh('sparks', this.scene)), vd = new B.VertexData();
-    vd.positions = this.spPos; vd.indices = idx; vd.colors = this.spCol; vd.applyToMesh(m, true);
+    const uv = new Float32Array(N * 8); for (let i = 0; i < N; i++) uv.set([0, 0, 1, 0, 1, 1, 0, 1], i * 8);
+    vd.positions = this.spPos; vd.indices = idx; vd.colors = this.spCol; vd.uvs = uv; vd.applyToMesh(m, true);
     m.alwaysSelectAsActiveMesh = true; m.isPickable = false; m.hasVertexAlpha = true; m.setEnabled(false);
     const sm = new B.StandardMaterial('sparksM', this.scene);
-    sm.disableLighting = true; sm.emissiveColor = new B.Color3(1, 1, 1); sm.diffuseColor = new B.Color3(0, 0, 0); sm.specularColor = new B.Color3(0, 0, 0);
+    const st = new B.DynamicTexture('sparkT', { width: 64, height: 64 }, this.scene, true), sg = st.getContext(), gr = sg.createRadialGradient(32, 32, 0, 32, 32, 31);
+    gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.35, '#b0b0b0'); gr.addColorStop(1, '#000000'); sg.fillStyle = gr; sg.fillRect(0, 0, 64, 64); st.update(); sm.emissiveTexture = st;
+    sm.disableLighting = true; sm.emissiveColor = new B.Color3(0, 0, 0); sm.diffuseColor = new B.Color3(0, 0, 0); sm.specularColor = new B.Color3(0, 0, 0);
     sm.alphaMode = B.Engine.ALPHA_ADD; sm.disableDepthWrite = true; sm.fogEnabled = false; sm.backFaceCulling = false;
     m.material = sm; this.spNext = 0; this.spLive = 0;
   }
   /** Chispas en p, saliendo por la normal n (o hacia arriba). kind: wall|metal|flesh|shield|head|air */
   impact(p, n, kind = 'wall', count = 5) {
     const c = SPARK_KINDS[kind] || SPARK_KINDS.wall; if (!n) n = V3.Up();
+    const big = kind === 'fire' ? 2.2 : 1;
     for (let i = 0; i < count; i++) {
       const s = this.sp[this.spNext]; this.spNext = (this.spNext + 1) % this.SN;
-      const sp = 2 + Math.random() * 4;
-      s.x = p.x; s.y = p.y; s.z = p.z;
-      s.vx = n.x * sp + (Math.random() - 0.5) * 3.2; s.vy = n.y * sp + (Math.random() - 0.5) * 3.2 + 1; s.vz = n.z * sp + (Math.random() - 0.5) * 3.2;
-      s.l = s.m = 0.18 + Math.random() * 0.2; s.s = kind === 'flesh' || kind === 'head' ? 0.05 : 0.035; s.r = c[0]; s.g = c[1]; s.b = c[2];
+      const sp = (2 + Math.random() * 4) * big;
+      s.x = p.x; s.y = p.y; s.z = p.z; s.puff = 0; s.gr = 11;
+      s.vx = n.x * sp + (Math.random() - 0.5) * 3.2 * big; s.vy = n.y * sp + (Math.random() - 0.5) * 3.2 * big + 1; s.vz = n.z * sp + (Math.random() - 0.5) * 3.2 * big;
+      s.l = s.m = 0.18 + Math.random() * 0.2; s.s = kind === 'flesh' || kind === 'head' ? 0.05 : kind === 'fire' ? 0.07 : 0.035; s.r = c[0]; s.g = c[1]; s.b = c[2];
     }
+    const d = DUST[kind]; if (d && count <= 6) this.puff(p.add(n.scale(0.05)), n.scale(0.5).add(new V3(0, 0.35, 0)), d, 0.16, 0.5);
     this.spLive = 0.5;
   }
   _updSparks(dt) {
@@ -64,13 +100,13 @@ export class Fx {
     for (let i = 0; i < this.SN; i++) {
       const s = this.sp[i], o = i * 12, oc = i * 16;
       if (s.l > 0) {
-        any = true; s.l -= dt; s.vy -= 11 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
-        const k = Math.max(0, s.l / s.m), z = s.s * (0.4 + k), rx = R.x * z, ry = R.y * z, rz = R.z * z, ux = U.x * z, uy = U.y * z, uz = U.z * z;
+        any = true; s.l -= dt; s.vy -= s.gr * dt; if (s.puff) { s.vx *= 1 - dt * 1.5; s.vz *= 1 - dt * 1.5; } s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+        const k = Math.max(0, s.l / s.m), z = s.puff ? s.s * (1 + (1 - k) * 2.2) : s.s * (0.4 + k), rx = R.x * z, ry = R.y * z, rz = R.z * z, ux = U.x * z, uy = U.y * z, uz = U.z * z;
         P[o] = s.x - rx - ux; P[o + 1] = s.y - ry - uy; P[o + 2] = s.z - rz - uz;
         P[o + 3] = s.x + rx - ux; P[o + 4] = s.y + ry - uy; P[o + 5] = s.z + rz - uz;
         P[o + 6] = s.x + rx + ux; P[o + 7] = s.y + ry + uy; P[o + 8] = s.z + rz + uz;
         P[o + 9] = s.x - rx + ux; P[o + 10] = s.y - ry + uy; P[o + 11] = s.z - rz + uz;
-        for (let v = 0; v < 4; v++) { C[oc + v * 4] = s.r; C[oc + v * 4 + 1] = s.g; C[oc + v * 4 + 2] = s.b; C[oc + v * 4 + 3] = k; }
+        for (let v = 0; v < 4; v++) { C[oc + v * 4] = s.r; C[oc + v * 4 + 1] = s.g; C[oc + v * 4 + 2] = s.b; C[oc + v * 4 + 3] = s.puff ? k * 0.32 : k; }
       } else if (P[o] !== 0 || P[o + 1] !== 0) { P.fill(0, o, o + 12); C.fill(0, oc, oc + 16); }
     }
     this.spMesh.setEnabled(any);
@@ -128,14 +164,21 @@ export class Fx {
   update(dt) {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const f = this.list[i]; f.life -= dt;
-      if (f.grow) f.m.scaling.setAll(1 + (0.35 - f.life) * f.grow);
+      if (f.fade) f.m.visibility = Math.max(0, f.life / f.fade);
+      if (f.kind) {
+        const t = 1 - f.life / f.max, e = 1 - (1 - t) * (1 - t);
+        if (f.kind === 'ring') { const q = 0.3 + e * f.r; f.m.scaling.set(q, 0.12 * q + 0.3, q); f.m.visibility = (1 - t) * 0.8; }
+        else if (f.kind === 'fire') { f.m.scaling.setAll(0.4 + e * f.r); f.m.visibility = (1 - t) * 0.55; }
+        else { f.m.scaling.setAll(0.3 + e * f.r); f.m.visibility = 1 - t; }
+      }
       if (f.life <= 0) {
-        if (f.pool) { f.m.setEnabled(false); this.pool.push(f.m); }
-        else if (f.pool2) { f.m.setEnabled(false); (this.pool2 = this.pool2 || []).push(f.m); }
+        if (f.pool) { f.m.setEnabled(false); f.m.visibility = 1; this.pool.push(f.m); }
+        else if (f.kind) f.m.setEnabled(false);
         else f.m.dispose();
         this.list.splice(i, 1);
       }
     }
     this._updSparks(dt); this._updCasings(dt);
+    if (this.lt > 0 && this.light) { this.lt -= dt; this.light.intensity = Math.max(0, this.lint * (this.lt / this.lmax)); }
   }
 }

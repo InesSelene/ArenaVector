@@ -1,13 +1,38 @@
-// Audio WebAudio sintetizado: disparos por perfil de arma, impactos, recarga, recogida, explosión.
+// Audio WebAudio: MP3 reales (public/sfx) con respaldo sintetizado: disparos por perfil de arma, impactos, recarga, recogida, explosión.
+const SFX = ['rifle', 'pistol', 'smg', 'carbine', 'shotgun', 'rail', 'launcher', 'arc', 'suppressed', 'boom', 'bounce', 'pin', 'mag_out', 'mag_in', 'rack', 'shell', 'pump', 'vent', 'charge', 'empty'];
+// tipo de sonido -> [archivo, volumen base, variación de tono]
+const KIND_SFX = { boom: ['boom', 1, 0.04], reload_out: ['mag_out', 1, 0.03], reload_in: ['mag_in', 1, 0.03], reload_rack: ['rack', 1, 0.03], shell: ['shell', 1, 0.05], pump: ['pump', 1, 0.02], vent: ['vent', 1, 0.03], charge: ['charge', 0.8, 0], empty: ['empty', 1, 0.03], gr_pin: ['pin', 1, 0.02], gr_bounce: ['bounce', 0.8, 0.08], beam: ['arc', 0.6, 0.06] };
+const MAX_VOICES = 3;
 export class GameAudio {
-  constructor() { this.ctx = null; this.vol = 0.8; this.noiseBuf = null; }
+  constructor() { this.ctx = null; this.vol = 0.8; this.noiseBuf = null; this.bufs = {}; this.loading = false; this.voices = {}; }
   resume() {
     if (!this.ctx) {
       try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
       const c = this.ctx, b = c.createBuffer(1, c.sampleRate, c.sampleRate), d = b.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       this.noiseBuf = b;
+      this.loadSfx();
     } else if (this.ctx.state === 'suspended') this.ctx.resume();
+  }
+  /** Carga (una sola vez) los MP3 de public/sfx; si alguno falla se usa el sonido sintetizado. */
+  loadSfx() {
+    if (this.loading) return; this.loading = true;
+    const base = (import.meta.env && import.meta.env.BASE_URL) || './';
+    for (const n of SFX) {
+      fetch(base + 'sfx/' + n + '.mp3').then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status)))
+        .then((ab) => new Promise((ok, ko) => this.ctx.decodeAudioData(ab, ok, ko)))
+        .then((buf) => { this.bufs[n] = buf; }).catch(() => { /* respaldo sintetizado */ });
+    }
+  }
+  /** Reproduce un buffer cargado. Devuelve false si no existe o hay demasiadas voces. */
+  sample(name, vol = 1, rate = 1, jitter = 0) {
+    const buf = this.bufs[name]; if (!buf || !this.ctx) return false;
+    const n = this.voices[name] || 0; if (n >= MAX_VOICES) return true;
+    const c = this.ctx, src = c.createBufferSource(), g = c.createGain();
+    src.buffer = buf; src.playbackRate.value = rate * (1 + (Math.random() * 2 - 1) * jitter);
+    g.gain.value = Math.min(1.5, vol) * this.vol; src.connect(g); g.connect(c.destination);
+    this.voices[name] = n + 1; src.onended = () => { this.voices[name]--; };
+    src.start(); return true;
   }
   _out(v) { const g = this.ctx.createGain(); g.gain.value = v * this.vol; g.connect(this.ctx.destination); return g; }
   tone(f0, f1, dur, type = 'sine', vol = 0.12, delay = 0) {
@@ -27,6 +52,8 @@ export class GameAudio {
   play(kind, vol = 1, prof) {
     if (!this.ctx || vol < 0.03) return;
     try {
+      if (kind === 'shot') { const nm = prof && prof.sfx; if (nm && this.sample(nm, vol * (nm === 'suppressed' ? 0.9 : 0.85), 1, 0.04)) return; }
+      else { const k = KIND_SFX[kind]; if (k && this.sample(k[0], k[1] * vol, 1, k[2])) return; }
       switch (kind) {
         case 'shot': {
           const p = prof || { f: [1400, 220], dur: 0.13, vol: 0.2 };
@@ -55,6 +82,10 @@ export class GameAudio {
         case 'vent': this.noise(0.6, 'highpass', 2500, 0.18 * vol, 0, 0.5, 6000); break;
         case 'hurt': this.noise(0.12, 'lowpass', 600, 0.25 * vol); break;
         case 'beam': this.noise(0.05, 'bandpass', 3000, 0.07 * vol, 0, 2); this.tone(180, 140, 0.05, 'sawtooth', 0.04 * vol); break;
+        case 'ui_move': this.tone(1800, 2100, 0.035, 'square', 0.035 * vol); break;
+        case 'ui_ok': this.tone(700, 740, 0.07, 'triangle', 0.07 * vol); this.tone(1050, 1100, 0.12, 'triangle', 0.07 * vol, 0.06); this.noise(0.03, 'highpass', 4000, 0.04 * vol); break;
+        case 'ui_back': this.tone(900, 520, 0.12, 'triangle', 0.07 * vol); break;
+        case 'ui_tab': this.noise(0.03, 'bandpass', 2400, 0.06 * vol, 0, 1.2); this.tone(520, 480, 0.03, 'sine', 0.04 * vol); break;
         default: this.tone(300, 300, 0.08, 'sine', 0.1 * vol);
       }
     } catch (e) { /* audio opcional */ }

@@ -1,10 +1,11 @@
 // Babylon Engine + Scene con presets de calidad.
 import { B } from './babylon.js';
 
+// px = presupuesto de píxeles renderizados (millones): en teléfonos con DPR 3 evita dibujar 3 millones de píxeles con MSAA.
 export const QUALITY = {
-  bajo: { label: 'Bajo', lvl: (d) => Math.max(1, d / 1.4), tex: 256, bump: false, shadow: 1024, shadowMode: 'static', pcf: false, charShadows: false, glow: { on: true, ratio: 0.3, kernel: 16, samples: 1 }, bots: 3, tess: 8, aa: false },
-  medio: { label: 'Medio', lvl: () => 1, tex: 512, bump: true, shadow: 1024, shadowMode: 'dynamic', pcf: false, charShadows: true, glow: { on: true, ratio: 0.4, kernel: 24, samples: 1 }, bots: 4, tess: 10, aa: true },
-  alto: { label: 'Alto', lvl: (d) => 1 / Math.min(d, 1.5), tex: 512, bump: true, shadow: 2048, shadowMode: 'dynamic', pcf: true, charShadows: true, glow: { on: true, ratio: 0.5, kernel: 32, samples: 2 }, bots: 5, tess: 14, aa: true },
+  bajo: { label: 'Bajo', lvl: (d) => Math.max(1, d / 1.4), px: 0.9, tex: 256, bump: false, shadow: 1024, shadowMode: 'static', pcf: false, charShadows: false, glow: { on: true, ratio: 0.3, kernel: 16, samples: 1 }, bots: 3, tess: 8, aa: false },
+  medio: { label: 'Medio', lvl: () => 1, px: 1.3, tex: 512, bump: true, shadow: 1024, shadowMode: 'dynamic', shadowEvery: 3, pcf: false, charShadows: true, glow: { on: true, ratio: 0.35, kernel: 20, samples: 1 }, bots: 4, tess: 10, aa: true },
+  alto: { label: 'Alto', lvl: (d) => 1 / Math.min(d, 1.5), px: 2.1, tex: 512, bump: true, shadow: 2048, shadowMode: 'dynamic', shadowEvery: 2, pcf: true, charShadows: true, glow: { on: true, ratio: 0.4, kernel: 24, samples: 1 }, bots: 5, tess: 14, aa: true },
 };
 
 export class Renderer {
@@ -33,16 +34,35 @@ export class Renderer {
     sg.bias = 0.0015; sg.normalBias = 0.02;
     if (this.q.pcf) sg.usePercentageCloserFiltering = true;
     const rt = sg.getShadowMap();
-    rt.refreshRate = this.q.shadowMode === 'static' ? B.RenderTargetTexture.REFRESHRATE_RENDER_ONCE : 2;
+    rt.refreshRate = this.q.shadowMode === 'static' ? B.RenderTargetTexture.REFRESHRATE_RENDER_ONCE : this.q.shadowEvery;
+    if (this.q.pcf) sg.filteringQuality = B.ShadowGenerator.QUALITY_LOW;
     if (this.q.glow.on) {
       const g = (this.glow = new B.GlowLayer('glow', scene, { mainTextureSamples: this.q.glow.samples, blurKernelSize: this.q.glow.kernel, mainTextureRatio: this.q.glow.ratio }));
       g.intensity = 0.5;
     }
-    addEventListener('resize', () => this.engine.resize());
+    addEventListener('resize', () => { this.applyScale(); this.engine.resize(); });
+    // resolución automática: si el juego baja de ~50 FPS se reduce la resolución interna (y se recupera cuando sobra)
+    this.auto = true; this._acc = 0; this._n = 0; this._good = 0;
+    scene.onAfterRenderObservable.add(() => this.adapt(this.engine.getDeltaTime()));
   }
+  /** Nivel base: el del preset, limitado por el presupuesto de píxeles. */
   applyScale() {
-    const dpr = window.devicePixelRatio || 1;
-    this.engine.setHardwareScalingLevel(this.q.lvl(dpr));
+    const dpr = window.devicePixelRatio || 1, c = this.canvas;
+    const css = Math.max(1, c.clientWidth * c.clientHeight) || innerWidth * innerHeight;
+    this.base = Math.max(this.q.lvl(dpr), Math.sqrt(css / (this.q.px * 1e6))); // Babylon dibuja clientWidth / nivel
+    this.maxLvl = this.base * 1.7;
+    this.lvl = Math.min(Math.max(this.lvl || this.base, this.base), this.maxLvl);
+    this.engine.setHardwareScalingLevel(this.lvl);
+  }
+  adapt(ms) {
+    if (!this.auto || !(ms > 0) || ms > 250) return; // pausas, pestaña oculta
+    this._acc += ms; if (++this._n < 45) return;
+    const avg = this._acc / this._n; this._acc = 0; this._n = 0;
+    let l = this.lvl;
+    if (avg > 21 && l < this.maxLvl) { l = Math.min(this.maxLvl, l * 1.12); this._good = 0; }
+    else if (avg < 17.6 && l > this.base) { if (++this._good >= 4) { l = Math.max(this.base, l / 1.07); this._good = 0; } }
+    else this._good = 0;
+    if (l !== this.lvl) { this.lvl = l; this.engine.setHardwareScalingLevel(l); }
   }
   /** Fuerza que las sombras estáticas se vuelvan a dibujar una vez (tras construir el mapa). */
   refreshStaticShadows() {

@@ -1,0 +1,89 @@
+# Arena Vector nativo: motor propio en C++20 para Android de gama baja (armeabi-v7a y arm64-v8a) + PC para pruebas.
+cmake_minimum_required(VERSION 3.22)
+project(arenavector LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+option(ARENA_BUILD_TESTS "Compilar las pruebas (ctest)" ON)
+
+# --- Dependencias de terceros (versiones fijadas) ---
+include(FetchContent)
+set(FETCHCONTENT_QUIET OFF)
+FetchContent_Declare(cgltf GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git GIT_TAG v1.15 GIT_SHALLOW TRUE)
+FetchContent_Declare(nlohmann_json GIT_REPOSITORY https://github.com/nlohmann/json.git GIT_TAG v3.11.3 GIT_SHALLOW TRUE)
+# stb no tiene etiquetas: se fija el commit.
+FetchContent_Declare(stb GIT_REPOSITORY https://github.com/nothings/stb.git GIT_TAG 21866938dc8288aec83f31bb02e655a0d3847cd7)
+set(JSON_BuildTests OFF CACHE INTERNAL "")
+set(JSON_Install OFF CACHE INTERNAL "")
+FetchContent_MakeAvailable(cgltf nlohmann_json)
+if(NOT ANDROID)
+  FetchContent_MakeAvailable(stb) # solo para guardar la captura PNG en PC
+endif()
+
+# --- Opciones de compilación: pequeño y rápido en móvil ---
+add_compile_options(-Wall -Wextra -Wno-unused-parameter -ffunction-sections -fdata-sections)
+if(ANDROID)
+  add_compile_options($<$<CONFIG:Release>:-Os> $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
+  # max-page-size=16384: compatible con dispositivos de páginas de 16 KB
+  add_link_options(-Wl,--gc-sections -Wl,--strip-all -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)
+else()
+  add_compile_options($<$<CONFIG:Release>:-O2>)
+  add_link_options(-Wl,--gc-sections)
+endif()
+
+# --- Núcleo (sin OpenGL): matemáticas, carga glTF/JSON, colisión, controlador ---
+add_library(arena_core STATIC
+  engine/assets.cpp
+  engine/gltf_loader.cpp
+  engine/data.cpp
+  engine/collision.cpp
+  engine/controller.cpp)
+target_include_directories(arena_core PUBLIC engine ${cgltf_SOURCE_DIR})
+target_link_libraries(arena_core PUBLIC nlohmann_json::nlohmann_json)
+
+# --- Render (GLES 3.0 / GL 3.3 core) ---
+add_library(arena_render STATIC engine/renderer.cpp)
+target_link_libraries(arena_render PUBLIC arena_core)
+if(NOT ANDROID)
+  find_package(OpenGL REQUIRED)
+  find_package(SDL2 REQUIRED)
+  target_link_libraries(arena_render PUBLIC OpenGL::GL SDL2::SDL2) # SDL2: cabecera SDL_opengl.h
+endif()
+if(ANDROID)
+  target_compile_definitions(arena_render PUBLIC ARENA_ANDROID=1)
+  target_link_libraries(arena_render PUBLIC GLESv3 EGL)
+endif()
+
+# --- Juego (independiente de la plataforma) ---
+add_library(arena_game STATIC game/game.cpp)
+target_include_directories(arena_game PUBLIC game)
+target_link_libraries(arena_game PUBLIC arena_render)
+
+if(ANDROID)
+  # NativeActivity: libarenavector.so (lib_name del manifiesto)
+  add_library(arenavector SHARED platform/android/main.cpp)
+  target_include_directories(arenavector PRIVATE ${ANDROID_NDK}/sources/android/native_app_glue)
+  # android_native_app_glue se compila dentro de la biblioteca
+  target_sources(arenavector PRIVATE ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
+  target_link_libraries(arenavector PRIVATE arena_game android log)
+  # Asegura que ANativeActivity_onCreate (android_native_app_glue.c) llegue a la biblioteca final
+  set_target_properties(arenavector PROPERTIES LINK_FLAGS "-u ANativeActivity_onCreate")
+else()
+  find_package(SDL2 REQUIRED)
+  add_executable(arena_pc platform/pc/main.cpp)
+  target_include_directories(arena_pc PRIVATE ${stb_SOURCE_DIR})
+  target_compile_definitions(arena_pc PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
+  target_link_libraries(arena_pc PRIVATE arena_game SDL2::SDL2)
+  if(ARENA_BUILD_TESTS)
+    enable_testing()
+    add_executable(arena_tests tests/test_data.cpp)
+    target_compile_definitions(arena_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
+    target_link_libraries(arena_tests PRIVATE arena_core)
+    add_test(NAME datos_y_colision COMMAND arena_tests)
+  endif()
+endif()
