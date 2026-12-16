@@ -53,7 +53,7 @@ function boot() {
   game.camFor('main');
   game.setShowcase(game.lo);
   hud.show(false);
-  UI.show('main');
+  UI.show(/[?&]skiptitle/.test(location.search) ? 'main' : 'title');
   engine.start();
   $('load').remove();
   window.__av = {
