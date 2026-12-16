@@ -1,0 +1,6 @@
+/* Ocular de ACOG / telescopio: dentro del aro, viñeta suave; fuera, oscurecido progresivo hacia los bordes. */
+#scopeOverlay{position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(circle at 50% 50%,rgba(0,0,0,0) 0,rgba(0,0,0,0) calc(var(--r) * .55),rgba(4,8,14,.28) calc(var(--r) * .86),rgba(2,4,8,.62) var(--r),rgba(2,4,8,.7) calc(var(--r) * 1.04),rgba(2,4,8,.5) calc(var(--r) * 1.4),rgba(2,4,8,.78) calc(var(--r) * 2.4))}
+#scopeOverlay svg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);clip-path:circle(50% at 50% 50%)}
+/* el HUD ya no dibuja su propia lente: la óptica 3D + este ocular la sustituyen */
+#scope{display:none!important}
