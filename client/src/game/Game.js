@@ -10,6 +10,7 @@ import { Pickups } from './pickups.js';
 import { Rules, SHIELD, HEALTH, MELEE } from './rules.js';
 import { Bots, BOTNAMES } from './bots.js';
 import { loadMap, getMap, isMapId, DEFAULT_MAP } from './maps/index.js';
+import { sanitizeAmb, ambKey } from './maps/ambience.js';
 import { arr, jitter } from './util.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
@@ -75,11 +76,11 @@ export class Game {
 
   /* ---------- mapa ---------- */
   /** Carga el mapa `id` (destruye el anterior). Solo en menú / sala de espera: reinicia puntos de arma, bots y grafo de navegación. */
-  setMap(id) {
-    id = isMapId(id) ? id : DEFAULT_MAP;
-    if (this.map && this.map.id === id) return;
+  setMap(id, amb = this.amb) {
+    id = isMapId(id) ? id : DEFAULT_MAP; amb = sanitizeAmb(amb);
+    if (this.map && this.map.key === id + '|' + ambKey(amb)) return;
     if (this.map) this.map.dispose();
-    this.map = loadMap(id, this.scene, this.renderer, this.TX);
+    this.map = loadMap(id, this.scene, this.renderer, this.TX, amb);
     const d = this.map.def, E = d.ENV;
     this.mapId = id; this.SPAWNS = d.SPAWNS;
     this.pickups.setDefs(d.PICKS); this.pickups.spawns.forEach((s) => s.node.setEnabled(this.phase === 'play'));
@@ -765,7 +766,7 @@ export class Game {
       const lo = sanitizeLoadout(d.lo);
       this.addPlayer(id, String(d.name || 'Soldado').slice(0, 14), lo);
       this.P[id].dead = true; this.P[id].respawnAt = 0;
-      c.send({ t: 'welcome', id, players: Object.values(this.P).map((p) => ({ id: p.id, name: p.name, lo: p.lo, k: p.k, d: p.d })), pk: this.pickups.spawns.map((s) => (s.on ? 1 : 0)), drops: [...this.pickups.drops.values()].map((x) => ({ id: x.id, w: x.w, a: x.a, r: x.r, p: x.p })), rt: Math.round(this.rules.timeLeft), kills: this.killLimit, started: this.started, name: this.roomName, map: this.mapId });
+      c.send({ t: 'welcome', id, players: Object.values(this.P).map((p) => ({ id: p.id, name: p.name, lo: p.lo, k: p.k, d: p.d })), pk: this.pickups.spawns.map((s) => (s.on ? 1 : 0)), drops: [...this.pickups.drops.values()].map((x) => ({ id: x.id, w: x.w, a: x.a, r: x.r, p: x.p })), rt: Math.round(this.rules.timeLeft), kills: this.killLimit, started: this.started, name: this.roomName, map: this.mapId, amb: this.map.amb });
       this.net.broadcast({ t: 'join', id, name: this.P[id].name, lo }, id);
       this.hud.feed(`${esc(this.P[id].name)} entró`);
       return;
@@ -807,7 +808,7 @@ export class Game {
     if (!d || typeof d !== 'object') return;
     const t = d.t;
     if (t === 'welcome') {
-      this.myId = d.id; this.killLimit = d.kills || 15; this.timeLeft = d.rt || 600; this.roomName = d.name; this.setMap(d.map);
+      this.myId = d.id; this.killLimit = d.kills || 15; this.timeLeft = d.rt || 600; this.roomName = d.name; this.setMap(d.map, d.amb);
       this.P = {}; this.bots.P = this.P; this.rules.P = this.P;
       this.addPlayer(d.id, this.name, this.lo);
       for (const p of d.players) { if (p.id === d.id) continue; this.addPlayer(p.id, p.name, p.lo); Object.assign(this.P[p.id], { k: p.k | 0, d: p.d | 0 }); }

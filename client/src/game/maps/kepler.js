@@ -1,6 +1,7 @@
 // Estación Kepler: arena, cielo, puntos de aparición y de armas (mapa original de la v3).
 import { B } from '../../engine/babylon.js';
 import { mat, C3 } from '../../engine/Geometry.js';
+import { mergeLevel } from './kit.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -128,9 +129,9 @@ export function build(scene, renderer, TX) {
     tick=()=>{const k=.6+Math.sin(performance.now()/400)*.25;M.core.emissiveColor.set(.21*k,.84*k,k)};
     for(const p of PADS){const d=MB.CreateCylinder('pad',{diameter:2.2,height:.12,tessellation:16},scene);d.position.set(p.p[0],.06,p.p[2]);d.material=M.pad;d.isPickable=false;
       const r=MB.CreateTorus('padR',{diameter:2.6,thickness:.08,tessellation:20},scene);r.position.set(p.p[0],.1,p.p[2]);r.material=M.pad;r.isPickable=false}
-    for(const k in LV){const mesh=B.Mesh.MergeMeshes(LV[k],true,true);
-      if(k.startsWith('d_')){mesh.material=M[k.slice(2)];mesh.isPickable=false;continue}
-      mesh.material=M[k];mesh.checkCollisions=true;mesh.receiveShadows=true;mesh.metadata={level:1};shadows.addShadowCaster(mesh);mesh.freezeWorldMatrix()}
+    for(const k in LV){
+      if(k.startsWith('d_')){const mesh=B.Mesh.MergeMeshes(LV[k],true,true);mesh.material=M[k.slice(2)];mesh.isPickable=false;mesh.freezeWorldMatrix();continue}
+      mergeLevel(LV[k],M[k],shadows)}
   }
   return { M, tick };
 }
