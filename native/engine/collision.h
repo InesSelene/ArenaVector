@@ -4,7 +4,7 @@
 #include <vector>
 
 #include "gltf_loader.h"
-#include "math.h"
+#include "vmath.h"
 
 namespace av {
 

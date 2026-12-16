@@ -1,7 +1,7 @@
 // Controlador en primera persona: caminar, saltar, gravedad y colisión (3 esferas apiladas) a paso fijo.
 #pragma once
 #include "collision.h"
-#include "math.h"
+#include "vmath.h"
 
 namespace av {
 
