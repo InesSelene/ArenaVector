@@ -4,7 +4,7 @@ import { levelOnly } from '../engine/Physics.js';
 import { makeCode } from '../engine/Net.js';
 import { esc } from '../engine/UI.js';
 import { WEAPONS, START, newSlot, RC_PAT } from './weapons.js';
-import { buildSoldier, setSoldierWeapon, animateSoldier, disposeSoldier, sanitizeLoadout } from './soldier.js';
+import { buildSoldier, setSoldierWeapon, animateSoldier, disposeSoldier, sanitizeLoadout, soldierFire, soldierHit, soldierFall } from './soldier.js';
 import { ViewModel } from './viewmodel.js';
 import { Pickups } from './pickups.js';
 import { Rules, SHIELD, HEALTH, MELEE } from './rules.js';
@@ -135,7 +135,7 @@ export class Game {
     p.name = name; p.lo = lo; p.color = lo.c1;
     if (id !== this.myId && !this.ENT[id]) {
       const s = buildSoldier(this.scene, lo, id);
-      this.ENT[id] = { s, pos: new V3(0, -50, 0), tp: new V3(0, -50, 0), yw: 0, tyw: 0, pt: 0, spd: 0, air: false, w: 'rifle', rStart: 0, rDur: 1 };
+      this.ENT[id] = { s, pos: new V3(0, -50, 0), tp: new V3(0, -50, 0), yw: 0, tyw: 0, pt: 0, spd: 0, vx: 0, vz: 0, cr: false, air: false, w: 'rifle', rStart: 0, rDur: 1, fireSeen: 0, hpPrev: -1 };
       s.root.position.y = -50;
     }
     this.roster();
@@ -196,6 +196,12 @@ export class Game {
   }
   onKill(m) {
     const k = this.P[m.k], v = this.P[m.v]; if (!v) return; v.dead = true;
+    const ve = this.ENT[m.v];
+    if (ve) { // cae alejándose del que disparó: hacia atrás si le dieron de frente, hacia delante si fue por la espalda
+      const kp = m.k !== m.v ? this.posOf(m.k) : null, yw = ve.yw;
+      if (kp) { const dx = kp.x - ve.pos.x, dz = kp.z - ve.pos.z, f = dx * Math.sin(yw) + dz * Math.cos(yw), r = dx * Math.cos(yw) - dz * Math.sin(yw); soldierFall(ve.s, f >= 0 ? -1 : 1, Math.max(-0.4, Math.min(0.4, -r * 0.05))); }
+      else soldierFall(ve.s, -1, 0.15);
+    }
     this.hud.killFeed(k && m.k !== m.v ? k : null, v, m.wk, m.h, m.w);
     if (m.k === this.myId && m.v !== this.myId) { this.audio.play('kill'); this.hud.hitMarker(true); }
     if (m.v === this.myId) { this.ads = 0; this.input.held.aim = false; this.input.held.fire = false; }
@@ -520,7 +526,11 @@ export class Game {
     const alive = this.tickLocal(dt);
     if (this.isAuth() && this.bots.list.length) {
       this.bots.tick(dt);
-      for (const b of this.bots.list) { const e = this.ENT[b.id]; e.tp.copyFrom(b.mv.c.position); e.tyw = b.yaw; e.pt = b.pitch; e.air = !b.mv.ground; e.w = b.w; }
+      for (const b of this.bots.list) {
+        const e = this.ENT[b.id]; e.tp.copyFrom(b.mv.c.position); e.tyw = b.yaw; e.pt = b.pitch; e.air = !b.mv.ground; e.w = b.w;
+        // recarga de los bots: se ve aquí y se envía a los demás
+        const rl = b.reloadT > 0; if (rl && !e.botR) { const m = { t: 'reload', id: b.id, d: +b.reloadT.toFixed(2) }; this.applyReload(m); if (this.net.role === 'host') this.net.broadcast(m); } e.botR = rl;
+      }
     }
     this.tickGrenades(dt); this.tickProjectiles(dt);
     if (this.isAuth()) {
@@ -535,6 +545,7 @@ export class Game {
   menuTick(dt) {
     this.showCam.alpha += dt * this.spin;
     this.showcaseT = (this.showcaseT || 0) + dt;
+    if (this.showcase) animateSoldier(this.showcase, dt, { speed: 0, pitch: 0 }); // respira y cambia el peso de pie
     for (const s of this.pickups.spawns) if (s.node.isEnabled()) s.node.rotation.y += dt;
   }
   tickLocal(dt) {
@@ -652,12 +663,16 @@ export class Game {
       const prev = e.pos.clone(); e.pos.copyFrom(V3.Lerp(e.pos, e.tp, Math.min(1, dt * 14)));
       if (V3.Distance(e.pos, e.tp) > 6) e.pos.copyFrom(e.tp);
       const dy = Math.atan2(Math.sin(e.tyw - e.yw), Math.cos(e.tyw - e.yw)); e.yw += dy * Math.min(1, dt * 14);
-      const v = Math.hypot(e.pos.x - prev.x, e.pos.z - prev.z) / Math.max(dt, 1e-3); e.spd += (v - e.spd) * Math.min(1, dt * 8);
+      const id_ = Math.max(dt, 1e-3), k8 = Math.min(1, dt * 8);
+      e.vx += ((e.pos.x - prev.x) / id_ - e.vx) * k8; e.vz += ((e.pos.z - prev.z) / id_ - e.vz) * k8; e.spd = Math.hypot(e.vx, e.vz);
+      // disparos e impactos recibidos se ven en el cuerpo
+      const lf = this.lastFire[id] || 0; if (lf > e.fireSeen) { e.fireSeen = lf; const W = WEAPONS[e.w]; soldierFire(e.s, !!W && (W.dmg > 40 || W.pellets > 1)); }
+      if (p) { const hp = p.hp + p.sh; if (e.hpPrev >= 0 && hp < e.hpPrev - 0.5 && !p.dead) soldierHit(e.s); e.hpPrev = hp; }
       e.s.root.position.copyFrom(e.pos); e.s.root.rotation.y = e.yw;
       if (e.w && e.w !== e.s.wkey && WEAPONS[e.w]) setSoldierWeapon(e.s, e.w);
       e.s.ads += ((e.adsT || 0) - e.s.ads) * Math.min(1, dt * 10);
       e.s.reload = e.rStart && t < e.rStart + e.rDur ? (t - e.rStart) / e.rDur : 0;
-      animateSoldier(e.s, dt, { speed: p && p.dead ? 0 : e.spd, pitch: e.pt, air: e.air, dead: p && p.dead });
+      animateSoldier(e.s, dt, { speed: p && p.dead ? 0 : e.spd, vx: e.vx, vz: e.vz, pitch: e.pt, air: e.air, dead: p && p.dead, crouch: e.cr });
     }
   }
 
@@ -695,7 +710,7 @@ export class Game {
     this.sendT -= dt;
     if (this.sendT <= 0) {
       this.sendT = 0.05; const s = this.curSlot();
-      const st = { t: 'st', id: this.myId, p: arr(this.me.c.position), y: +this.yaw.toFixed(3), x: +this.pitch.toFixed(3), a: this.me.ground ? 0 : 1, w: s.k, am: s.a, rs: s.r };
+      const st = { t: 'st', id: this.myId, p: arr(this.me.c.position), y: +this.yaw.toFixed(3), x: +this.pitch.toFixed(3), a: this.me.ground ? 0 : 1, c: this.crouchT > 0.5 ? 1 : 0, w: s.k, am: s.a, rs: s.r };
       if (this.mode === 'host') {
         this.net.broadcast(st);
         for (const b of this.bots.list) { const bp = b.mv.c.position; this.net.broadcast({ t: 'st', id: b.id, p: arr(bp), y: +b.yaw.toFixed(3), x: +b.pitch.toFixed(3), a: b.mv.ground ? 0 : 1, w: b.w }); }
@@ -822,7 +837,7 @@ export class Game {
   applyAds(d) { const e = this.ENT[d.id]; if (e) e.adsT = d.v ? 1 : 0; }
   applyState(d) {
     const e = this.ENT[d.id]; if (!e) return;
-    e.tp.set(...d.p); e.tyw = d.y; e.pt = d.x; e.air = !!d.a; if (e.pos.y < -40) e.pos.copyFrom(e.tp);
+    e.tp.set(...d.p); e.tyw = d.y; e.pt = d.x; e.air = !!d.a; e.cr = !!d.c; if (e.pos.y < -40) e.pos.copyFrom(e.tp);
     if (d.w && WEAPONS[d.w]) e.w = d.w;
   }
   sendLoadout() { if (this.mode === 'client') this.net.send({ t: 'loadout', lo: this.lo }); else if (this.mode === 'host') this.net.broadcast({ t: 'loadout', id: this.myId, lo: this.lo }); }
