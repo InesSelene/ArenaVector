@@ -50,8 +50,8 @@ export function initMenu(game, { touch, lobby, defaults }) {
 
   /* ---------- principal (estilo lista vertical de acero) ---------- */
   const snd = (k, gesture) => { if (gesture) game.audio.resume(); if (game.audio.ctx && game.audio.ctx.state === 'running') game.audio.play(k, 1); };
-  const nm = h('input', { id: 'nm', maxlength: 14, value: game.name, 'aria-label': 'Tu nombre', oninput: () => { game.name = nm.value.trim().slice(0, 14) || 'Soldado'; S.name = game.name; save(); } });
-  const bMapTxt = h('span', {}, ''); mapLabels.push(() => { bMapTxt.textContent = 'MAPA: ' + mapName(mapSel).toUpperCase(); }); mapLabels[0]();
+  const mapValTxt = h('span', { class: 'mval' }, ''); mapLabels.push(() => { mapValTxt.textContent = mapName(mapSel).toUpperCase(); }); mapLabels[0]();
+  const bMapTxt = h('span', { class: 'mrow' }, h('span', { class: 'mlab' }, 'MAPA'), mapValTxt);
   const OPTS = [
     ['bPractice', 'JUGAR PRÁCTICA', 'Combate contra bots en el mapa elegido.', () => { game.audio.resume(); game.startPractice(pickMap()); }, 'pri'],
     ['bMulti', 'MULTIJUGADOR', 'Crea o únete a una partida por Wi-Fi o internet.', () => { status(mStatus, ''); UI.show('multi'); }],
@@ -62,32 +62,60 @@ export function initMenu(game, { touch, lobby, defaults }) {
   ];
   let mIdx = 0;
   const mDesc = h('div', { class: 'mdesc', id: 'mdesc', 'aria-live': 'polite' });
-  const mOpts = OPTS.map(([id, label, , fn], i) => h('button', { class: 'mopt', id, type: 'button', role: 'menuitem', onmouseenter: () => mFocus(i, true), onpointerdown: () => mFocus(i), onclick: () => { snd('ui_ok', true); fn(); } }, h('i', { class: 'arr' }, '▸'), label));
+  const mOpts = OPTS.map(([id, label, , fn], i) => h('button', { class: 'mopt', id, type: 'button', role: 'menuitem', onmouseenter: () => mFocus(i, true), onpointerdown: () => mFocus(i), onclick: () => { snd('ui_ok', true); fn(); } }, label));
   function mFocus(i, hover) {
     if (i === mIdx && mOpts[i].classList.contains('on')) return;
     mIdx = (i + mOpts.length) % mOpts.length; mOpts.forEach((b, k) => b.classList.toggle('on', k === mIdx));
     mDesc.textContent = OPTS[mIdx][2]; snd('ui_move', !hover);
     if (!hover || document.activeElement !== nm) mOpts[mIdx].focus({ preventScroll: true });
   }
-  // tarjeta del jugador: emblema (con los colores del loadout), nombre editable y etiqueta
-  const pEmb = h('canvas', { width: 44, height: 44, id: 'pemb' });
+  /* placa del jugador (franja inferior), panel "MI EQUIPO" y vista previa del mapa */
+  const tagOf = (n) => (String(n).replace(/[^A-Za-zÀ-ÿ0-9]/g, '').toUpperCase() + 'XXXX').slice(0, 4);
+  const lvlOf = () => 1 + Math.floor((Storage.get('stats', { kills: 0 }).kills || 0) / 25);
+  const pEmb = h('canvas', { width: 44, height: 44, id: 'pemb' }), tEmb = h('canvas', { width: 24, height: 24, id: 'temb' });
+  const pTag = h('span', { class: 'ptag' }), pRank = h('small', { class: 'prank' }), pCr = h('span', { class: 'pcr' }), tName = h('b', {});
+  const mPrev = h('canvas', { width: 128, height: 128, id: 'mprev' }), mPrevTxt = h('div', { class: 'ptxt' });
+  const nm = h('input', { id: 'nm', maxlength: 14, value: game.name, 'aria-label': 'Tu nombre', oninput: () => { game.name = nm.value.trim().slice(0, 14) || 'Soldado'; S.name = game.name; save(); drawCard(); } });
   function drawCard() {
-    const g = pEmb.getContext('2d'), lo = game.lo; g.clearRect(0, 0, 44, 44); g.fillStyle = lo.c1; g.fillRect(0, 0, 44, 44); g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(3, 3, 38, 38);
-    drawEmblem(g, lo.emblem, 44, lo.ec); if (document.activeElement !== nm) nm.value = game.name;
+    const lo = game.lo, paint = (cv, s) => { const g = cv.getContext('2d'); g.clearRect(0, 0, s, s); g.fillStyle = lo.c1; g.fillRect(0, 0, s, s); g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(s * .07, s * .07, s * .86, s * .86); drawEmblem(g, lo.emblem, s, lo.ec); };
+    paint(pEmb, 44); paint(tEmb, 24);
+    if (document.activeElement !== nm) nm.value = game.name;
+    pTag.textContent = '- ' + tagOf(game.name); pRank.textContent = 'Soldado · Nivel ' + lvlOf(); nm.style.width = Math.max(4, nm.value.length + 1) + 'ch';
+    pCr.replaceChildren((Storage.get('stats', { kills: 0 }).kills || 0) * 10 + '', h('small', {}, ' cR')); tName.textContent = game.name;
   }
-  game.onLoadoutChange = drawCard; drawCard();
+  function drawPrev() { if (mapSel === 'random') drawRandom(mPrev); else drawPreview(mPrev, MAPS[mapSel]); mPrevTxt.replaceChildren(h('small', {}, 'MAPA'), h('b', {}, mapName(mapSel).toUpperCase())); }
+  mapLabels.push(drawPrev);
+  game.onLoadoutChange = drawCard;
+  // bajas totales -> nivel y créditos (se acumulan al terminar cada partida)
+  { const oe = game.onEnd.bind(game); game.onEnd = (m) => { try { const me = game.P[game.myId], st = Storage.get('stats', { kills: 0 }); if (me && me.k > 0) { st.kills = (st.kills || 0) + me.k; Storage.set('stats', st); } } catch (e) { /* nada */ } oe(m); drawCard(); }; }
   const main = h('section', { id: 'main' }, h('div', { class: 'mfx' }),
-    h('div', { class: 'mtop' }, h('div', { class: 'brand' }, h('small', {}, 'ARENA VECTOR'), h('b', {}, 'MENÚ PRINCIPAL')),
-      h('div', { class: 'pcard' }, pEmb, h('div', { class: 'pinfo' }, nm, h('small', {}, 'SOLDADO · KEPLER')))),
-    h('div', { class: 'mbody' }, h('div', { class: 'mleft' }, h('div', { class: 'mlist', role: 'menu', 'aria-label': 'Menú principal' }, mOpts), mDesc)),
-    h('div', { class: 'mhelp desk' }, h('span', {}, h('kbd', {}, '↑↓'), ' Navegar'), h('span', {}, h('kbd', {}, 'Enter'), ' Seleccionar'), h('span', {}, h('kbd', {}, 'Esc'), ' Atrás')));
+    h('div', { class: 'mwrap' },
+      h('div', { class: 'mprev' }, mPrev, mPrevTxt),
+      h('div', { class: 'shead' }, h('h2', {}, 'MENÚ PRINCIPAL')),
+      h('div', { class: 'mlist', role: 'menu', 'aria-label': 'Menú principal' }, mOpts), mDesc),
+    h('div', { class: 'team' }, h('small', {}, 'MI EQUIPO'), h('div', { class: 'trow' }, tEmb, tName, h('span', {}, '1/8')), h('div', { class: 'tsub' }, 'En el menú')),
+    h('div', { class: 'plate' }, pEmb, h('div', { class: 'pmid' }, h('div', { class: 'pname' }, nm, pTag), pRank), pCr),
+    h('div', { class: 'mhelp desk' }, h('span', {}, h('kbd', {}, 'Enter'), ' Seleccionar'), h('span', {}, h('kbd', {}, 'Esc'), ' Atrás')));
   UI.register('main', main);
+  drawCard(); drawPrev();
   mFocus(0, true); mOpts[0].blur();
   main.refresh = () => { drawCard(); mOpts[mIdx].focus({ preventScroll: true }); };
   { const show = UI.show.bind(UI); UI.show = (n) => { show(n); if (n === 'main') main.refresh(); }; }
   const mapsEl = h('section', { id: 'maps' }, h('div', { class: 'card wide' }, h('h2', {}, 'Elegir mapa'), mapPicker(false),
     h('div', { class: 'two' }, h('button', { class: 'btn pri', id: 'bMapPlay', type: 'button', onclick: () => { game.audio.resume(); game.startPractice(pickMap()); } }, 'JUGAR PRÁCTICA'), h('button', { class: 'btn', id: 'bMapBack', type: 'button', onclick: () => UI.show('main') }, 'VOLVER'))));
   UI.register('maps', mapsEl);
+
+  /* ---------- pantalla de título (antes del menú principal) ---------- */
+  const tItems = [['tPlay', 'JUGAR PRÁCTICA', () => { game.audio.resume(); game.startPractice(pickMap()); }], ['tMenu', 'MENÚ PRINCIPAL', () => UI.show('main')]];
+  let tIdx = 1;
+  const tBtns = tItems.map(([id, label, fn], i) => h('button', { type: 'button', class: 'mopt tit' + (i === tIdx ? ' on' : ''), id, onmouseenter: () => tFocus(i, true), onpointerdown: () => tFocus(i), onclick: () => { snd('ui_ok', true); fn(); } }, label));
+  function tFocus(i, hover) { if (i === tIdx && tBtns[i].classList.contains('on')) return; tIdx = (i + tBtns.length) % tBtns.length; tBtns.forEach((b, k) => b.classList.toggle('on', k === tIdx)); snd('ui_move', !hover); }
+  const titleEl = h('section', { id: 'title' }, h('div', { class: 'mfx' }),
+    h('h1', { class: 'ttl' }, 'ARENA VECTOR'),
+    h('div', { class: 'tmenu', role: 'menu' }, tBtns),
+    h('div', { class: 'tver' }, 'v3.3'),
+    h('div', { class: 'tpress desk' }, h('kbd', {}, 'Enter'), ' Seleccionar'));
+  UI.register('title', titleEl);
 
   function open(name) {
     game.spin = name === 'customize' ? 0 : 0.25;
@@ -396,6 +424,11 @@ export function initMenu(game, { touch, lobby, defaults }) {
   addEventListener('keydown', (e) => {
     if (game.phase === 'play' || UI.current == null) return;
     if (e.key === 'Escape') { if (goBack()) e.preventDefault(); return; }
+    if (UI.current === 'title' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (['ArrowDown', 'ArrowUp', 's', 'S', 'w', 'W'].includes(e.key)) { e.preventDefault(); tFocus(tIdx + (/Down|s|S/.test(e.key) ? 1 : -1)); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tBtns[tIdx].click(); }
+      return;
+    }
     if (UI.current !== 'main' || e.altKey || e.ctrlKey || e.metaKey) return;
     const t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA');
     if (typing) return;
@@ -406,6 +439,11 @@ export function initMenu(game, { touch, lobby, defaults }) {
   // sonido de clic en botones de las pantallas secundarias (la lista principal y la armadura suenan por su cuenta)
   addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('.btn, .mcard, .ch button'); if (b && UI.current && UI.current !== 'main' && UI.current !== 'customize' && game.phase !== 'play') snd(b.classList.contains('pri') ? 'ui_ok' : 'ui_tab', true); });
   document.addEventListener('backbutton', (e) => { if (goBack()) e.preventDefault(); });
+
+  /* texto vertical con la ruta, a la izquierda de cada pantalla */
+  const ROUTE = { main: 'MENÚ PRINCIPAL', maps: 'MENÚ PRINCIPAL', settings: 'MENÚ PRINCIPAL', multi: 'MENÚ PRINCIPAL', create: 'MULTIJUGADOR', find: 'MULTIJUGADOR', ipjoin: 'MULTIJUGADOR', inet: 'MULTIJUGADOR', node: 'MULTIJUGADOR', lobby: 'MULTIJUGADOR', customize: 'ARMADURA' };
+  for (const k in ROUTE) { const el = UI.screens[k]; if (el) el.prepend(h('div', { class: 'vtxt', 'aria-hidden': 'true' }, ROUTE[k])); }
+  queueMicrotask(() => { const el = UI.screens.customize; if (el && !el.querySelector('.vtxt')) el.prepend(h('div', { class: 'vtxt', 'aria-hidden': 'true' }, ROUTE.customize)); });
 
   return { main, open, refresh, probe };
 }
