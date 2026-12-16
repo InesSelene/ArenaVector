@@ -25,7 +25,7 @@ const base = server.resolvedUrls.local[0].replace(/\/$/, '');
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-sandbox'] });
 let failed = false;
 try {
-  rmSync(out, { recursive: true, force: true });
+  rmSync(path.join(out, 'maps'), { recursive: true, force: true }); // README.md y demás ficheros escritos a mano se conservan
   mkdirSync(path.join(out, 'maps'), { recursive: true });
   const open = async () => {
     const page = await browser.newPage();

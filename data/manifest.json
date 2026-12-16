@@ -11,7 +11,7 @@
  "files": [
   {
    "path": "maps/foundry.glb",
-   "bytes": 214036
+   "bytes": 385780
   },
   {
    "path": "maps/foundry.json",
@@ -19,7 +19,7 @@
   },
   {
    "path": "maps/garden.glb",
-   "bytes": 607136
+   "bytes": 715720
   },
   {
    "path": "maps/garden.json",
@@ -27,7 +27,7 @@
   },
   {
    "path": "maps/glacier.glb",
-   "bytes": 486036
+   "bytes": 827564
   },
   {
    "path": "maps/glacier.json",
@@ -35,7 +35,7 @@
   },
   {
    "path": "maps/kepler.glb",
-   "bytes": 205724
+   "bytes": 410304
   },
   {
    "path": "maps/kepler.json",
