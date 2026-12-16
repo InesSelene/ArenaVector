@@ -39,14 +39,24 @@ export function makeKit(scene, renderer, LOW) {
   /** Fusiona por material y deja las mallas listas (colisión, sombras). M: {clave: material}. */
   function finish(M, { shadow = true } = {}) {
     for (const k in LV) {
-      const mesh = B.Mesh.MergeMeshes(LV[k], true, true);
-      if (k.startsWith('d_')) { mesh.material = M[k.slice(2)]; mesh.isPickable = false; continue; }
-      mesh.material = M[k]; mesh.checkCollisions = true; mesh.receiveShadows = true; mesh.metadata = { level: 1 };
-      if (shadow) renderer.shadows.addShadowCaster(mesh);
-      mesh.freezeWorldMatrix();
+      if (k.startsWith('d_')) { const mesh = B.Mesh.MergeMeshes(LV[k], true, true); mesh.material = M[k.slice(2)]; mesh.isPickable = false; mesh.freezeWorldMatrix(); continue; }
+      mergeLevel(LV[k], M[k], shadow ? renderer.shadows : null);
     }
   }
   return { LV, add, blk, deco, dbox, cyl, dcyl, ramp, finish };
+}
+
+/**
+ * Fusiona piezas con colisión: la malla fusionada solo se DIBUJA (1 llamada por material) y las piezas originales quedan
+ * invisibles como colisión y blanco de rayos. Así los rayos y el movimiento solo prueban los triángulos de las piezas
+ * cercanas (descarte por caja) en vez de todos los del mapa.
+ */
+export function mergeLevel(list, material, shadows) {
+  const mesh = B.Mesh.MergeMeshes(list, false, true);
+  mesh.material = material; mesh.isPickable = false; mesh.receiveShadows = true; mesh.freezeWorldMatrix();
+  if (shadows) shadows.addShadowCaster(mesh);
+  for (const m of list) { m.isVisible = false; m.checkCollisions = true; m.metadata = { level: 1 }; m.computeWorldMatrix(true); m.freezeWorldMatrix(); m.doNotSyncBoundingInfo = true; }
+  return mesh;
 }
 
 /** Suelo plano con colisión (UV 0..1: la textura del suelo se repite según la escala de la textura). */
