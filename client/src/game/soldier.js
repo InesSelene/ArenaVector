@@ -150,7 +150,7 @@ export function buildSoldier(scene, lo, pid, wkey = 'rifle') {
     for (const s of [-1, 1]) { visor(0.12, 0.055, s * 0.055, 0.035, 0.145, 0, s * 0.2, -s * 0.5); P(bev(0.025, 0.1, 0.24, 0.008), head, s * 0.085, 0.16, -0.12, A2, -0.6, 0, s * 0.15); P(bev(0.05, 0.1, 0.1, 0.02), head, s * 0.14, -0.06, 0.04, A2, 0, s * 0.3); P(bev(0.02, 0.1, 0.06, 0.006), head, s * 0.06, -0.12, 0.16, D, 0.2); P(bev(0.012, 0.012, 0.1, 0.003), head, s * 0.115, -0.085, 0.07, G, 0, s * 0.3); P(bev(0.015, 0.1, 0.16, 0.005), head, s * 0.17, 0.0, -0.1, A, 0, s * 0.2, s * 0.15); }
     P(bev(0.17, 0.1, 0.1, 0.04, 0.6), head, 0, -0.09, 0.1, D, 0.25); P(bev(0.04, 0.12, 0.2, 0.01), head, 0, 0.16, -0.06, G, -0.2); P(Sp(0.032, 8), head, 0, 0.075, 0.178, G); P(Ty(0.01, 0.01, 0.2, 6), head, -0.11, 0.2, -0.17, D, -0.7);
   }
-  const sold = { root, hips, torso, head, legs, phase: 0, t: Math.random() * 6, deadK: 0, crouchK: 0, lo, armsNode: null, weapon: null, wkey: null, reload: 0, ads: 0, reloadK: 0 };
+  const sold = { root, hips, torso, head, legs, phase: 0, t: Math.random() * 6, deadK: 0, crouchK: 0, lo, armsNode: null, lArm: null, weapon: null, wkey: null, reload: 0, ads: 0, kick: 0, hitK: 0, hitSide: 0, fallDir: -1, fallRoll: 0.15 };
   const cs = casts();
   for (const n of [hips, torso, head, ...legs.flatMap((l) => [l.hip, l.knee]), ...torso.getChildTransformNodes(true).filter((t) => t.name === 'j' && t !== head)]) mergeChildren(n, cs);
   setSoldierWeapon(sold, wkey);
@@ -173,66 +173,200 @@ export function setSoldierWeapon(s, key) {
   const rh = W.add(wp.grip), lh = W.add(wp.fore), hq = casts(), T = hq ? 12 : 8;
   const UPV = new V3(0, 1, 0);
   // segmento cónico entre dos puntos (+ piezas opcionales que se orientan con él); se fusiona después
-  const seg = (a, b, ra, rb, mt, extra) => {
+  // segmento cónico entre dos puntos (+ piezas opcionales que se orientan con él); se fusiona después
+  const seg = (par, a, b, ra, rb, mt, extra) => {
     const d = b.subtract(a), L = d.length(), n = new B.TransformNode('lb', scene);
-    n.parent = an; n.position = V3.Center(a, b); n.rotationQuaternion = new B.Quaternion(); B.Quaternion.FromUnitVectorsToRef(UPV, d.normalize(), n.rotationQuaternion);
+    n.parent = par; n.position = V3.Center(a, b); n.rotationQuaternion = new B.Quaternion(); B.Quaternion.FromUnitVectorsToRef(UPV, d.normalize(), n.rotationQuaternion);
     const c = MB.CreateCylinder('p', { diameterTop: rb * 2, diameterBottom: ra * 2, height: L, tessellation: T }, scene); c.parent = n; c.material = mt; c.isPickable = false;
     if (extra) extra(n, L);
     return n;
   };
-  const ball = (p, d, mt) => { const m = MB.CreateSphere('p', { diameter: d, segments: hq ? 10 : 6 }, scene); m.parent = an; m.position.copyFrom(p); m.material = mt; m.isPickable = false; return m; };
+  const ball = (par, p, d, mt) => { const m = MB.CreateSphere('p', { diameter: d, segments: hq ? 10 : 6 }, scene); m.parent = par; m.position.copyFrom(p); m.material = mt; m.isPickable = false; return m; };
   const add = (n, m, mt, y, z = 0, x = 0) => { m.parent = n; m.material = mt; m.position.set(x, y, z); m.isPickable = false; return m; };
+  // el brazo izquierdo va en su propio nodo con pivote en el hombro: así puede soltar el arma para recargar
+  const la = new B.TransformNode('lArm', scene); la.parent = an; la.position.set(-0.35, 0.53, 0); s.lArm = la;
   for (const [sx, hand, elb] of [[1, rh, new V3(0.33, 0.3, -0.04)], [-1, lh, new V3(-0.24, 0.27, 0.17)]]) {
-    const sh = new V3(sx * 0.35, 0.53, 0), wr = hand.add(new V3(0, 0.0, -0.05));
+    const par = sx > 0 ? an : la, o = sx > 0 ? V3.Zero() : la.position.clone();
+    const sh = new V3(sx * 0.35, 0.53, 0).subtract(o), wr = hand.add(new V3(0, 0.0, -0.05)).subtract(o), el = elb.subtract(o), hd = hand.subtract(o);
     // brazo: tubo cónico + manga de armadura; codo con articulación y rodillera; antebrazo con guarda, cinta luminosa y muñequera
-    seg(sh, elb, 0.075, 0.062, Su, (n, L) => { add(n, bev(0.15, L * 0.5, 0.15, 0.045, 0.9), A2, L * 0.08); });
-    ball(elb, 0.13, Su);
-    seg(elb, wr, 0.062, 0.05, Su, (n, L) => {
+    seg(par, sh, el, 0.075, 0.062, Su, (n, L) => { add(n, bev(0.15, L * 0.5, 0.15, 0.045, 0.9), A2, L * 0.08); });
+    ball(par, el, 0.13, Su);
+    seg(par, el, wr, 0.062, 0.05, Su, (n, L) => {
       add(n, bev(0.125, L * 0.62, 0.125, 0.04, 0.88), A, L * 0.04); add(n, bev(0.012, L * 0.4, 0.01, 0.003), G, L * 0.04, -0.066);
       add(n, MB.CreateCylinder('p', { diameter: 0.115, height: 0.04, tessellation: T }, scene), D, L * 0.5 - 0.035);
       add(n, bev(0.09, 0.07, 0.05, 0.02), D, -L * 0.5 + 0.02, 0.05); // codera
     });
-    const h = bev(0.1, 0.11, 0.12, 0.03); h.parent = an; h.position.copyFrom(hand); h.material = D; h.isPickable = false;
-    const kn = bev(0.1, 0.035, 0.05, 0.012); kn.parent = an; kn.position.set(hand.x, hand.y + 0.06, hand.z + 0.02); kn.material = A2; kn.isPickable = false;
+    const h = bev(0.1, 0.11, 0.12, 0.03); h.parent = par; h.position.copyFrom(hd); h.material = D; h.isPickable = false;
+    const kn = bev(0.1, 0.035, 0.05, 0.012); kn.parent = par; kn.position.set(hd.x, hd.y + 0.06, hd.z + 0.02); kn.material = A2; kn.isPickable = false;
   }
-  an.getChildTransformNodes(true).filter((n) => n.name === 'lb').forEach((n) => mergeChildren(n, casts()));
+  an.getChildTransformNodes(false).filter((n) => n.name === 'lb').forEach((n) => mergeChildren(n, casts()));
+  mergeChildren(la, casts());
   mergeChildren(an, casts());
+  an.setPivotPoint(new V3(0, 0.5, 0)); // el arma gira desde la altura de los hombros (apuntar arriba/abajo)
+  s.rStyle = RSTYLE[key] || 'mag';
 }
 
-const ez = (k, a, b) => Math.max(0, Math.min(1, (k - a) / (b - a)));
-/** Anima el soldado. st = {speed,pitch,air,dead, crouch?}; s.reload (0..1 progreso, 0 = no recarga), s.ads (0..1). */
-export function animateSoldier(s, dt, st) {
-  const amt = Math.min(1, st.speed / 6), k = Math.min(1, dt * 8);
-  s.phase += dt * st.speed * 1.6; s.t += dt;
-  s.crouchK += ((st.crouch ? 1 : 0) - s.crouchK) * Math.min(1, dt * 9);
-  s.deadK += ((st.dead ? 1 : 0) - s.deadK) * Math.min(1, dt * 4);
-  const cr = s.crouchK * (1 - s.deadK), dk = s.deadK;
-  const sw = Math.sin(s.phase), air = st.air, idle = (1 - amt) * (1 - dk);
-  const br = Math.sin(s.t * 1.9) * idle; // respiración
-  let h0 = -sw * 0.65 * amt, h1 = sw * 0.65 * amt, k0 = (0.08 + Math.max(0, Math.sin(s.phase + 1.2)) * 0.9) * amt, k1 = (0.08 + Math.max(0, -Math.sin(s.phase + 1.2)) * 0.9) * amt;
-  if (air) { h0 = -0.6; h1 = -0.2; k0 = 0.9; k1 = 0.5; }
-  // agachado: muslos adelante, rodillas flexionadas, cadera baja y torso inclinado
-  h0 = h0 * (1 - cr) - 1.05 * cr; h1 = h1 * (1 - cr) - 1.05 * cr; k0 = k0 * (1 - cr) + 1.7 * cr; k1 = k1 * (1 - cr) + 1.7 * cr;
-  // caída: las piernas se doblan ligeramente
-  h0 += dk * -0.5; h1 += dk * 0.15; k0 += dk * 0.9; k1 += dk * 0.5;
-  s.legs[0].hip.rotation.x = h0; s.legs[1].hip.rotation.x = h1; s.legs[0].knee.rotation.x = k0; s.legs[1].knee.rotation.x = k1;
-  s.hips.position.y = 0.98 - Math.abs(Math.cos(s.phase)) * 0.04 * amt - (air ? 0.03 : 0) - cr * 0.3 + br * 0.004;
-  s.torso.rotation.x = st.pitch * 0.45 + (0.12 * amt + 0.28 * cr) + s.ads * 0.04 + br * 0.012 - dk * 0.2;
-  s.torso.rotation.z = Math.sin(s.phase) * 0.03 * amt;
-  s.torso.scaling.y = 1 + br * 0.012; s.torso.scaling.z = 1 + br * 0.008;
-  s.head.rotation.x = st.pitch * 0.35 - 0.06 * amt - 0.1 * cr;
-  s.torso.rotation.y = sw * 0.08 * amt * (1 - s.ads * 0.7);
-  // brazos: apuntar levanta el arma hacia el rostro; recargar baja y sacude el cargador; respiración mueve el arma
-  const an = s.armsNode, r = s.reload > 0 ? Math.sin(Math.min(1, s.reload) * Math.PI) : 0;
-  if (an) {
-    an.position.y += (s.ads * 0.045 - r * 0.04 + br * 0.004 - dk * 0.1 - an.position.y) * k * 1.5;
-    an.position.z += (s.ads * 0.05 - r * 0.02 - dk * 0.05 - an.position.z) * k * 1.5;
-    an.rotation.x = -s.ads * 0.05 + r * (0.32 + 0.06 * Math.sin(s.reload * 30)) + br * 0.01 + dk * 0.7 - Math.abs(sw) * 0.03 * amt;
-    an.rotation.z = -r * 0.22 + dk * 0.3;
+/* ---------- animación ---------- */
+// estilo de recarga en tercera persona por arma
+const RSTYLE = { rifle: 'mag', smg: 'mag', carbine: 'mag', pistol: 'pistol', shotgun: 'shells', rail: 'bolt', launcher: 'breach', arc: 'vent' };
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+// acercamiento exponencial independiente de los FPS
+const damp = (cur, tgt, rate, dt) => cur + (tgt - cur) * (1 - Math.exp(-rate * dt));
+const sstep = (k, a, b) => { const x = clamp((k - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+const bump = (k, a, b, c, d) => sstep(k, a, b) * (1 - sstep(k, c, d)); // sube en a..b, baja en c..d
+
+/** Retroceso visible al disparar (cuerpo y arma). */
+export function soldierFire(s, strong = false) { s.kick = Math.min(1.4, (s.kick || 0) + (strong ? 1.2 : 0.55)); }
+/** Reacción al recibir un impacto. side: -1 izquierda, 1 derecha, 0 de frente. */
+export function soldierHit(s, side = 0) { s.hitK = 1; s.hitSide = side || (Math.random() < 0.5 ? -1 : 1); }
+/** Dirección de la caída al morir: dir 1 = hacia delante, -1 = hacia atrás; roll = giro lateral. */
+export function soldierFall(s, dir = -1, roll = 0) { s.fallDir = dir; s.fallRoll = roll; }
+
+// pose de la recarga: devuelve los desplazamientos del arma (an) y del brazo izquierdo (la)
+function reloadPose(style, k, o) {
+  o.ax = 0; o.az = 0; o.ay = 0; o.pz = 0; o.py = 0; o.lx = 0; o.lz = 0; o.ly = 0;
+  if (k <= 0) return o;
+  const tilt = bump(k, 0, 0.15, 0.85, 1);
+  if (style === 'mag' || style === 'pistol') {
+    const p = style === 'pistol' ? 0.7 : 1;
+    o.ax = 0.28 * tilt * p; o.az = -0.45 * tilt * p; o.py = -0.03 * tilt;
+    const down = bump(k, 0.14, 0.34, 0.5, 0.68); // la mano baja al cinturón y vuelve con el cargador
+    o.lx = 1.05 * down * p; o.lz = 0.35 * down; o.ly = -0.25 * down;
+    const ins = bump(k, 0.66, 0.7, 0.72, 0.8); o.ax -= ins * 0.1; o.py += ins * 0.02; // golpe del cargador al entrar
+    const ch = bump(k, 0.8, 0.86, 0.9, 0.98); o.lz -= ch * 0.25; o.ly += ch * 0.35; o.ax -= ch * 0.06; // tira de la palanca
+  } else if (style === 'shells') {
+    o.ax = 0.18 * tilt; o.az = -0.6 * tilt; o.ay = 0.25 * tilt;
+    const n = 4, w = bump(k, 0.12, 0.18, 0.82, 0.88), c = 0.5 - 0.5 * Math.cos(clamp((k - 0.15) / 0.7, 0, 1) * n * 2 * Math.PI);
+    o.lx = (0.25 + 0.55 * c) * w; o.lz = 0.25 * c * w; // un cartucho tras otro
+    const pump = bump(k, 0.86, 0.9, 0.92, 0.98); o.pz = -0.06 * pump; // corredera
+  } else if (style === 'bolt') {
+    o.ax = 0.2 * tilt; o.az = -0.3 * tilt;
+    const down = bump(k, 0.12, 0.3, 0.5, 0.65); o.lx = 0.9 * down; o.lz = 0.3 * down;
+    const bolt = bump(k, 0.7, 0.76, 0.82, 0.9); o.pz = -0.07 * bolt; o.ly = 0.3 * bolt;
+  } else if (style === 'breach') { // el lanzador se levanta y se abre por detrás
+    o.ax = -0.5 * tilt; o.py = 0.06 * tilt; o.pz = -0.05 * tilt;
+    const back = bump(k, 0.2, 0.35, 0.6, 0.78); o.lx = -0.6 * back; o.ly = 0.5 * back; o.lz = -0.3 * back;
+    const shut = bump(k, 0.8, 0.84, 0.86, 0.94); o.ax += shut * 0.15;
+  } else { // ventilar: baja el arma y la sacude
+    o.ax = 0.45 * tilt; o.az = 0.2 * Math.sin(k * 40) * tilt * 0.3; o.py = -0.06 * tilt;
   }
-  // muerte: se desploma hacia atrás con un pequeño giro; la raíz baja un poco para no hundirse
-  const tgt = st.dead ? -Math.PI / 2 : 0;
-  s.root.rotation.x += (tgt - s.root.rotation.x) * Math.min(1, dt * 6);
-  s.root.rotation.z += ((st.dead ? 0.18 : 0) - s.root.rotation.z) * Math.min(1, dt * 5);
+  return o;
+}
+const RP = {};
+
+/**
+ * Anima el soldado. st = {speed, pitch, air, dead, crouch?, vx?, vz? (velocidad en el mundo)}.
+ * s.reload (0..1 progreso, 0 = no recarga), s.ads (0..1). Todo se suaviza con resortes: ninguna pose salta.
+ */
+export function animateSoldier(s, dt, st) {
+  dt = Math.min(dt, 0.1);
+  const ry = s.root.rotation.y, fy = Math.sin(ry), fyc = Math.cos(ry);
+  // velocidad local (adelante / derecha); si no llega el vector se asume que camina hacia delante
+  let vf = st.speed, vs = 0;
+  if (st.vx !== undefined) { vf = st.vx * fy + st.vz * fyc; vs = st.vx * fyc - st.vz * fy; }
+  const pvf = s.vf || 0, pvs = s.vs || 0;
+  s.vf = damp(pvf, vf, 10, dt); s.vs = damp(pvs, vs, 10, dt);
+  // inercia: la aceleración inclina el cuerpo (se suaviza para que no tiemble con la red)
+  s.af = damp(s.af || 0, clamp((s.vf - pvf) / Math.max(dt, 1e-3), -30, 30), 6, dt);
+  s.as = damp(s.as || 0, clamp((s.vs - pvs) / Math.max(dt, 1e-3), -30, 30), 6, dt);
+  const spd = Math.hypot(s.vf, s.vs), dead = !!st.dead;
+  s.amt = damp(s.amt || 0, dead ? 0 : Math.min(1, spd / 6), 8, dt);
+  const amt = s.amt;
+  s.t += dt;
+  s.crouchK = damp(s.crouchK, st.crouch && !dead ? 1 : 0, 10, dt);
+  // aire y aterrizaje
+  const air = !!st.air && !dead;
+  if (s.wasAir && !air) s.landK = Math.min(1, 0.4 + (s.airT || 0) * 1.2);
+  s.airT = air ? (s.airT || 0) + dt : 0; s.wasAir = air;
+  s.airK = damp(s.airK || 0, air ? 1 : 0, 12, dt);
+  s.landK = damp(s.landK || 0, 0, 7, dt);
+  s.kick = damp(s.kick || 0, 0, 14, dt);
+  s.hitK = damp(s.hitK || 0, 0, 7, dt);
+  // muerte: tiempo desde la caída (al reaparecer vuelve de golpe porque el soldado se teletransporta)
+  if (dead) s.deadT = (s.deadT || 0) + dt; else s.deadT = 0;
+  const dT = s.deadT || 0, buckle = sstep(dT, 0, 0.22), topple = dead ? clamp((dT - 0.12) / 0.55, 0, 1) : 0;
+  const dk = dead ? Math.max(buckle, topple) : 0;
+  const cr = s.crouchK * (1 - dk), ak = s.airK * (1 - dk), ld = s.landK;
+
+  // dirección de la marcha: las piernas giran hacia donde va; si va hacia atrás, el paso se invierte
+  let ang = spd > 0.4 ? Math.atan2(s.vs, s.vf) : 0, back = 1;
+  if (Math.abs(ang) > Math.PI / 2 + 0.25) { ang = wrap(ang - Math.PI); back = -1; }
+  const legYaw = clamp(ang, -0.75, 0.75) * amt, side = Math.sin(ang - legYaw) * amt;
+  // girar en el sitio: los pies se quedan quietos hasta que el torso se tuerce demasiado, entonces dan un paso
+  if (s.footYaw === undefined) s.footYaw = ry;
+  const twist = wrap(s.footYaw - ry);
+  if (dead) s.footYaw = ry; else if (amt > 0.3) s.footYaw = ry + wrap(s.footYaw - ry) * Math.exp(-dt * 10); else if (Math.abs(twist) > 0.6 || s.stepT > 0) { s.stepT = s.stepT > 0 ? s.stepT - dt : 0.25; s.footYaw = ry + wrap(s.footYaw - ry) * Math.exp(-dt * 14); }
+  const yawRate = wrap(ry - (s.lastRy ?? ry)) / Math.max(dt, 1e-3); s.lastRy = ry;
+  s.yawRate = damp(s.yawRate || 0, clamp(yawRate, -8, 8), 10, dt);
+  const hipYaw = wrap(s.footYaw - ry) * (1 - amt) + legYaw;
+  const stepLift = s.stepT > 0 ? Math.sin((1 - s.stepT / 0.25) * Math.PI) : 0;
+
+  // ciclo de paso: avanza con la velocidad (más largo al correr, más corto agachado)
+  s.phase += dt * (spd * (1.55 - cr * 0.35) + stepLift * 6) * back;
+  const sw = Math.sin(s.phase), cw = Math.cos(s.phase), idle = (1 - amt) * (1 - dk);
+  const br = Math.sin(s.t * 1.9) * idle, shift = Math.sin(s.t * 0.55) * idle; // respiración y peso de un pie a otro
+  const stride = 0.62 * amt * (1 - cr * 0.4);
+  let h0 = -sw * stride, h1 = sw * stride;
+  let k0 = (0.1 + Math.max(0, Math.sin(s.phase + 1.3)) * 1.0) * amt + stepLift * 0.4 * (sw > 0 ? 1 : 0);
+  let k1 = (0.1 + Math.max(0, -Math.sin(s.phase + 1.3)) * 1.0) * amt + stepLift * 0.4 * (sw > 0 ? 0 : 1);
+  // de reposo, rodillas apenas flexionadas (nada de piernas rectas como palos)
+  k0 += 0.08 * idle + shift * 0.04; k1 += 0.08 * idle - shift * 0.04; h0 -= 0.04 * idle; h1 -= 0.04 * idle;
+  // en el aire: piernas recogidas (mezcla suave)
+  h0 = h0 * (1 - ak) - 0.65 * ak; h1 = h1 * (1 - ak) - 0.2 * ak; k0 = k0 * (1 - ak) + 1.0 * ak; k1 = k1 * (1 - ak) + 0.55 * ak;
+  // agachado: muslos adelante, rodillas flexionadas
+  h0 = h0 * (1 - cr) + (-1.0 + h0 * 0.5) * cr; h1 = h1 * (1 - cr) + (-1.0 + h1 * 0.5) * cr; k0 = k0 * (1 - cr) + (1.65 + k0 * 0.3) * cr; k1 = k1 * (1 - cr) + (1.65 + k1 * 0.3) * cr;
+  // aterrizaje: amortigua con las rodillas
+  h0 -= ld * 0.45; h1 -= ld * 0.45; k0 += ld * 0.85; k1 += ld * 0.85;
+  // muerte: se le doblan las rodillas antes de caer
+  h0 += buckle * -0.6; h1 += buckle * 0.1; k0 += buckle * 1.1; k1 += buckle * 0.6;
+  const L0 = s.legs[0], L1 = s.legs[1];
+  L0.hip.rotation.x = h0; L1.hip.rotation.x = h1; L0.knee.rotation.x = k0; L1.knee.rotation.x = k1;
+  // al ir de lado las piernas se abren un poco hacia la marcha
+  L0.hip.rotation.z = -side * 0.25 * Math.max(0, -sw) - 0.03 * idle; L1.hip.rotation.z = -side * 0.25 * Math.max(0, sw) + 0.03 * idle;
+
+  // cadera: sube y baja con el paso, balanceo lateral, gira hacia la marcha
+  s.hips.position.y = 0.98 - Math.abs(cw) * 0.05 * amt - cr * 0.3 - ld * 0.14 + ak * 0.02 + br * 0.004 - buckle * 0.32;
+  s.hips.position.x = shift * 0.018 + sw * 0.02 * amt;
+  s.hips.rotation.y = hipYaw;
+  s.hips.rotation.z = -sw * 0.05 * amt - shift * 0.025 + clamp(-s.as * 0.012, -0.12, 0.12);
+  s.hips.rotation.x = clamp(s.af * 0.008, -0.1, 0.12) * (1 - cr);
+
+  // torso: contrarresta el giro de la cadera (sigue apuntando), se inclina al correr, al acelerar y al agacharse
+  const pitch = dead ? 0 : st.pitch;
+  const hit = s.hitK, kick = s.kick;
+  s.torso.rotation.y = -hipYaw + sw * 0.07 * amt * (1 - s.ads * 0.7) + hit * s.hitSide * 0.12 * (1 - dk);
+  s.torso.rotation.x = pitch * 0.45 + 0.14 * amt * (back > 0 ? 1 : 0.3) + 0.3 * cr + s.ads * 0.04 + br * 0.012 + ld * 0.16 + clamp(s.af * 0.012, -0.12, 0.18)
+    - kick * 0.05 - hit * 0.28 + buckle * 0.35;
+  s.torso.rotation.z = Math.sin(s.phase) * 0.035 * amt + clamp(s.as * 0.01, -0.12, 0.12) + hit * s.hitSide * 0.14;
+  s.torso.scaling.y = 1 + br * 0.012; s.torso.scaling.z = 1 + br * 0.008;
+  // cabeza: mira un poco hacia donde gira (anticipa) y amortigua el paso
+  s.head.rotation.x = pitch * 0.35 - 0.06 * amt - 0.1 * cr - cw * 0.03 * amt - hit * 0.2 + buckle * 0.3;
+  s.head.rotation.y = clamp(s.yawRate * 0.05, -0.35, 0.35) * (1 - dk);
+  s.head.rotation.z = -s.torso.rotation.z * 0.6 + hit * s.hitSide * 0.15;
+
+  // brazos y arma: apuntan con el mismo ángulo que la mirada, retroceso, recarga distinta por arma
+  const an = s.armsNode;
+  if (an) {
+    const rk = s.reload > 0 ? Math.min(1, s.reload) : 0;
+    const rp = reloadPose(s.rStyle || 'mag', rk, RP);
+    s.rBlend = damp(s.rBlend || 0, rk > 0 ? 1 : 0, 14, dt);
+    const rb = s.rBlend, flop = dk;
+    const bob = cw * 0.012 * amt, sway = sw * 0.015 * amt;
+    an.position.y = damp(an.position.y, s.ads * 0.045 + rp.py * rb + br * 0.004 - flop * 0.1 - ld * 0.03, 16, dt);
+    an.position.z = damp(an.position.z, s.ads * 0.05 + rp.pz * rb - flop * 0.05, 16, dt);
+    an.position.x = sway;
+    an.rotation.x = pitch * 0.55 - s.ads * 0.05 + rp.ax * rb + br * 0.01 + flop * 0.9 - Math.abs(sw) * 0.03 * amt
+      + 0.25 * amt * (1 - s.ads) * (st.speed > 5.5 ? 1 : 0.4) * (1 - rb) - kick * 0.16 + ld * 0.08 + bob * 2;
+    an.rotation.y = rp.ay * rb + sway * 0.6;
+    an.rotation.z = rp.az * rb + flop * 0.3 - s.torso.rotation.z * 0.5 + hit * s.hitSide * -0.1;
+    an.position.z -= kick * 0.035;
+    const la = s.lArm;
+    if (la) { la.rotation.x = rp.lx * rb + flop * 0.6; la.rotation.y = rp.ly * rb; la.rotation.z = rp.lz * rb - flop * 0.4; }
+  }
+  // caída: hacia atrás (o hacia delante si le dieron por la espalda), acelerando como si pesara, con un pequeño rebote
+  const fd = s.fallDir || -1, g = topple * topple, bounce = topple >= 1 ? Math.sin(Math.min(1, (dT - 0.67) / 0.25) * Math.PI) * 0.06 * Math.exp(-(dT - 0.67) * 4) : 0;
+  s.root.rotation.x = dead ? fd * (Math.PI / 2 - 0.08) * g - fd * bounce : 0;
+  s.root.rotation.z = dead ? (s.fallRoll || 0.15) * g : 0;
 }
 export const disposeSoldier = (s) => s.root.dispose(false, false);
