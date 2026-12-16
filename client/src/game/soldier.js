@@ -1,6 +1,6 @@
 // Soldado procedural personalizable + animaciones en tercera persona.
 import { B } from '../engine/babylon.js';
-import { bev, mat, mergeChildren, casts, C3 } from '../engine/Geometry.js';
+import { bev, mat, hasMat, mergeChildren, casts, C3 } from '../engine/Geometry.js';
 import { buildWeapon } from './weapons.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
@@ -10,18 +10,23 @@ export const COLORS = [
   ['Nieve', '#d9dee3'], ['Grafito', '#4a525c'], ['Coral', '#ef6f5b'], ['Arena', '#b59a6a'], ['Turquesa', '#1fb5c4'],
 ];
 export const VISORS = [['Cian', '#3fd8f2'], ['Ámbar', '#ffb052'], ['Verde', '#5cff9d'], ['Magenta', '#ff5ad9'], ['Rojo', '#ff5a5a'], ['Blanco', '#f0f6ff']];
-export const HELMETS = ['Halcón', 'Bastión', 'Espectro'];
-export const SHOULDERS = ['Estándar', 'Pesadas', 'Ligeras'];
-export const PACKS = ['Celdas', 'Antena'];
-export const EMBLEMS = ['Anillo', 'Triángulo', 'Rombo', 'Chevrón', 'Cruz', 'Estrella'];
+export const HELMETS = ['Halcón', 'Bastión', 'Espectro', 'Centurión', 'Vigía'];
+export const CHESTS = ['Estándar', 'Asalto', 'Blindado', 'Explorador'];
+export const SHOULDERS = ['Estándar', 'Pesadas', 'Ligeras', 'Tácticas'];
+export const KNEES = ['Estándar', 'Pesadas', 'Tácticas'];
+export const PACKS = ['Celdas', 'Antena', 'Propulsor'];
+export const EMBLEMS = ['Anillo', 'Triángulo', 'Rombo', 'Chevrón', 'Cruz', 'Estrella', 'Ala', 'Rayo', 'Blasón', 'Luna'];
+export const FINISHES = ['Mate', 'Satinado', 'Metálico'];
+const FIN = [{ spec: 0.18, pow: 24, bl: 0.35 }, { spec: 0.6, pow: 80, bl: 0.5 }, { spec: 1, pow: 200, bl: 0.6 }]; // acabado -> especular
 
-export const defaultLoadout = () => ({ c1: COLORS[0][1], c2: COLORS[6][1], visor: VISORS[0][1], helmet: 0, shoulder: 0, pack: 0, emblem: 0 });
+export const defaultLoadout = () => ({ c1: COLORS[0][1], c2: COLORS[6][1], visor: VISORS[0][1], ec: VISORS[0][1], helmet: 0, chest: 0, shoulder: 0, shoulderL: 0, knee: 0, pack: 0, emblem: 0, fin: 1 });
 const HEX = /^#[0-9a-f]{6}$/i;
 export function sanitizeLoadout(l) {
   const d = defaultLoadout(); l = l && typeof l === 'object' ? l : {};
   const pick = (v, def) => (typeof v === 'string' && HEX.test(v) ? v.toLowerCase() : def);
-  const num = (v, n) => { v = Math.floor(Number(v)); return v >= 0 && v < n ? v : 0; };
-  return { c1: pick(l.c1, d.c1), c2: pick(l.c2, d.c2), visor: pick(l.visor, d.visor), helmet: num(l.helmet, 3), shoulder: num(l.shoulder, 3), pack: num(l.pack, 2), emblem: num(l.emblem, 6) };
+  const num = (v, n, def = 0) => { v = Math.floor(Number(v)); return v >= 0 && v < n ? v : def; };
+  const visor = pick(l.visor, d.visor), shoulder = num(l.shoulder, SHOULDERS.length);
+  return { c1: pick(l.c1, d.c1), c2: pick(l.c2, d.c2), visor, ec: pick(l.ec, visor), helmet: num(l.helmet, HELMETS.length), chest: num(l.chest, CHESTS.length), shoulder, shoulderL: l.shoulderL == null ? shoulder : num(l.shoulderL, SHOULDERS.length), knee: num(l.knee, KNEES.length), pack: num(l.pack, PACKS.length), emblem: num(l.emblem, EMBLEMS.length), fin: num(l.fin, FINISHES.length, 1) };
 }
 
 /* ---------- emblemas (dibujados en canvas) ---------- */
@@ -34,6 +39,10 @@ export function drawEmblem(g, i, s, color) {
   else if (i === 2) { g.moveTo(c, s * 0.12); g.lineTo(s * 0.88, c); g.lineTo(c, s * 0.88); g.lineTo(s * 0.12, c); g.closePath(); g.fill(); }
   else if (i === 3) { for (const o of [0, 0.22]) { g.moveTo(s * 0.18, s * (0.3 + o)); g.lineTo(c, s * (0.52 + o)); g.lineTo(s * 0.82, s * (0.3 + o)); } g.stroke(); }
   else if (i === 4) { g.moveTo(c, s * 0.14); g.lineTo(c, s * 0.86); g.moveTo(s * 0.14, c); g.lineTo(s * 0.86, c); g.stroke(); }
+  else if (i === 6) { g.moveTo(c, s * 0.5); for (const m of [-1, 1]) { g.moveTo(c, s * 0.52); g.quadraticCurveTo(c + m * s * 0.2, s * 0.5, c + m * s * 0.42, s * 0.2); g.moveTo(c, s * 0.62); g.quadraticCurveTo(c + m * s * 0.18, s * 0.62, c + m * s * 0.34, s * 0.4); g.moveTo(c, s * 0.72); g.quadraticCurveTo(c + m * s * 0.12, s * 0.74, c + m * s * 0.24, s * 0.58); } g.moveTo(c, s * 0.3); g.lineTo(c, s * 0.84); g.stroke(); }
+  else if (i === 7) { g.moveTo(s * 0.58, s * 0.08); g.lineTo(s * 0.26, s * 0.54); g.lineTo(s * 0.5, s * 0.54); g.lineTo(s * 0.4, s * 0.92); g.lineTo(s * 0.76, s * 0.4); g.lineTo(s * 0.52, s * 0.4); g.closePath(); g.fill(); }
+  else if (i === 8) { g.moveTo(s * 0.18, s * 0.14); g.lineTo(s * 0.82, s * 0.14); g.lineTo(s * 0.82, s * 0.5); g.quadraticCurveTo(s * 0.8, s * 0.78, c, s * 0.9); g.quadraticCurveTo(s * 0.2, s * 0.78, s * 0.18, s * 0.5); g.closePath(); g.stroke(); g.beginPath(); g.moveTo(c, s * 0.26); g.lineTo(c, s * 0.76); g.moveTo(s * 0.3, s * 0.4); g.lineTo(s * 0.7, s * 0.4); g.stroke(); }
+  else if (i === 9) { g.arc(c, c, s * 0.36, 0.5, Math.PI * 2 - 0.5); g.arc(c + s * 0.2, c, s * 0.3, Math.PI * 2 - 0.9, 0.9, true); g.closePath(); g.fill(); }
   else { for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + (k * Math.PI) / 5, r = k % 2 ? s * 0.18 : s * 0.42; g[k ? 'lineTo' : 'moveTo'](c + Math.cos(a) * r, c + Math.sin(a) * r); } g.closePath(); g.fill(); }
   g.restore();
 }
@@ -48,12 +57,13 @@ export function initSoldier(scene, textures) {
   S.scene = scene;
 }
 export const suitMat = () => S.suit, darkMat = () => S.dark, gloveMat = () => S.glove;
-export const teamMat = (hex) => mat('team' + hex, hex, { tx: TX.armor, spec: 0.6, pow: 80, bl: 0.5 });
-export const team2Mat = (hex) => mat('team2' + hex, C3(hex).scale(0.7).toHexString(), { tx: TX.armor, spec: 0.5, pow: 70, bl: 0.5 });
+// fin = acabado (0 mate, 1 satinado [actual], 2 metálico); la clave de caché lo incluye salvo el satinado (compatibilidad con otros módulos)
+export const teamMat = (hex, fin = 1) => { const f = FIN[fin] || FIN[1]; return mat('team' + hex + (fin === 1 ? '' : 'f' + fin), hex, { tx: TX.armor, spec: f.spec, pow: f.pow, bl: f.bl }); };
+export const team2Mat = (hex, fin = 1) => { const f = FIN[fin] || FIN[1]; return mat('team2' + hex + (fin === 1 ? '' : 'f' + fin), C3(hex).scale(0.7).toHexString(), { tx: TX.armor, spec: f.spec * 0.85, pow: f.pow * 0.9, bl: f.bl }); };
 const glowMat = (hex) => mat('glow' + hex, '#000000', { em: hex, noLight: true });
 const visorMat = (hex) => mat('vis' + hex, '#081c24', { em: C3(hex).scale(0.75).toHexString(), spec: 1, pow: 160 });
 function emblemMat(i, hex) {
-  const key = 'emb' + i + hex;
+  const key = 'emb' + i + hex; if (hasMat(key)) return mat(key);
   const t = new B.DynamicTexture(key, { width: 64, height: 64 }, S.scene, true), g = t.getContext();
   g.fillStyle = '#05090c'; g.fillRect(0, 0, 64, 64); drawEmblem(g, i, 64, hex); t.update();
   return mat(key, '#000000', { emTex: t, noLight: true });
@@ -63,7 +73,7 @@ export function buildSoldier(scene, lo, pid, wkey = 'rifle') {
   lo = sanitizeLoadout(lo);
   const root = new B.TransformNode('soldier' + pid, scene); root.scaling.setAll(0.94);
   // materiales (máx. ~7 tras fusionar): capa interior, armadura oscura, color 1, color 2, luz/ribete, visor, emblema
-  const A = teamMat(lo.c1), A2 = teamMat(lo.c2), D = S.dark, Su = S.suit, G = glowMat(lo.visor), Vz = visorMat(lo.visor);
+  const A = teamMat(lo.c1, lo.fin), A2 = teamMat(lo.c2, lo.fin), D = S.dark, Su = S.suit, G = glowMat(lo.visor), Vz = visorMat(lo.visor);
   const P = (m, parent, x, y, z, mt, rx = 0, ry = 0, rz = 0, sc) => { m.parent = parent; m.position.set(x, y, z); m.rotation.set(rx, ry, rz); if (sc) m.scaling.set(...sc); m.material = mt; m.isPickable = false; return m; };
   const hq = casts(); // calidad media/alta: más teselación
   const T = hq ? 14 : 8;
@@ -92,7 +102,9 @@ export function buildSoldier(scene, lo, pid, wkey = 'rifle') {
     P(bev(0.08, 0.035, 0.06, 0.012), hip, s * 0.098, -0.07, 0.06, D);
     const knee = J(hip, 0, -0.44, 0);
     P(Sp(0.15), knee, 0, 0, 0, Su); P(Ty(0.17, 0.17, 0.05), knee, 0, 0, 0, D, 0, 0, Math.PI / 2, [1, 1, 1]); // rodilla visible
-    P(bev(0.15, 0.13, 0.1, 0.05, 0.8), knee, 0, 0, 0.07, A2, -0.1); P(bev(0.07, 0.02, 0.02, 0.006), knee, 0, 0.0, 0.125, G, -0.1);
+    if (lo.knee === 1) { P(bev(0.2, 0.18, 0.13, 0.06, 0.8), knee, 0, 0, 0.075, A2, -0.1); P(bev(0.12, 0.03, 0.03, 0.01), knee, 0, 0.0, 0.15, G, -0.1); P(bev(0.17, 0.3, 0.05, 0.03, 0.9), knee, 0, -0.26, 0.085, A2, -0.06); P(bev(0.05, 0.05, 0.1, 0.015), knee, s * 0.11, -0.04, 0.03, D); } // pesadas: rodillera grande + espinillera
+    else if (lo.knee === 2) { P(bev(0.12, 0.09, 0.06, 0.03, 0.8), knee, 0, 0, 0.065, A2, -0.1); P(bev(0.13, 0.014, 0.012, 0.004), knee, 0, 0.055, 0.1, G, -0.1); P(bev(0.13, 0.014, 0.012, 0.004), knee, 0, -0.055, 0.1, G, -0.1); P(Tr(0.15, 0.012), knee, 0, 0, 0, G, 0, 0, Math.PI / 2, [1, 1, 1]); } // tácticas: fina con ribete luminoso
+    else { P(bev(0.15, 0.13, 0.1, 0.05, 0.8), knee, 0, 0, 0.07, A2, -0.1); P(bev(0.07, 0.02, 0.02, 0.006), knee, 0, 0.0, 0.125, G, -0.1); }
     P(Ty(0.155, 0.12, 0.4), knee, 0, -0.21, 0, Su); P(Sp(0.12), knee, 0, -0.12, -0.05, Su, 0, 0, 0, [1, 1.6, 1]);
     P(bev(0.15, 0.3, 0.1, 0.04, 0.8), knee, 0, -0.2, 0.05, A, -0.04); P(bev(0.04, 0.24, 0.12, 0.02), knee, s * 0.078, -0.2, 0, A2); P(bev(0.012, 0.18, 0.01, 0.003), knee, 0, -0.19, 0.105, G, -0.04);
     P(Ty(0.125, 0.125, 0.04), knee, 0, -0.4, 0, D);
@@ -104,10 +116,23 @@ export function buildSoldier(scene, lo, pid, wkey = 'rifle') {
   for (let i = 0; i < 3; i++) P(bev(0.24 - i * 0.02, 0.045, 0.04, 0.015), torso, 0, 0.0 + i * 0.07, 0.135, i === 1 ? A2 : D);
   P(bev(0.4, 0.3, 0.28, 0.09), torso, 0, 0.3, 0, Su);
   P(bev(0.56, 0.36, 0.34, 0.09, 0.9), torso, 0, 0.43, 0, A);
-  P(bev(0.36, 0.2, 0.06, 0.03), torso, 0, 0.47, 0.17, A2, -0.08);
+  if (lo.chest === 2) { P(bev(0.46, 0.27, 0.1, 0.04, 0.9), torso, 0, 0.46, 0.17, A2, -0.08); P(bev(0.3, 0.05, 0.05, 0.02), torso, 0, 0.61, 0.17, A, -0.2); } // blindado: placa gruesa y ancha
+  else if (lo.chest === 3) P(bev(0.2, 0.24, 0.05, 0.025), torso, 0, 0.45, 0.17, A2, -0.08); // explorador: placa estrecha
+  else P(bev(0.36, 0.2, 0.06, 0.03), torso, 0, 0.47, 0.17, A2, -0.08);
+  if (lo.chest === 1) { // asalto: portacargadores y correa
+    for (let i = -1; i <= 1; i++) { P(bev(0.075, 0.12, 0.05, 0.015), torso, i * 0.14, 0.26, 0.2, A2, -0.05); P(bev(0.06, 0.02, 0.012, 0.004), torso, i * 0.14, 0.31, 0.228, D); P(bev(0.05, 0.012, 0.012, 0.004), torso, i * 0.14, 0.2, 0.228, G); }
+    P(bev(0.045, 0.52, 0.025, 0.008), torso, -0.12, 0.45, 0.19, D, -0.05, 0, 0.55);
+  } else if (lo.chest === 2) { // blindado: gorguera alta y placas laterales
+    P(Ty(0.24, 0.3, 0.1), torso, 0, 0.7, 0, A2); P(Tr(0.25, 0.02), torso, 0, 0.75, 0, G, 0, 0, 0, [1, 0.6, 1]);
+    for (const s of [-1, 1]) { P(bev(0.05, 0.26, 0.26, 0.02), torso, s * 0.32, 0.4, 0, A2); P(bev(0.012, 0.18, 0.012, 0.004), torso, s * 0.347, 0.4, 0.1, G); }
+  } else if (lo.chest === 3) { // explorador: radio, cuchillo y cinturón de bolsas
+    P(bev(0.07, 0.11, 0.045, 0.015), torso, -0.17, 0.52, 0.2, D); P(Ty(0.01, 0.01, 0.12, 6), torso, -0.17, 0.62, 0.2, D, 0, 0, 0.1); P(Sp(0.02, 6), torso, -0.18, 0.68, 0.2, G);
+    P(bev(0.026, 0.15, 0.02, 0.008), torso, 0.16, 0.32, 0.2, D, 0, 0, -0.2); P(bev(0.03, 0.04, 0.026, 0.008), torso, 0.17, 0.4, 0.2, A);
+    for (let i = -2; i <= 2; i++) if (i) P(bev(0.07, 0.075, 0.05, 0.015), hips, i * 0.075, 0.08, 0.17, i % 2 ? A2 : D, 0, i * 0.15);
+  }
   for (const s of [-1, 1]) { P(bev(0.1, 0.03, 0.03, 0.01), torso, s * 0.1, 0.36, 0.2, G, -0.1, -s * 0.18); P(bev(0.06, 0.22, 0.22, 0.03), torso, s * 0.3, 0.38, 0, D); P(bev(0.01, 0.16, 0.01, 0.003), torso, s * 0.2, 0.48, 0.2, G, -0.08); }
   P(bev(0.05, 0.09, 0.03, 0.015), torso, 0, 0.36, 0.205, G);
-  const em = MB.CreatePlane('p', { size: 0.13 }, scene); P(em, torso, 0.125, 0.5, 0.222, emblemMat(lo.emblem, lo.visor), -0.1, Math.PI + 0.18, 0);
+  const em = MB.CreatePlane('p', { size: 0.13 }, scene); P(em, torso, 0.125, 0.5, 0.222, emblemMat(lo.emblem, lo.ec), -0.1, Math.PI + 0.18, 0);
   P(bev(0.38, 0.1, 0.3, 0.035), torso, 0, 0.63, 0, D);
   // sello del cuello
   P(Ty(0.12, 0.14, 0.13), torso, 0, 0.71, 0, Su); P(Ty(0.19, 0.21, 0.05), torso, 0, 0.67, 0, D); P(Tr(0.17, 0.018), torso, 0, 0.7, 0, G, 0, 0, 0, [1, 0.6, 1]);
@@ -117,6 +142,10 @@ export function buildSoldier(scene, lo, pid, wkey = 'rifle') {
     for (const s of [-1, 1]) { P(Ty(0.085, 0.085, 0.3), torso, s * 0.11, 0.44, -0.33, G); P(Ty(0.11, 0.11, 0.05), torso, s * 0.11, 0.61, -0.33, D); P(Ty(0.11, 0.11, 0.05), torso, s * 0.11, 0.27, -0.33, D); P(Ty(0.1, 0.07, 0.03), torso, s * 0.11, 0.65, -0.33, A2); P(bev(0.035, 0.22, 0.02, 0.01), torso, s * 0.2, 0.44, -0.3, A); }
     for (let i = 0; i < 3; i++) P(bev(0.26, 0.012, 0.02, 0.004), torso, 0, 0.5 + i * 0.03, -0.152, A2);
     P(Sp(0.05, 8), torso, 0, 0.6, -0.34, G);
+  } else if (lo.pack === 2) { // propulsor: bloque, dos toberas con anillo luminoso y aletas
+    P(bev(0.42, 0.4, 0.17, 0.07), torso, 0, 0.44, -0.23, D); P(bev(0.3, 0.06, 0.06, 0.02), torso, 0, 0.64, -0.3, A2);
+    for (const s of [-1, 1]) { P(Ty(0.1, 0.15, 0.3, 10), torso, s * 0.12, 0.34, -0.38, A2, Math.PI / 2 - 0.35); P(Tr(0.15, 0.022, 14), torso, s * 0.12, 0.28, -0.52, G, Math.PI / 2 - 0.35); P(Ty(0.09, 0.09, 0.03, 10), torso, s * 0.12, 0.275, -0.54, Su, Math.PI / 2 - 0.35); P(bev(0.02, 0.16, 0.14, 0.006), torso, s * 0.27, 0.46, -0.3, A, 0, 0, s * 0.35); P(bev(0.02, 0.1, 0.16, 0.006), torso, s * 0.2, 0.24, -0.3, A, 0, 0, s * 0.5); }
+    P(bev(0.06, 0.03, 0.02, 0.008), torso, 0, 0.5, -0.32, G);
   } else { // antena: caja de radio, plato, mástil y baliza
     P(bev(0.34, 0.32, 0.16, 0.06), torso, 0, 0.44, -0.23, D); P(bev(0.3, 0.08, 0.06, 0.02), torso, 0, 0.3, -0.32, A2); P(bev(0.26, 0.05, 0.05, 0.02), torso, 0, 0.58, -0.32, A);
     P(Ty(0.016, 0.016, 0.62, 6), torso, 0.14, 0.86, -0.27, D, -0.12); P(Sp(0.05, 8), torso, 0.14, 1.17, -0.3, G); P(Ty(0.028, 0.028, 0.1, 6), torso, -0.12, 0.74, -0.27, D, -0.12);
@@ -126,9 +155,11 @@ export function buildSoldier(scene, lo, pid, wkey = 'rifle') {
   for (const s of [-1, 1]) {
     const sh = J(torso, s * 0.35, 0.55, 0);
     P(Sp(0.16), sh, 0, 0, 0, Su); // hombro
-    if (lo.shoulder === 0) { P(bev(0.27, 0.1, 0.3, 0.045), sh, s * 0.04, 0.07, 0, A, 0, 0, s * 0.38); P(bev(0.24, 0.08, 0.27, 0.035), sh, s * 0.1, -0.02, 0, A2, 0, 0, s * 0.6); P(bev(0.2, 0.02, 0.02, 0.006), sh, s * 0.1, -0.06, 0.135, G, 0, 0, s * 0.6); P(Tr(0.1, 0.015), sh, s * 0.05, 0.12, 0, D, 0, 0, s * 0.38, [1, 1, 1]); }
-    else if (lo.shoulder === 1) { P(bev(0.34, 0.15, 0.37, 0.06), sh, s * 0.06, 0.09, 0, A, 0, 0, s * 0.3); P(bev(0.3, 0.1, 0.33, 0.045), sh, s * 0.12, -0.03, 0, A2, 0, 0, s * 0.55); P(bev(0.06, 0.12, 0.06, 0.02), sh, s * 0.17, 0.2, 0, D, 0, 0, s * 0.3); P(bev(0.24, 0.025, 0.025, 0.008), sh, s * 0.12, -0.09, 0.17, G, 0, 0, s * 0.55); P(bev(0.3, 0.02, 0.02, 0.006), sh, s * 0.07, 0.17, 0.18, G, 0, 0, s * 0.3); }
-    else { P(bev(0.2, 0.05, 0.24, 0.03), sh, s * 0.05, 0.06, 0, A, 0, 0, s * 0.25); P(bev(0.12, 0.02, 0.02, 0.006), sh, s * 0.07, 0.03, 0.11, G, 0, 0, s * 0.25); P(bev(0.15, 0.035, 0.2, 0.02), sh, s * 0.08, 0.02, 0, A2, 0, 0, s * 0.3); }
+    const so = s > 0 ? lo.shoulder : lo.shoulderL;
+    if (so === 0) { P(bev(0.27, 0.1, 0.3, 0.045), sh, s * 0.04, 0.07, 0, A, 0, 0, s * 0.38); P(bev(0.24, 0.08, 0.27, 0.035), sh, s * 0.1, -0.02, 0, A2, 0, 0, s * 0.6); P(bev(0.2, 0.02, 0.02, 0.006), sh, s * 0.1, -0.06, 0.135, G, 0, 0, s * 0.6); P(Tr(0.1, 0.015), sh, s * 0.05, 0.12, 0, D, 0, 0, s * 0.38, [1, 1, 1]); }
+    else if (so === 1) { P(bev(0.34, 0.15, 0.37, 0.06), sh, s * 0.06, 0.09, 0, A, 0, 0, s * 0.3); P(bev(0.3, 0.1, 0.33, 0.045), sh, s * 0.12, -0.03, 0, A2, 0, 0, s * 0.55); P(bev(0.06, 0.12, 0.06, 0.02), sh, s * 0.17, 0.2, 0, D, 0, 0, s * 0.3); P(bev(0.24, 0.025, 0.025, 0.008), sh, s * 0.12, -0.09, 0.17, G, 0, 0, s * 0.55); P(bev(0.3, 0.02, 0.02, 0.006), sh, s * 0.07, 0.17, 0.18, G, 0, 0, s * 0.3); }
+    else if (so === 2) { P(bev(0.2, 0.05, 0.24, 0.03), sh, s * 0.05, 0.06, 0, A, 0, 0, s * 0.25); P(bev(0.12, 0.02, 0.02, 0.006), sh, s * 0.07, 0.03, 0.11, G, 0, 0, s * 0.25); P(bev(0.15, 0.035, 0.2, 0.02), sh, s * 0.08, 0.02, 0, A2, 0, 0, s * 0.3); }
+    else { P(bev(0.24, 0.07, 0.27, 0.035), sh, s * 0.05, 0.07, 0, A, 0, 0, s * 0.32); P(bev(0.2, 0.05, 0.23, 0.025), sh, s * 0.1, -0.01, 0, A2, 0, 0, s * 0.55); P(bev(0.07, 0.07, 0.1, 0.02), sh, s * 0.17, 0.08, 0.12, D, 0, 0, s * 0.3); P(Ty(0.035, 0.035, 0.06, 6), sh, s * 0.17, 0.08, 0.19, G, Math.PI / 2); P(bev(0.08, 0.1, 0.06, 0.02), sh, s * 0.15, 0.09, -0.15, D, 0, 0, s * 0.3); } // tácticas: placa media + linterna + bolsa
   }
   const head = J(torso, 0, 0.82, 0);
   // visor: pieza brillante + marco oscuro (reborde) + reflejo (destello luminoso)
@@ -145,10 +176,23 @@ export function buildSoldier(scene, lo, pid, wkey = 'rifle') {
     visor(0.24, 0.06, 0, 0.045, 0.145); visor(0.065, 0.12, 0, -0.02, 0.15); P(bev(0.07, 0.012, 0.01, 0.004), head, -0.07, 0.07, 0.18, G, -0.1);
     for (const s of [-1, 1]) { P(bev(0.07, 0.2, 0.2, 0.03), head, s * 0.16, -0.03, 0.02, A2, 0, s * 0.2); P(bev(0.04, 0.03, 0.06, 0.01), head, s * 0.1, -0.12, 0.175, G); for (let i = 0; i < 4; i++) P(bev(0.012, 0.012, 0.15, 0.003), head, s * 0.2, -0.07 + i * 0.03, 0.02, D, 0, s * 0.2); P(bev(0.05, 0.07, 0.07, 0.02), head, s * 0.12, 0.1, 0.09, A2, 0, s * 0.4); }
     P(bev(0.1, 0.03, 0.03, 0.01), head, 0, -0.14, 0.17, G); P(Ty(0.012, 0.012, 0.14, 6), head, -0.17, 0.12, -0.05, D, 0, 0, -0.1); P(Sp(0.03, 8), head, -0.18, 0.19, -0.05, G);
-  } else { // Espectro: visor en V, crestas afiladas y sensor
+  } else if (lo.helmet === 2) { // Espectro: visor en V, crestas afiladas y sensor
     P(Sp(0.29, 20), head, 0, 0, -0.03, A, 0, 0, 0, [0.9, 1.0, 1.25]); P(bev(0.24, 0.05, 0.2, 0.02, 0.8), head, 0, 0.115, 0.06, A2, -0.3);
     for (const s of [-1, 1]) { visor(0.12, 0.055, s * 0.055, 0.035, 0.145, 0, s * 0.2, -s * 0.5); P(bev(0.025, 0.1, 0.24, 0.008), head, s * 0.085, 0.16, -0.12, A2, -0.6, 0, s * 0.15); P(bev(0.05, 0.1, 0.1, 0.02), head, s * 0.14, -0.06, 0.04, A2, 0, s * 0.3); P(bev(0.02, 0.1, 0.06, 0.006), head, s * 0.06, -0.12, 0.16, D, 0.2); P(bev(0.012, 0.012, 0.1, 0.003), head, s * 0.115, -0.085, 0.07, G, 0, s * 0.3); P(bev(0.015, 0.1, 0.16, 0.005), head, s * 0.17, 0.0, -0.1, A, 0, s * 0.2, s * 0.15); }
     P(bev(0.17, 0.1, 0.1, 0.04, 0.6), head, 0, -0.09, 0.1, D, 0.25); P(bev(0.04, 0.12, 0.2, 0.01), head, 0, 0.16, -0.06, G, -0.2); P(Sp(0.032, 8), head, 0, 0.075, 0.178, G); P(Ty(0.01, 0.01, 0.2, 6), head, -0.11, 0.2, -0.17, D, -0.7);
+  } else if (lo.helmet === 3) { // Centurión: cresta longitudinal alta, visor plano ancho, mentonera saliente
+    P(Sp(0.3, 20), head, 0, 0, -0.01, A, 0, 0, 0, [0.96, 1.0, 1.12]); P(bev(0.3, 0.06, 0.22, 0.025, 0.9), head, 0, 0.1, 0.04, A2, -0.2);
+    P(bev(0.045, 0.1, 0.34, 0.015, 0.7), head, 0, 0.17, -0.02, A2); P(bev(0.02, 0.05, 0.3, 0.006), head, 0, 0.225, -0.02, G); P(bev(0.07, 0.05, 0.1, 0.02), head, 0, 0.13, -0.17, D);
+    P(bev(0.25, 0.075, 0.04, 0.02), head, 0, 0.03, 0.14, D, 0.05); P(bev(0.23, 0.058, 0.03, 0.016), head, 0, 0.03, 0.158, Vz, 0.05); P(bev(0.06, 0.012, 0.01, 0.004), head, -0.06, 0.056, 0.176, G);
+    P(bev(0.22, 0.1, 0.14, 0.04, 0.75), head, 0, -0.09, 0.115, D, 0.18); P(bev(0.12, 0.05, 0.1, 0.02, 0.8), head, 0, -0.14, 0.175, A, 0.3); P(bev(0.07, 0.012, 0.012, 0.004), head, 0, -0.1, 0.19, G, 0.2);
+    for (const s of [-1, 1]) { P(bev(0.06, 0.16, 0.18, 0.025), head, s * 0.15, -0.03, 0.01, A2, 0, s * 0.2); P(Ty(0.07, 0.07, 0.05), head, s * 0.165, -0.01, -0.02, D, 0, 0, Math.PI / 2); P(bev(0.012, 0.1, 0.012, 0.004), head, s * 0.18, 0.03, 0.07, G, 0, s * 0.2); }
+  } else { // Vigía: cúpula redonda, visor-ranura estrecho y telémetro con luz
+    P(Sp(0.31, 20), head, 0, 0, -0.01, A, 0, 0, 0, [1.0, 1.0, 1.1]); P(bev(0.22, 0.05, 0.1, 0.02, 0.8), head, 0, 0.14, 0.02, A2, -0.2);
+    visor(0.24, 0.035, 0, 0.03, 0.15); P(bev(0.28, 0.012, 0.012, 0.004), head, 0, 0.065, 0.15, D); P(bev(0.28, 0.012, 0.012, 0.004), head, 0, -0.005, 0.15, D);
+    P(bev(0.25, 0.1, 0.12, 0.04, 0.8), head, 0, -0.085, 0.09, D, 0.12); P(bev(0.04, 0.03, 0.03, 0.01), head, 0, -0.12, 0.158, G);
+    P(Ty(0.06, 0.06, 0.1, 10), head, 0.12, 0.05, 0.12, D, Math.PI / 2 - 0.15); P(Ty(0.045, 0.045, 0.025, 10), head, 0.125, 0.05, 0.178, Vz, Math.PI / 2 - 0.15); P(Sp(0.025, 8), head, 0.12, 0.1, 0.1, G);
+    for (const s of [-1, 1]) { P(bev(0.05, 0.14, 0.16, 0.02), head, s * 0.15, -0.03, 0.0, A2, 0, s * 0.15); P(Ty(0.07, 0.07, 0.04), head, s * 0.16, 0, -0.04, D, 0, 0, Math.PI / 2); }
+    P(Ty(0.012, 0.012, 0.18, 6), head, -0.13, 0.17, -0.06, D, -0.2); P(Sp(0.028, 8), head, -0.135, 0.26, -0.08, G);
   }
   const sold = { root, hips, torso, head, legs, phase: 0, t: Math.random() * 6, deadK: 0, crouchK: 0, lo, armsNode: null, weapon: null, wkey: null, reload: 0, ads: 0, reloadK: 0 };
   const cs = casts();

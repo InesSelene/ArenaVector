@@ -239,7 +239,7 @@ export class Game {
   spawnBots(n) {
     for (let i = 0; i < Math.min(6, n); i++) {
       const id = 'bot' + i; if (this.bots.get(id)) continue;
-      const lo = sanitizeLoadout({ c1: ['#c8323c', '#1f9d74', '#e39a1f', '#7b4fd0', '#ef6f5b', '#2f7fd0'][i % 6], c2: '#2a2f36', visor: ['#ff5a5a', '#5cff9d', '#ffb052', '#ff5ad9', '#3fd8f2', '#ffe36b'][i % 6], helmet: i % 3, shoulder: (i + 1) % 3, pack: i % 2, emblem: (i * 2) % 6 });
+      const lo = sanitizeLoadout({ c1: ['#c8323c', '#1f9d74', '#e39a1f', '#7b4fd0', '#ef6f5b', '#2f7fd0'][i % 6], c2: '#2a2f36', visor: ['#ff5a5a', '#5cff9d', '#ffb052', '#ff5ad9', '#3fd8f2', '#ffe36b'][i % 6], helmet: i % 5, chest: (i + 1) % 4, shoulder: (i + 1) % 4, shoulderL: (i + 2) % 4, knee: i % 3, pack: i % 3, emblem: (i * 3) % 10, fin: (i + 1) % 3 });
       this.addPlayer(id, BOTNAMES[i], lo); this.bots.add(id, this.pickSpawn()); this.spawnAt(id, this.pickSpawn());
       if (this.mode === 'host') this.net.broadcast({ t: 'join', id, name: BOTNAMES[i], lo });
     }
