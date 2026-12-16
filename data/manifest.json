@@ -1,0 +1,49 @@
+{
+ "dataVersion": 1,
+ "protocol": 1,
+ "generator": "tools/export-data.mjs",
+ "maps": [
+  "kepler",
+  "foundry",
+  "glacier",
+  "garden"
+ ],
+ "files": [
+  {
+   "path": "maps/foundry.glb",
+   "bytes": 214032
+  },
+  {
+   "path": "maps/foundry.json",
+   "bytes": 7892
+  },
+  {
+   "path": "maps/garden.glb",
+   "bytes": 607104
+  },
+  {
+   "path": "maps/garden.json",
+   "bytes": 9527
+  },
+  {
+   "path": "maps/glacier.glb",
+   "bytes": 486024
+  },
+  {
+   "path": "maps/glacier.json",
+   "bytes": 9342
+  },
+  {
+   "path": "maps/kepler.glb",
+   "bytes": 205716
+  },
+  {
+   "path": "maps/kepler.json",
+   "bytes": 6559
+  },
+  {
+   "path": "weapons.json",
+   "bytes": 4467
+  }
+ ]
+}

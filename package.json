@@ -18,12 +18,14 @@
     "smoke": "node tools/smoke.mjs",
     "test:lan": "bash plugins/lan/test/run.sh",
     "cap:sync": "npx cap sync android",
-    "build:soldier": "node tools/soldier/build-glb.mjs"
+    "build:soldier": "node tools/soldier/build-glb.mjs",
+    "export:data": "node tools/export-data.mjs"
   },
   "devDependencies": {
     "@capacitor/android": "8.6.3",
     "@capacitor/cli": "8.6.3",
     "@capacitor/core": "8.6.3",
+    "babylonjs-serializers": "8.56.2",
     "puppeteer-core": "25.18.1"
   },
   "dependencies": {

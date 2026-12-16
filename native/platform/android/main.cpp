@@ -1,0 +1,328 @@
+// Plataforma Android: NativeActivity + android_native_app_glue, contexto EGL/GLES 3.0, control táctil.
+//   - Mitad izquierda: joystick flotante de movimiento. Mitad derecha: arrastrar para mirar. Botón de salto abajo a la derecha.
+//   - Los datos (data/...) se leen del APK con AAssetManager.
+//   - Ciclo de vida: al destruirse la ventana se liberan EGL y los recursos GL; al volver se recrean desde los datos en CPU.
+#include <EGL/egl.h>
+#include <android/asset_manager.h>
+#include <android/input.h>
+#include <android/log.h>
+#include <android/native_activity.h>
+#include <android_native_app_glue.h>
+#include <jni.h>
+#include <time.h>
+
+#include <cmath>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "assets.h"
+#include "game.h"
+
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "arenavector", __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "arenavector", __VA_ARGS__)
+
+#ifndef EGL_OPENGL_ES3_BIT
+#define EGL_OPENGL_ES3_BIT 0x00000040
+#endif
+
+using namespace av;
+
+namespace {
+
+struct Pointer {
+  enum Role { None, Joy, Look, Jump } role = None;
+  int id = -1;
+  float lastX = 0, lastY = 0;
+};
+
+struct App {
+  android_app* app = nullptr;
+  Game game;
+  InputState in;
+  bool dataOk = false;
+  // EGL
+  EGLDisplay dpy = EGL_NO_DISPLAY;
+  EGLSurface surf = EGL_NO_SURFACE;
+  EGLContext ctx = EGL_NO_CONTEXT;
+  EGLConfig cfg = nullptr;
+  int w = 0, h = 0;
+  bool hasWindow = false, resumed = false, focused = false;
+  // táctil
+  Pointer ptrs[10];
+  double lastTime = 0;
+  bool active() const { return hasWindow && resumed && focused && dataOk; }
+};
+
+App g;
+
+double nowSec() {
+  timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+/// Oculta barras del sistema (modo inmersivo) vía JNI sobre las clases del framework (sin código Java propio).
+void setImmersive(android_app* app) {
+  JavaVM* vm = app->activity->vm;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
+    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+    attached = true;
+  }
+  if (env) {
+    jobject act = app->activity->clazz;
+    jclass ac = env->GetObjectClass(act);
+    jmethodID getWindow = env->GetMethodID(ac, "getWindow", "()Landroid/view/Window;");
+    jobject win = getWindow ? env->CallObjectMethod(act, getWindow) : nullptr;
+    if (win && !env->ExceptionCheck()) {
+      jclass wc = env->GetObjectClass(win);
+      jmethodID getDecor = env->GetMethodID(wc, "getDecorView", "()Landroid/view/View;");
+      jobject decor = getDecor ? env->CallObjectMethod(win, getDecor) : nullptr;
+      if (decor && !env->ExceptionCheck()) {
+        jclass vc = env->GetObjectClass(decor);
+        jmethodID setVis = env->GetMethodID(vc, "setSystemUiVisibility", "(I)V");
+        // LAYOUT_STABLE | HIDE_NAVIGATION | FULLSCREEN | IMMERSIVE_STICKY | LAYOUT_HIDE_NAVIGATION | LAYOUT_FULLSCREEN
+        if (setVis) env->CallVoidMethod(decor, setVis, (jint)(0x100 | 0x2 | 0x4 | 0x1000 | 0x200 | 0x400));
+      }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
+  if (attached) vm->DetachCurrentThread();
+}
+
+bool eglStart() {
+  g.dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+  if (g.dpy == EGL_NO_DISPLAY || !eglInitialize(g.dpy, nullptr, nullptr)) { LOGE("eglInitialize falló"); return false; }
+  for (int depth : {24, 16}) {
+    const EGLint attrs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
+                            EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, depth, EGL_NONE};
+    EGLint n = 0;
+    if (eglChooseConfig(g.dpy, attrs, &g.cfg, 1, &n) && n > 0) break;
+    g.cfg = nullptr;
+  }
+  if (!g.cfg) { LOGE("Sin EGLConfig GLES3"); return false; }
+  EGLint format = 0;
+  eglGetConfigAttrib(g.dpy, g.cfg, EGL_NATIVE_VISUAL_ID, &format);
+  ANativeWindow_setBuffersGeometry(g.app->window, 0, 0, format);
+  g.surf = eglCreateWindowSurface(g.dpy, g.cfg, g.app->window, nullptr);
+  const EGLint cattr[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+  g.ctx = eglCreateContext(g.dpy, g.cfg, EGL_NO_CONTEXT, cattr);
+  if (g.surf == EGL_NO_SURFACE || g.ctx == EGL_NO_CONTEXT) { LOGE("No se pudo crear superficie/contexto EGL"); return false; }
+  if (!eglMakeCurrent(g.dpy, g.surf, g.surf, g.ctx)) { LOGE("eglMakeCurrent falló"); return false; }
+  eglSwapInterval(g.dpy, 1);
+  eglQuerySurface(g.dpy, g.surf, EGL_WIDTH, &g.w);
+  eglQuerySurface(g.dpy, g.surf, EGL_HEIGHT, &g.h);
+  return true;
+}
+
+void eglStop() {
+  if (g.dpy != EGL_NO_DISPLAY) {
+    eglMakeCurrent(g.dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (g.ctx != EGL_NO_CONTEXT) eglDestroyContext(g.dpy, g.ctx);
+    if (g.surf != EGL_NO_SURFACE) eglDestroySurface(g.dpy, g.surf);
+    eglTerminate(g.dpy);
+  }
+  g.dpy = EGL_NO_DISPLAY; g.surf = EGL_NO_SURFACE; g.ctx = EGL_NO_CONTEXT; g.cfg = nullptr;
+}
+
+void startGL() {
+  if (!g.app->window || !g.dataOk) return;
+  if (!eglStart()) { eglStop(); return; }
+  if (!g.game.initGL(g.w, g.h)) { LOGE("initGL falló"); g.game.shutdownGL(); eglStop(); return; }
+  g.hasWindow = true;
+  LOGI("GL listo %dx%d calidad %s", g.w, g.h, qualityName(g.game.quality()));
+}
+
+void stopGL() {
+  g.game.shutdownGL();
+  eglStop();
+  g.hasWindow = false;
+}
+
+void resetTouch() {
+  for (auto& p : g.ptrs) p = Pointer{};
+  g.in.moveX = g.in.moveY = 0;
+  g.in.jump = false;
+  g.in.touch.joyActive = false;
+  g.in.touch.jumpDown = false;
+}
+
+void layoutTouch() {
+  TouchHud& t = g.in.touch;
+  t.enabled = true;
+  t.jumpR = g.h * 0.11f;
+  t.jumpX = g.w * 0.88f;
+  t.jumpY = g.h * 0.70f;
+  t.joyRadius = g.h * 0.14f;
+}
+
+void touchDown(int slot, int id, float x, float y) {
+  Pointer& p = g.ptrs[slot];
+  p.id = id; p.lastX = x; p.lastY = y;
+  TouchHud& t = g.in.touch;
+  float dx = x - t.jumpX, dy = y - t.jumpY;
+  if (dx * dx + dy * dy < t.jumpR * t.jumpR * 1.7f) { p.role = Pointer::Jump; g.in.jump = true; t.jumpDown = true; }
+  else if (x < g.w * 0.5f) { p.role = Pointer::Joy; t.joyActive = true; t.joyBaseX = t.joyKnobX = x; t.joyBaseY = t.joyKnobY = y; }
+  else p.role = Pointer::Look;
+}
+
+void touchMove(Pointer& p, float x, float y) {
+  TouchHud& t = g.in.touch;
+  if (p.role == Pointer::Look) {
+    g.in.lookDX += (x - p.lastX) * 1.5f;
+    g.in.lookDY += (y - p.lastY) * 1.5f;
+  } else if (p.role == Pointer::Joy) {
+    float dx = x - t.joyBaseX, dy = y - t.joyBaseY, len = std::sqrt(dx * dx + dy * dy);
+    if (len > t.joyRadius) { dx *= t.joyRadius / len; dy *= t.joyRadius / len; len = t.joyRadius; }
+    t.joyKnobX = t.joyBaseX + dx; t.joyKnobY = t.joyBaseY + dy;
+    float k = len / t.joyRadius;
+    if (k < 0.12f) { g.in.moveX = g.in.moveY = 0; }
+    else { g.in.moveX = dx / t.joyRadius; g.in.moveY = -dy / t.joyRadius; }
+  }
+  p.lastX = x; p.lastY = y;
+}
+
+void touchUp(Pointer& p) {
+  if (p.role == Pointer::Joy) { g.in.moveX = g.in.moveY = 0; g.in.touch.joyActive = false; }
+  else if (p.role == Pointer::Jump) { g.in.jump = false; g.in.touch.jumpDown = false; }
+  p = Pointer{};
+}
+
+int findSlot(int id) {
+  for (int i = 0; i < 10; ++i) if (g.ptrs[i].id == id && g.ptrs[i].role != Pointer::None) return i;
+  return -1;
+}
+
+int32_t onInput(android_app*, AInputEvent* ev) {
+  if (AInputEvent_getType(ev) != AINPUT_EVENT_TYPE_MOTION) return 0;
+  const int32_t actionRaw = AMotionEvent_getAction(ev);
+  const int32_t action = actionRaw & AMOTION_EVENT_ACTION_MASK;
+  const size_t index = (size_t)((actionRaw & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
+  switch (action) {
+    case AMOTION_EVENT_ACTION_DOWN:
+    case AMOTION_EVENT_ACTION_POINTER_DOWN: {
+      int id = AMotionEvent_getPointerId(ev, index);
+      int slot = -1;
+      for (int i = 0; i < 10; ++i) if (g.ptrs[i].role == Pointer::None) { slot = i; break; }
+      if (slot >= 0) touchDown(slot, id, AMotionEvent_getX(ev, index), AMotionEvent_getY(ev, index));
+      return 1;
+    }
+    case AMOTION_EVENT_ACTION_MOVE: {
+      const size_t n = AMotionEvent_getPointerCount(ev);
+      for (size_t i = 0; i < n; ++i) {
+        int slot = findSlot(AMotionEvent_getPointerId(ev, i));
+        if (slot >= 0) touchMove(g.ptrs[slot], AMotionEvent_getX(ev, i), AMotionEvent_getY(ev, i));
+      }
+      return 1;
+    }
+    case AMOTION_EVENT_ACTION_UP:
+    case AMOTION_EVENT_ACTION_POINTER_UP: {
+      int slot = findSlot(AMotionEvent_getPointerId(ev, index));
+      if (slot >= 0) touchUp(g.ptrs[slot]);
+      return 1;
+    }
+    case AMOTION_EVENT_ACTION_CANCEL:
+      resetTouch();
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+void onCmd(android_app* app, int32_t cmd) {
+  switch (cmd) {
+    case APP_CMD_INIT_WINDOW:
+      if (app->window) { startGL(); layoutTouch(); setImmersive(app); g.lastTime = nowSec(); }
+      break;
+    case APP_CMD_TERM_WINDOW:  // la superficie desaparece: se libera todo lo de GL
+      stopGL();
+      resetTouch();
+      break;
+    case APP_CMD_WINDOW_RESIZED:
+    case APP_CMD_CONFIG_CHANGED:
+      break;  // el tamaño se comprueba cada fotograma
+    case APP_CMD_RESUME:
+      g.resumed = true; g.lastTime = nowSec();
+      break;
+    case APP_CMD_PAUSE:
+      g.resumed = false;
+      resetTouch();
+      break;
+    case APP_CMD_GAINED_FOCUS:
+      g.focused = true; g.lastTime = nowSec();
+      setImmersive(app);
+      break;
+    case APP_CMD_LOST_FOCUS:
+      g.focused = false;
+      resetTouch();
+      break;
+    default:
+      break;
+  }
+}
+
+void frame() {
+  EGLint w = 0, h = 0;
+  eglQuerySurface(g.dpy, g.surf, EGL_WIDTH, &w);
+  eglQuerySurface(g.dpy, g.surf, EGL_HEIGHT, &h);
+  if (w > 0 && h > 0 && (w != g.w || h != g.h)) { g.w = w; g.h = h; g.game.resize(w, h); layoutTouch(); }
+  double t = nowSec();
+  float dt = (float)(t - g.lastTime);
+  g.lastTime = t;
+  g.game.update(dt, g.in);
+  g.game.render(g.in);
+  if (!eglSwapBuffers(g.dpy, g.surf)) {
+    EGLint e = eglGetError();
+    if (e == EGL_CONTEXT_LOST || e == EGL_BAD_CONTEXT || e == EGL_BAD_SURFACE) {  // contexto perdido: se recrea todo
+      LOGE("EGL perdido (0x%x), recreando", e);
+      stopGL();
+      startGL();
+      layoutTouch();
+    }
+  }
+}
+
+}  // namespace
+
+void android_main(android_app* app) {
+  g.app = app;
+  app->onAppCmd = onCmd;
+  app->onInputEvent = onInput;
+
+  AAssetManager* mgr = app->activity->assetManager;
+  assetSetReader([mgr](const std::string& rel, std::vector<uint8_t>& out) {
+    AAsset* a = AAssetManager_open(mgr, ("data/" + rel).c_str(), AASSET_MODE_BUFFER);
+    if (!a) return false;
+    off_t n = AAsset_getLength(a);
+    out.resize((size_t)n);
+    int got = n > 0 ? AAsset_read(a, out.data(), (size_t)n) : 0;
+    AAsset_close(a);
+    return got == (int)n;
+  });
+
+  std::string err;
+  g.dataOk = g.game.loadData("kepler", err);
+  if (!g.dataOk) LOGE("Error al cargar datos: %s", err.c_str());
+  g.game.setQuality(Quality::Baja);  // objetivo: móviles de gama baja
+
+  while (true) {
+    int events;
+    android_poll_source* src;
+    int timeout = g.active() ? 0 : -1;  // en pausa se duerme hasta el próximo evento
+    while (ALooper_pollOnce(timeout, nullptr, &events, (void**)&src) >= 0) {
+      if (src) src->process(app, src);
+      if (app->destroyRequested) {
+        stopGL();
+        return;
+      }
+      timeout = g.active() ? 0 : -1;
+    }
+    if (app->destroyRequested) {
+      stopGL();
+      return;
+    }
+    if (g.active() && g.dpy != EGL_NO_DISPLAY) frame();
+  }
+}
