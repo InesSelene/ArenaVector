@@ -55,6 +55,10 @@ export class GameAudio {
         case 'vent': this.noise(0.6, 'highpass', 2500, 0.18 * vol, 0, 0.5, 6000); break;
         case 'hurt': this.noise(0.12, 'lowpass', 600, 0.25 * vol); break;
         case 'beam': this.noise(0.05, 'bandpass', 3000, 0.07 * vol, 0, 2); this.tone(180, 140, 0.05, 'sawtooth', 0.04 * vol); break;
+        case 'ui_move': this.tone(1800, 2100, 0.035, 'square', 0.035 * vol); break;
+        case 'ui_ok': this.tone(700, 740, 0.07, 'triangle', 0.07 * vol); this.tone(1050, 1100, 0.12, 'triangle', 0.07 * vol, 0.06); this.noise(0.03, 'highpass', 4000, 0.04 * vol); break;
+        case 'ui_back': this.tone(900, 520, 0.12, 'triangle', 0.07 * vol); break;
+        case 'ui_tab': this.noise(0.03, 'bandpass', 2400, 0.06 * vol, 0, 1.2); this.tone(520, 480, 0.03, 'sine', 0.04 * vol); break;
         default: this.tone(300, 300, 0.08, 'sine', 0.1 * vol);
       }
     } catch (e) { /* audio opcional */ }

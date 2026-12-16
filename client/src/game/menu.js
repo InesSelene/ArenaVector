@@ -403,6 +403,8 @@ export function initMenu(game, { touch, lobby, defaults }) {
     else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); mFocus(mIdx - 1); }
     else if ((e.key === 'Enter' || e.key === ' ') && !(t && t.tagName === 'BUTTON')) { e.preventDefault(); mOpts[mIdx].click(); }
   });
+  // sonido de clic en botones de las pantallas secundarias (la lista principal y la armadura suenan por su cuenta)
+  addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('.btn, .mcard, .ch button'); if (b && UI.current && UI.current !== 'main' && UI.current !== 'customize' && game.phase !== 'play') snd(b.classList.contains('pri') ? 'ui_ok' : 'ui_tab', true); });
   document.addEventListener('backbutton', (e) => { if (goBack()) e.preventDefault(); });
 
   return { main, open, refresh, probe };
