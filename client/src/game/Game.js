@@ -199,8 +199,12 @@ export class Game {
     const ve = this.ENT[m.v];
     if (ve) { // cae alejándose del que disparó: hacia atrás si le dieron de frente, hacia delante si fue por la espalda
       const kp = m.k !== m.v ? this.posOf(m.k) : null, yw = ve.yw;
-      if (kp) { const dx = kp.x - ve.pos.x, dz = kp.z - ve.pos.z, f = dx * Math.sin(yw) + dz * Math.cos(yw), r = dx * Math.cos(yw) - dz * Math.sin(yw); soldierFall(ve.s, f >= 0 ? -1 : 1, Math.max(-0.4, Math.min(0.4, -r * 0.05))); }
-      else soldierFall(ve.s, -1, 0.15);
+      let dir = -1, roll = 0.15;
+      if (kp) { const dx = kp.x - ve.pos.x, dz = kp.z - ve.pos.z, f = dx * Math.sin(yw) + dz * Math.cos(yw), r = dx * Math.cos(yw) - dz * Math.sin(yw); dir = f >= 0 ? -1 : 1; roll = Math.max(-0.4, Math.min(0.4, -r * 0.05)); }
+      // sin atravesar paredes: si no cabe el cuerpo hacia ese lado, cae hacia el otro; si tampoco, se desploma de rodillas
+      const room = (d) => { const o = ve.pos.add(new V3(0, 0.6, 0)), h = this.physics.cast(o, new V3(Math.sin(yw) * d, 0, Math.cos(yw) * d), 1.9, levelOnly); return !(h && h.hit); };
+      if (!room(dir)) dir = room(-dir) ? -dir : 0;
+      soldierFall(ve.s, dir, roll);
     }
     this.hud.killFeed(k && m.k !== m.v ? k : null, v, m.wk, m.h, m.w);
     if (m.k === this.myId && m.v !== this.myId) { this.audio.play('kill'); this.hud.hitMarker(true); }
@@ -672,7 +676,10 @@ export class Game {
       if (e.w && e.w !== e.s.wkey && WEAPONS[e.w]) setSoldierWeapon(e.s, e.w);
       e.s.ads += ((e.adsT || 0) - e.s.ads) * Math.min(1, dt * 10);
       e.s.reload = e.rStart && t < e.rStart + e.rDur ? (t - e.rStart) / e.rDur : 0;
-      animateSoldier(e.s, dt, { speed: p && p.dead ? 0 : e.spd, vx: e.vx, vz: e.vz, pitch: e.pt, air: e.air, dead: p && p.dead, crouch: e.cr });
+      // distancia libre delante del pecho (cada ~0,1 s, repartido entre soldados): el arma no atraviesa paredes
+      e.wallT = (e.wallT ?? Math.random() * 0.1) - dt;
+      if (e.wallT <= 0) { e.wallT = 0.1; this._wo = this._wo || new V3(); this._wo.set(e.pos.x, e.pos.y + 1.3, e.pos.z); const h = this.physics.cast(this._wo, new V3(Math.sin(e.yw), 0, Math.cos(e.yw)), 1.3, levelOnly); e.wallD = h && h.hit ? h.distance : 1.3; }
+      animateSoldier(e.s, dt, { speed: p && p.dead ? 0 : e.spd, vx: e.vx, vz: e.vz, pitch: e.pt, air: e.air, dead: p && p.dead, crouch: e.cr, wall: e.wallD });
     }
   }
 

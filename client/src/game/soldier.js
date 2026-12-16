@@ -220,7 +220,7 @@ const bump = (k, a, b, c, d) => sstep(k, a, b) * (1 - sstep(k, c, d)); // sube e
 export function soldierFire(s, strong = false) { s.kick = Math.min(1.4, (s.kick || 0) + (strong ? 1.2 : 0.55)); }
 /** Reacción al recibir un impacto. side: -1 izquierda, 1 derecha, 0 de frente. */
 export function soldierHit(s, side = 0) { s.hitK = 1; s.hitSide = side || (Math.random() < 0.5 ? -1 : 1); }
-/** Dirección de la caída al morir: dir 1 = hacia delante, -1 = hacia atrás; roll = giro lateral. */
+/** Dirección de la caída al morir: dir 1 = hacia delante, -1 = hacia atrás, 0 = sin sitio (cae de rodillas); roll = giro lateral. */
 export function soldierFall(s, dir = -1, roll = 0) { s.fallDir = dir; s.fallRoll = roll; }
 
 // pose de la recarga: devuelve los desplazamientos del arma (an) y del brazo izquierdo (la)
@@ -256,7 +256,7 @@ function reloadPose(style, k, o) {
 const RP = {};
 
 /**
- * Anima el soldado. st = {speed, pitch, air, dead, crouch?, vx?, vz? (velocidad en el mundo)}.
+ * Anima el soldado. st = {speed, pitch, air, dead, crouch?, vx?, vz? (velocidad en el mundo), wall? (metros libres delante)}.
  * s.reload (0..1 progreso, 0 = no recarga), s.ads (0..1). Todo se suaviza con resortes: ninguna pose salta.
  */
 export function animateSoldier(s, dt, st) {
@@ -283,6 +283,8 @@ export function animateSoldier(s, dt, st) {
   s.landK = damp(s.landK || 0, 0, 7, dt);
   s.kick = damp(s.kick || 0, 0, 14, dt);
   s.hitK = damp(s.hitK || 0, 0, 7, dt);
+  // pared delante: el arma se recoge y se levanta para no atravesarla
+  s.wallK = damp(s.wallK || 0, st.wall === undefined ? 0 : clamp((1.25 - st.wall) / 0.75, 0, 1), 10, dt);
   // muerte: tiempo desde la caída (al reaparecer vuelve de golpe porque el soldado se teletransporta)
   if (dead) s.deadT = (s.deadT || 0) + dt; else s.deadT = 0;
   const dT = s.deadT || 0, buckle = sstep(dT, 0, 0.22), topple = dead ? clamp((dT - 0.12) / 0.55, 0, 1) : 0;
@@ -320,13 +322,14 @@ export function animateSoldier(s, dt, st) {
   h0 -= ld * 0.45; h1 -= ld * 0.45; k0 += ld * 0.85; k1 += ld * 0.85;
   // muerte: se le doblan las rodillas antes de caer
   h0 += buckle * -0.6; h1 += buckle * 0.1; k0 += buckle * 1.1; k1 += buckle * 0.6;
+  if (dead && s.fallDir === 0) { const c = sstep(dT, 0.15, 0.6); h0 -= c * 0.7; h1 -= c * 0.9; k0 += c * 0.6; k1 += c * 1.0; }
   const L0 = s.legs[0], L1 = s.legs[1];
   L0.hip.rotation.x = h0; L1.hip.rotation.x = h1; L0.knee.rotation.x = k0; L1.knee.rotation.x = k1;
   // al ir de lado las piernas se abren un poco hacia la marcha
   L0.hip.rotation.z = -side * 0.25 * Math.max(0, -sw) - 0.03 * idle; L1.hip.rotation.z = -side * 0.25 * Math.max(0, sw) + 0.03 * idle;
 
   // cadera: sube y baja con el paso, balanceo lateral, gira hacia la marcha
-  s.hips.position.y = 0.98 - Math.abs(cw) * 0.05 * amt - cr * 0.3 - ld * 0.14 + ak * 0.02 + br * 0.004 - buckle * 0.32;
+  s.hips.position.y = 0.98 - Math.abs(cw) * 0.05 * amt - cr * 0.3 - ld * 0.14 + ak * 0.02 + br * 0.004 - buckle * 0.32 - (dead && s.fallDir === 0 ? sstep(dT, 0.15, 0.6) * 0.3 : 0);
   s.hips.position.x = shift * 0.018 + sw * 0.02 * amt;
   s.hips.rotation.y = hipYaw;
   s.hips.rotation.z = -sw * 0.05 * amt - shift * 0.025 + clamp(-s.as * 0.012, -0.12, 0.12);
@@ -360,12 +363,14 @@ export function animateSoldier(s, dt, st) {
       + 0.25 * amt * (1 - s.ads) * (st.speed > 5.5 ? 1 : 0.4) * (1 - rb) - kick * 0.16 + ld * 0.08 + bob * 2;
     an.rotation.y = rp.ay * rb + sway * 0.6;
     an.rotation.z = rp.az * rb + flop * 0.3 - s.torso.rotation.z * 0.5 + hit * s.hitSide * -0.1;
-    an.position.z -= kick * 0.035;
+    an.position.z -= kick * 0.035 + s.wallK * 0.34;
+    an.position.y += s.wallK * 0.08; an.rotation.x -= s.wallK * 1.05 * (1 - flop);
     const la = s.lArm;
     if (la) { la.rotation.x = rp.lx * rb + flop * 0.6; la.rotation.y = rp.ly * rb; la.rotation.z = rp.lz * rb - flop * 0.4; }
   }
   // caída: hacia atrás (o hacia delante si le dieron por la espalda), acelerando como si pesara, con un pequeño rebote
-  const fd = s.fallDir || -1, g = topple * topple, bounce = topple >= 1 ? Math.sin(Math.min(1, (dT - 0.67) / 0.25) * Math.PI) * 0.06 * Math.exp(-(dT - 0.67) * 4) : 0;
+  // fd = 0: no hay sitio para caer (paredes delante y detrás): se desploma de rodillas sin volcar
+  const fd = s.fallDir ?? -1, g = topple * topple * (fd === 0 ? 0 : 1), bounce = topple >= 1 ? Math.sin(Math.min(1, (dT - 0.67) / 0.25) * Math.PI) * 0.06 * Math.exp(-(dT - 0.67) * 4) : 0;
   s.root.rotation.x = dead ? fd * (Math.PI / 2 - 0.08) * g - fd * bounce : 0;
   s.root.rotation.z = dead ? (s.fallRoll || 0.15) * g : 0;
 }
