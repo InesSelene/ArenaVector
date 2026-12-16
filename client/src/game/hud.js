@@ -1,9 +1,9 @@
-// HUD: escudo en arco segmentado, vida, arma y munición, retícula por arma, radar, indicadores de daño, feed, marcador.
+// HUD estilo arena clásico: escudo en cápsula (arriba-centro), arma con marcas de bala (arriba-izq), rastreador de movimiento, marcador, retícula por arma, indicadores de daño, feed.
 import { h, esc } from '../engine/UI.js';
 import { WEAPONS, iconURL, reticleColor } from './weapons.js';
 import { aimState } from './viewmodel.js';
 
-const SEG = 10;
+const PIPS = 8, MAXMARK = 60, PERROW = 30;
 /** Superposición de miras de lente: rail = visor a pantalla completa (retícula con mil-dots, escala de distancia, tinte azul); lens = anillo de la mira 2x. */
 const SCOPE_SVG = (() => {
   let d = '<svg viewBox="-100 -100 200 200" preserveAspectRatio="xMidYMid meet"><defs><radialGradient id="sg" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="scale(96)"><stop offset="0" stop-color="#2a6cff" stop-opacity="0"/><stop offset=".7" stop-color="#2a6cff" stop-opacity=".05"/><stop offset=".95" stop-color="#0a1230" stop-opacity=".4"/><stop offset="1" stop-color="#000" stop-opacity=".7"/></radialGradient></defs>';
@@ -23,24 +23,28 @@ const SCOPE_SVG = (() => {
 const txt = (el, v) => { if (el._v !== v) { el._v = v; el.textContent = v; } };
 const sty = (el, k, v) => { const key = '_' + k; if (el[key] !== v) { el[key] = v; el.style[k] = v; } };
 
-/** HUD en rejilla fija (mismas zonas en escritorio y móvil; solo cambia la escala):
- *  arriba-centro marcador+tiempo · arriba-izq escudo+vida · arriba-der feed de bajas · izq radar ·
- *  abajo-der arma/munición/granadas · centro retícula, marcadores y avisos. */
+/** HUD en rejilla fija (cambia la posición según escritorio/móvil con CSS):
+ *  arriba-centro escudo+vida · arriba-izq arma, marcas de bala y granadas · izq. rastreador de movimiento ·
+ *  marcador escritorio abajo-der / móvil arriba-der · feed de bajas · centro retícula, marcadores y avisos. */
 export class HUD {
   constructor(touch) {
     this.touch = touch;
     const root = (this.root = h('div', { id: 'hud' }));
-    // --- arriba izquierda: escudo (barra segmentada grande) + vida (fina)
-    this.segs = []; const segBox = h('div', { class: 'shbar' });
-    for (let i = 0; i < SEG; i++) { const f = h('i'); this.segs.push(f); segBox.append(h('span', { class: 'seg' }, f)); }
-    this.shNum = h('b', {}, '100'); this.hpNum = h('b', {}, '100');
-    this.hpBar = h('i'); this.hpBox = h('div', { class: 'hpBar' }, this.hpBar);
-    root.append(h('div', { id: 'vitals', class: 'hp' }, segBox, this.hpBox, h('div', { class: 'vnum' }, h('span', {}, 'ESCUDO ', this.shNum), h('span', {}, 'VIDA ', this.hpNum))));
-    // --- arriba centro: marcador + tiempo
-    this.sMe = h('b', {}, '0'); this.sLead = h('b', {}, '0'); this.sLim = h('span', {}, '/15'); this.timer = h('b', { class: 'timer' }, '10:00');
-    this.leadN = h('span', { class: 'ln' }, '');
-    root.append(h('div', { id: 'topc', class: 'hp' }, h('span', { class: 'sc' }, 'TÚ ', this.sMe), h('span', { class: 'sc' }, 'LÍDER ', this.leadN, this.sLead, this.sLim), this.timer));
-    this.radar = h('canvas', { id: 'radar', width: 120, height: 120 });
+    // --- arriba centro: escudo (una sola barra en cápsula con marcas cada 10 %) + vida en 8 pips
+    this.shFill = h('i'); this.shNum = h('b', {}, '100');
+    this.shield = h('div', { class: 'shield' }, this.shFill, h('span', { class: 'ticks' }));
+    this.pips = []; const pipBox = h('div', { class: 'pips' });
+    for (let i = 0; i < PIPS; i++) { const p = h('i', { class: 'pip' }); this.pips.push(p); pipBox.append(p); }
+    this.vitals = h('div', { id: 'vitals' }, h('div', { class: 'shrow' }, this.shield, this.shNum), pipBox);
+    root.append(this.vitals);
+    // --- marcador (escritorio abajo-der: tiempo y dos barras; móvil arriba-der en una línea)
+    this.sMe = h('b', { class: 'num' }, '0'); this.sLead = h('b', { class: 'num' }, '0'); this.sLim = h('span', { class: 'lim' }, '/15'); this.timer = h('b', { class: 'timer' }, '10:00');
+    this.leadN = h('span', { class: 'ln' }, ''); this.meBar = h('i'); this.leadBar = h('i');
+    root.append(h('div', { id: 'topc' }, this.timer,
+      h('div', { class: 'sb me' }, h('span', { class: 'lbl' }, 'TÚ'), h('span', { class: 'sbar' }, this.meBar), h('span', { class: 'nums' }, this.sMe)),
+      h('div', { class: 'sb ld' }, h('span', { class: 'lbl' }, 'LÍDER ', this.leadN), h('span', { class: 'sbar' }, this.leadBar), h('span', { class: 'nums' }, this.sLead, this.sLim))));
+    // --- rastreador de movimiento
+    this.radar = h('canvas', { id: 'radar', width: 160, height: 160 });
     root.append(this.radar);
     this.rctx = this.radar.getContext('2d');
     // --- centro
@@ -49,19 +53,22 @@ export class HUD {
     this.rbar = h('div', { id: 'rbar' }, h('i')); this.warn = h('div', { id: 'warn' });
     this.scope = h('div', { id: 'scope' }); this.scope.innerHTML = SCOPE_SVG; this.lastRc = 0; this.rcol = null;
     root.append(this.xh, this.hitm, this.killm, this.rbar, this.warn);
-    // --- abajo derecha: arma
+    // --- arriba izquierda: arma (icono, cargador, marcas de bala o barra de calor), segunda arma y granadas
     this.wicon = h('img', { class: 'wicon', alt: '' }); this.am = h('b', { class: 'am' }, '36'); this.rs = h('span', { class: 'rs' }, '/ 144');
-    this.mag = h('i'); this.wname = h('small', { class: 'wname' }); this.w2 = h('div', { class: 'w2' }, h('img', { alt: '' }), h('span'));
-    this.gren = h('div', { class: 'gren' });
-    root.append(h('div', { id: 'wpn', class: 'hp' }, h('div', { class: 'row' }, this.wicon, h('div', { class: 'ammo' }, this.am, this.rs)), h('div', { class: 'magbar' }, this.mag), h('div', { class: 'row2w' }, this.wname, this.w2, this.gren)));
+    this.mag = h('i'); this.heat = h('div', { class: 'magbar' }, this.mag); this.wname = h('small', { class: 'wname' });
+    this.ticks = h('canvas', { class: 'mticks', width: 180, height: 28 }); this.tctx = this.ticks.getContext('2d'); this.tkey = '';
+    this.w2 = h('div', { class: 'w2' }, h('img', { alt: '' }), h('span'));
+    this.gi = [h('i', { class: 'gi' }), h('i', { class: 'gi' })]; this.gn = h('b', { class: 'gn' }, '2'); this.gren = h('div', { class: 'gren', title: 'Granadas' }, this.gi, this.gn);
+    root.append(h('div', { id: 'wpn', class: 'hp' }, h('div', { class: 'wtop' }, this.wicon, this.wname), h('div', { class: 'ammo' }, this.am, this.rs), this.ticks, this.heat, h('div', { class: 'row2w' }, this.w2, this.gren)));
     // --- avisos
     this.prompt = h('div', { id: 'prompt' }, h('span'), h('div', { class: 'pbar' }, h('i')));
     this.center = h('div', { id: 'center' });
     this.feedEl = h('div', { id: 'feed' }); this.dirs = h('div', { id: 'dirs' }); this.vig = h('div', { id: 'vig' });
+    this.visor = h('div', { id: 'visor' }, h('i'), h('i'), h('i'), h('i'));
     this.fps = h('div', { id: 'fps' }); this.board = h('div', { id: 'board' }); this.toastEl = h('div', { id: 'gtip' });
-    root.prepend(this.scope, this.vig, this.dirs);
+    root.prepend(this.scope, this.visor, this.vig, this.dirs);
     root.append(this.prompt, this.center, this.feedEl, this.fps, this.board, this.toastEl);
-    this.arcs = []; this.lastXh = ''; this.radarT = 0;
+    this.arcs = []; this.lastXh = ''; this.radarT = 0; this._pn = -1;
     this.W = null;
   }
   mount(parent) { parent.append(this.root); }
@@ -123,22 +130,23 @@ export class HUD {
   /** Estado por fotograma. */
   frame(dt, s) {
     const me = s.me; if (!me) return;
-    // escudo (segmentos con relleno parcial) y vida
-    for (let i = 0; i < SEG; i++) { const f = Math.max(0, Math.min(1, me.sh / (100 / SEG) - i)), w = Math.round(f * 100) + '%'; sty(this.segs[i], 'width', w); }
-    this.segs[0].parentNode.parentNode.classList.toggle('low', me.sh < 30);
-    txt(this.hpNum, String(Math.ceil(me.hp))); txt(this.shNum, String(Math.ceil(me.sh)));
-    sty(this.hpBar, 'width', me.hp + '%'); this.hpBox.classList.toggle('low', me.hp < 35);
+    // escudo (barra continua) y vida (pips)
+    const sh = Math.max(0, Math.min(100, me.sh));
+    sty(this.shFill, 'width', sh + '%'); this.vitals.classList.toggle('low', sh < 30); txt(this.shNum, String(Math.ceil(sh)));
+    const pn = Math.max(0, Math.ceil(me.hp / (100 / PIPS))), lowhp = me.hp < 35, pk = pn + (lowhp ? 'l' : '');
+    if (this._pk !== pk) { this._pk = pk; this.pips.forEach((p, i) => { p.classList.toggle('on', i < pn); p.classList.toggle('low', lowhp); }); }
     // arma
     const sl = s.slot, W = s.W;
     if (sl) {
       if (this.wicon._k !== sl.k) { this.wicon._k = sl.k; this.wicon.src = iconURL(sl.k); txt(this.wname, W.name); }
+      sty(this.heat, 'display', W.heat ? 'block' : 'none'); sty(this.ticks, 'display', W.heat ? 'none' : 'block');
       if (W.heat) { txt(this.am, 'CALOR'); txt(this.rs, Math.round(sl.h * 100) + '%'); sty(this.mag, 'width', Math.round(sl.h * 100) + '%'); this.mag.classList.toggle('hot', sl.h > 0.7); }
-      else { txt(this.am, s.reloadP > 0 ? '···' : String(sl.a)); txt(this.rs, '/ ' + sl.r); sty(this.mag, 'width', Math.round((sl.a / W.mag) * 100) + '%'); this.mag.classList.toggle('hot', sl.a / W.mag < 0.25); }
+      else { txt(this.am, s.reloadP > 0 ? '···' : String(sl.a)); txt(this.rs, '/ ' + sl.r); this.drawTicks(sl.k, sl.a, W.mag); }
       this.am.classList.toggle('empty', !W.heat && sl.a === 0);
       const o = s.other;
       this.w2.style.display = o ? 'flex' : 'none';
       if (o) { const im = this.w2.firstChild; if (im._k !== o.k) { im._k = o.k; im.src = iconURL(o.k, '#9fb0bb'); } txt(this.w2.lastChild, WEAPONS[o.k].heat ? 'calor' : o.a + ' / ' + o.r); }
-      txt(this.gren, '◆'.repeat(s.grenades) + '◇'.repeat(Math.max(0, 2 - s.grenades)));
+      this.gi.forEach((g, i) => g.classList.toggle('off', i >= s.grenades)); txt(this.gn, '×' + s.grenades);
       // avisos y barra de recarga/calor
       let warn = '';
       if (s.reloadP > 0) warn = W.heat ? 'VENTILANDO' : 'RECARGANDO';
@@ -174,25 +182,44 @@ export class HUD {
     this.radarT -= dt;
     if (this.radarT <= 0) { this.radarT = 0.1; this.drawRadar(s); }
     // cabecera
-    txt(this.sMe, String(s.myK)); txt(this.sLead, String(s.leadK)); txt(this.leadN, s.leadMe ? '' : s.leadName + ' '); txt(this.sLim, '/' + s.limit); txt(this.timer, s.timeText);
+    txt(this.sMe, String(s.myK)); txt(this.sLead, String(s.leadK)); txt(this.leadN, s.leadMe ? '' : s.leadName); txt(this.sLim, '/' + s.limit); txt(this.timer, s.timeText);
+    const lim = Math.max(1, s.limit || 1); sty(this.meBar, 'width', Math.min(100, (s.myK / lim) * 100) + '%'); sty(this.leadBar, 'width', Math.min(100, (s.leadK / lim) * 100) + '%');
     if (s.fps != null) { sty(this.fps, 'display', 'block'); txt(this.fps, s.fps + ' FPS'); } else sty(this.fps, 'display', 'none');
     if (s.board) { sty(this.board, 'display', 'block'); this.drawBoard(s.players, s.myId); } else sty(this.board, 'display', 'none');
   }
+  /** Marcas de bala: una raya por bala (se agrupan si el cargador pasa de 60); solo se redibuja si cambia (arma, balas, cargador). */
+  drawTicks(k, a, mag) {
+    const key = k + '|' + a + '|' + mag; if (key === this.tkey) return; this.tkey = key;
+    const g = this.tctx, grp = Math.max(1, Math.ceil(mag / MAXMARK)), n = Math.ceil(mag / grp), on = Math.ceil(a / grp), rows = Math.ceil(n / PERROW), per = Math.min(n, PERROW), cw = 180 / per, rh = 28 / Math.max(2, rows);
+    g.clearRect(0, 0, 180, 28);
+    for (let i = 0; i < n; i++) {
+      const r = Math.floor(i / PERROW), c = i % PERROW, x = c * cw + cw / 2, y = r * rh, lit = i < on;
+      g.fillStyle = lit ? (a / mag < 0.25 ? '#ff6a5a' : '#f2fbff') : 'rgba(255,255,255,.16)';
+      g.fillRect(Math.round(x - Math.min(4, Math.max(1, cw * 0.25))), y + 1, Math.min(8, Math.max(2, cw * 0.5)), rh - 3);
+    }
+  }
+  /** Rastreador de movimiento: anillos, cuña de visión, barrido y enemigos (rojo; más grandes si disparan). */
   drawRadar(s) {
-    const g = this.rctx, c = 60, R = 25, rr = 54;
-    g.clearRect(0, 0, 120, 120);
-    g.fillStyle = 'rgba(8,16,22,.62)'; g.beginPath(); g.arc(c, c, 58, 0, 7); g.fill();
-    g.strokeStyle = 'rgba(71,230,255,.45)'; g.lineWidth = 1.5; g.beginPath(); g.arc(c, c, 58, 0, 7); g.stroke();
-    g.strokeStyle = 'rgba(71,230,255,.18)'; g.beginPath(); g.arc(c, c, 29, 0, 7); g.stroke(); g.beginPath(); g.moveTo(c, 4); g.lineTo(c, 116); g.moveTo(4, c); g.lineTo(116, c); g.stroke();
+    const g = this.rctx, c = 80, R = 25, rr = 70, t = (performance.now() % 1500) / 1500;
+    g.clearRect(0, 0, 160, 160);
+    g.fillStyle = 'rgba(6,14,20,.66)'; g.beginPath(); g.arc(c, c, 77, 0, 7); g.fill();
+    g.fillStyle = 'rgba(71,230,255,.13)'; g.beginPath(); g.moveTo(c, c); g.arc(c, c, 77, -Math.PI / 2 - 0.62, -Math.PI / 2 + 0.62); g.closePath(); g.fill();
+    g.lineWidth = 1.5; g.strokeStyle = 'rgba(71,230,255,.55)'; g.beginPath(); g.arc(c, c, 77, 0, 7); g.stroke();
+    g.lineWidth = 1; g.strokeStyle = 'rgba(71,230,255,.2)'; for (const r of [26, 51]) { g.beginPath(); g.arc(c, c, r, 0, 7); g.stroke(); }
+    g.beginPath(); g.moveTo(c, 4); g.lineTo(c, 156); g.moveTo(4, c); g.lineTo(156, c); g.stroke();
+    g.strokeStyle = `rgba(71,230,255,${(0.55 * (1 - t)).toFixed(2)})`; g.lineWidth = 2; g.beginPath(); g.arc(c, c, 6 + t * 70, 0, 7); g.stroke();
     const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
     for (const e of s.radar) {
       const dx = e.x - s.px, dz = e.z - s.pz;
       const rx = dx * cy - dz * sy, rz = dx * sy + dz * cy; // x derecha, z adelante
       const d = Math.hypot(rx, rz); if (d > R) continue;
-      const f = rr / R; g.fillStyle = e.fire ? '#ff5a5a' : '#ffc857';
-      g.beginPath(); g.arc(c + rx * f, c - rz * f, e.fire ? 5 : 4, 0, 7); g.fill();
+      const f = rr / R, X = c + rx * f, Y = c - rz * f, big = !!e.fire;
+      g.fillStyle = '#ff4a4a'; g.shadowColor = 'rgba(255,60,60,.9)'; g.shadowBlur = big ? 8 : 3;
+      g.beginPath(); g.arc(X, Y, big ? 6 : 4, 0, 7); g.fill(); g.shadowBlur = 0;
+      if (big) { g.strokeStyle = 'rgba(255,120,120,.8)'; g.lineWidth = 1.2; g.beginPath(); g.arc(X, Y, 9, 0, 7); g.stroke(); }
     }
-    g.fillStyle = '#47e6ff'; g.beginPath(); g.moveTo(c, c - 7); g.lineTo(c + 5, c + 5); g.lineTo(c - 5, c + 5); g.closePath(); g.fill();
+    g.fillStyle = '#47e6ff'; g.beginPath(); g.moveTo(c, c - 8); g.lineTo(c + 6, c + 6); g.lineTo(c, c + 3); g.lineTo(c - 6, c + 6); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(190,235,245,.75)'; g.font = '600 11px sans-serif'; g.textAlign = 'center'; g.fillText(R + ' m', c, 150);
   }
   drawBoard(list, myId) {
     const sig = list.map((p) => p.id + p.k + ':' + p.d).join();
