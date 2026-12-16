@@ -230,11 +230,13 @@ export class HUD {
 
 /** Capa táctil: joystick flotante + botones en arco alrededor de FUEGO (grupo escalable 80–130 %). */
 export function buildTouchLayer() {
-  const b = (id, a, label, cls = '') => h('div', { class: 'tb ' + cls, id, 'data-a': a }, label);
+  // iconos SVG en client/public/icons (blanco sobre transparente; también sirven para el motor nativo)
+  const ICON = { fire: 'fire', jump: 'jump', reload: 'reload', aim: 'aim', swap: 'swap', grenade: 'grenade', melee: 'melee', crouch: 'crouch', use: 'use', board: 'board', pause: 'pause' };
+  const b = (id, a, label, cls = '') => h('div', { class: 'tb ' + cls, id, 'data-a': a, 'aria-label': label, title: label }, h('img', { class: 'tbi', src: './icons/' + ICON[a] + '.svg', alt: '', draggable: 'false' }));
   const joy = h('div', { id: 'joy' }, h('i')), hint = h('div', { id: 'joyHint' });
   const cluster = h('div', { id: 'tcl' },
     b('tFire', 'fire', 'FUEGO'), b('tJump', 'jump', 'SALTO'), b('tReload', 'reload', 'RECARGA'), b('tAim', 'aim', 'MIRA'), b('tSwap', 'swap', 'ARMA'),
     b('tGren', 'grenade', 'GRANADA'), b('tMelee', 'melee', 'GOLPE'), b('tCrouch', 'crouch', 'AGACHAR'), b('tUse', 'use', 'RECOGER', 'use'));
-  const layer = h('div', { id: 'touch' }, hint, joy, cluster, b('tFireL', 'fire', 'FUEGO', 'fl'), b('tBoard', 'board', '≡'), b('tPause', 'pause', 'II'));
+  const layer = h('div', { id: 'touch' }, hint, joy, cluster, b('tFireL', 'fire', 'FUEGO', 'fl'), b('tBoard', 'board', 'MARCADOR'), b('tPause', 'pause', 'PAUSA'));
   return { layer, joy, knob: joy.firstChild, hint };
 }

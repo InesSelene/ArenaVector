@@ -384,3 +384,8 @@ input[type=range],input[type=checkbox]{accent-color:#cfe3ee}
   .card h2{margin-top:0}
   .lkhead{padding:4px 12px 4px 14px}.lkhead h2{font-size:18px}
 }
+
+/* iconos de los botones táctiles (sin texto): el icono ocupa ~55 % del botón */
+.tb .tbi{width:56%;height:56%;pointer-events:none;-webkit-user-drag:none;filter:drop-shadow(0 1px 2px rgba(0,0,0,.8))}
+#tFire .tbi{width:50%;height:50%}#tBoard .tbi,#tPause .tbi{width:60%;height:60%}
+.tb.on .tbi{filter:drop-shadow(0 0 4px #47e6ff)}

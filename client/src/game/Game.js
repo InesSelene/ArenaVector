@@ -480,7 +480,7 @@ export class Game {
     }
     const need = this.touch ? 0.01 : 0.35;
     if (inp.held.use) this.useHold += dt; else this.useHold = 0;
-    const verb = this.touch ? 'Pulsa RECOGER' : 'Mantén E';
+    const verb = this.touch ? 'Toca el botón ⇩' : 'Mantén E';
     hud.setPrompt(`${verb} para cambiar por ${W.name}`, Math.min(1, this.useHold / need));
     if (this.useHold >= need) { this.useHold = 0; this.requestPick(near); inp.held.use = false; }
   }

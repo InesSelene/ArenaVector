@@ -165,7 +165,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
       slider('sBtn', 'Tamaño de los botones', 80, 130, 5, 'btnScale', (v) => v + '%')),
     check('sFps', 'Mostrar FPS', 'fps'),
     h('div', { class: 'keys desk' }, h('kbd', {}, 'WASD'), ' moverse · ', h('kbd', {}, 'Espacio'), ' saltar · ', h('kbd', {}, 'Clic'), ' disparar · ', h('kbd', {}, 'Clic der.'), ' apuntar · ', h('kbd', {}, 'R'), ' recargar · ', h('kbd', {}, 'E'), ' recoger arma · ', h('kbd', {}, 'Q'), ' cambiar · ', h('kbd', {}, 'G'), ' granada · ', h('kbd', {}, 'V'), ' golpe · ', h('kbd', {}, 'Tab'), ' marcador'),
-    h('div', { class: 'keys mob' }, 'Joystick a la izquierda, desliza a la derecha para mirar. Pulsa RECOGER cuando estés sobre un arma en el suelo.'),
+    h('div', { class: 'keys mob' }, 'Joystick a la izquierda, desliza a la derecha para mirar. Toca el botón de la flecha (recoger) cuando estés sobre un arma en el suelo.'),
     h('button', { class: 'btn pri', type: 'button', onclick: () => UI.show('main') }, 'VOLVER')));
   UI.register('settings', settings);
 
