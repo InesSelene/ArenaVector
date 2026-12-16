@@ -32,6 +32,10 @@ function avgColor(tex) {
   } catch (e) { return null; }
 }
 
+let HID = null;
+/** Material mínimo para las piezas de colisión sin material (el exportador las omite si no tienen). */
+const hidMat = (scene) => HID && HID.getScene() === scene ? HID : (HID = new B.StandardMaterial('hidCol', scene));
+
 let boot = null;
 function setup() {
   if (boot) return boot;
@@ -56,10 +60,13 @@ window.AVEXPORT = {
     // --- geometría ---
     const keep = [];
     for (const mesh of scene.meshes) {
-      if (!mesh.getTotalVertices || mesh.getTotalVertices() === 0 || !mesh.material) continue;
-      if (/^sky/i.test(mesh.name) || /^sky/i.test(mesh.material.name)) continue; // cielo: no es geometría de nivel
+      if (!mesh.getTotalVertices || mesh.getTotalVertices() === 0) continue;
       if (!mesh.isEnabled()) continue;
-      if (!mesh.isVisible && !mesh.checkCollisions) continue; // invisible sin colisión: nada que exportar
+      const hidCol = !mesh.isVisible && mesh.checkCollisions; // piezas de colisión tras mergeLevel (pueden no tener material)
+      if (!mesh.material && !hidCol) continue;
+      if (/^sky/i.test(mesh.name) || (mesh.material && /^sky/i.test(mesh.material.name))) continue; // cielo: no es geometría de nivel
+      if (!mesh.isVisible && !hidCol) continue; // invisible sin colisión: nada que exportar
+      if (hidCol && !mesh.material) mesh.material = hidMat(scene);
       keep.push(mesh);
     }
     const mats = new Set();
@@ -68,7 +75,7 @@ window.AVEXPORT = {
       // prefijo que lee el nativo: col_ = se dibuja y choca, vis_ = solo se dibuja, hid_ = colisión invisible (piezas tras mergeLevel)
       mesh.name = (!mesh.isVisible ? 'hid_' : mesh.checkCollisions ? 'col_' : 'vis_') + (i++);
       mesh.isVisible = true; // el exportador de Babylon omite mallas invisibles
-      mats.add(mesh.material);
+      if (mesh.material !== HID) mats.add(mesh.material);
     }
     for (const mt of mats) {
       if (mt.diffuseTexture) { const c = avgColor(mt.diffuseTexture); if (c) mt.diffuseColor = c.multiply(mt.diffuseColor); mt.diffuseTexture = null; }
