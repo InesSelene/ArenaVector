@@ -58,13 +58,16 @@ window.AVEXPORT = {
     for (const mesh of scene.meshes) {
       if (!mesh.getTotalVertices || mesh.getTotalVertices() === 0 || !mesh.material) continue;
       if (/^sky/i.test(mesh.name) || /^sky/i.test(mesh.material.name)) continue; // cielo: no es geometría de nivel
-      if (!mesh.isEnabled() || !mesh.isVisible) continue;
+      if (!mesh.isEnabled()) continue;
+      if (!mesh.isVisible && !mesh.checkCollisions) continue; // invisible sin colisión: nada que exportar
       keep.push(mesh);
     }
     const mats = new Set();
     let i = 0;
     for (const mesh of keep) {
-      mesh.name = (mesh.checkCollisions ? 'col_' : 'vis_') + (i++); // el nativo distingue colisión por el prefijo del nombre
+      // prefijo que lee el nativo: col_ = se dibuja y choca, vis_ = solo se dibuja, hid_ = colisión invisible (piezas tras mergeLevel)
+      mesh.name = (!mesh.isVisible ? 'hid_' : mesh.checkCollisions ? 'col_' : 'vis_') + (i++);
+      mesh.isVisible = true; // el exportador de Babylon omite mallas invisibles
       mats.add(mesh.material);
     }
     for (const mt of mats) {

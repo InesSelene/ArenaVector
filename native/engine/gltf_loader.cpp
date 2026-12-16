@@ -42,7 +42,8 @@ bool loadGlb(const uint8_t* data, size_t size, GltfScene& out, std::string& err)
     if (!n.mesh) continue;
     float w[16];
     cgltf_node_transform_world(&n, w);  // columna-mayor
-    const bool col = n.name && std::strncmp(n.name, "col_", 4) == 0;
+    const bool hid = n.name && std::strncmp(n.name, "hid_", 4) == 0;
+    const bool col = hid || (n.name && std::strncmp(n.name, "col_", 4) == 0);
     for (cgltf_size pi = 0; pi < n.mesh->primitives_count; ++pi) {
       const cgltf_primitive& p = n.mesh->primitives[pi];
       if (p.type != cgltf_primitive_type_triangles) continue;
@@ -54,6 +55,7 @@ bool loadGlb(const uint8_t* data, size_t size, GltfScene& out, std::string& err)
       if (!apos) continue;
       GltfPrim gp;
       gp.collision = col;
+      gp.hidden = hid;
       gp.material = p.material ? (int)(p.material - g->materials) : defaultMat;
       const size_t nv = apos->count;
       gp.pos.resize(nv * 3);

@@ -1,5 +1,5 @@
 // Cargador de mapas .glb (cgltf). Convierte todo a espacio de mundo y aplana por primitiva.
-// Convención de datos/ (la fija tools/export-data.mjs): mallas cuyo nombre empieza por "col_" tienen colisión; "vis_" son solo visuales.
+// Convención de datos/ (la fija tools/export-data.mjs): mallas cuyo nombre empieza por "col_" tienen colisión; "vis_" son solo visuales; "hid_" son colisión invisible (no se dibujan).
 // El .glb viene en sistema derecho (z invertida respecto a Babylon); los .json van en coordenadas de Babylon: ver babylonToWorld().
 #pragma once
 #include <cstdint>
@@ -22,6 +22,7 @@ struct GltfMaterial {
 struct GltfPrim {
   int material = 0;
   bool collision = false;
+  bool hidden = false;          // hid_: colisión invisible, no se dibuja
   std::vector<float> pos;       // 3 por vértice, mundo
   std::vector<float> nrm;       // 3 por vértice, mundo
   std::vector<uint32_t> idx;    // triángulos

@@ -197,13 +197,14 @@ void Renderer::uploadMap(const GltfScene& scene, const MapEnv& env) {
   env_ = env;
   for (int m = 0; m < (int)mats_.size(); ++m) {
     size_t nv = 0, ni = 0;
-    for (auto& p : scene.prims) if (p.material == m) { nv += p.pos.size() / 3; ni += p.idx.size(); }
+    for (auto& p : scene.prims) if (p.material == m && !p.hidden) { nv += p.pos.size() / 3; ni += p.idx.size(); }
     if (!ni) continue;
     const bool idx32 = nv > 65535;
     std::vector<uint8_t> vb(nv * 16);
     std::vector<uint8_t> ib(ni * (idx32 ? 4 : 2));
     size_t vo = 0, io = 0, base = 0;
     for (auto& p : scene.prims) {
+      if (p.hidden) continue;  // hid_: solo colisión
       if (p.material != m) continue;
       const size_t n = p.pos.size() / 3;
       for (size_t v = 0; v < n; ++v) {
