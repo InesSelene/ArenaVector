@@ -1,0 +1,127 @@
+name: Nativo
+
+# Motor nativo (C++): compila y prueba en PC y empaqueta un APK sin Gradle (aapt2 + zipalign + apksigner).
+on:
+  push:
+    paths:
+      - 'native/**'
+      - 'data/**'
+      - '.github/workflows/native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar dependencias (SDL2, Xvfb, Mesa)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev xvfb libgl1-mesa-dri
+
+      - name: Configurar y compilar
+        run: |
+          cmake -S native -B build-native -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-native -j"$(nproc)"
+
+      - name: Pruebas (ctest)
+        run: ctest --test-dir build-native --output-on-failure
+
+      # Render por software (llvmpipe) y captura: comprueba que el motor dibuja el mapa.
+      - name: Captura de Kepler
+        continue-on-error: true
+        run: |
+          xvfb-run -a -s "-screen 0 1280x720x24" ./build-native/arena_pc --shot kepler_pc.png --frames 30
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captura-pc
+          path: kepler_pc.png
+          if-no-files-found: ignore
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # El SDK y el NDK vienen preinstalados en ubuntu-latest (SDK en /usr/local/lib/android/sdk).
+      - name: Compilar libarenavector.so (armeabi-v7a y arm64-v8a)
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          test -f "$NDK/build/cmake/android.toolchain.cmake" || { echo "NDK no encontrado: $NDK"; exit 1; }
+          echo "NDK: $NDK"
+          for ABI in armeabi-v7a arm64-v8a; do
+            cmake -S native -B "build-android/$ABI" \
+              -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static \
+              -DCMAKE_BUILD_TYPE=Release
+            cmake --build "build-android/$ABI" -j"$(nproc)"
+            ls -l "build-android/$ABI/libarenavector.so"
+          done
+
+      - name: Empaquetar el APK (aapt2, zipalign, apksigner)
+        env:
+          KEYSTORE_B64: ${{ secrets.NATIVE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.NATIVE_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BT="$(ls -d "$SDK"/build-tools/[0-9]* | sort -V | tail -1)"
+          PLATFORM="$(ls -d "$SDK"/platforms/android-[0-9]* | grep -E 'android-[0-9]+$' | sort -V | tail -1)"
+          JAR="$PLATFORM/android.jar"
+          echo "build-tools: $BT"; echo "plataforma: $PLATFORM"
+          test -x "$BT/aapt2" && test -x "$BT/zipalign" && test -x "$BT/apksigner" && test -f "$JAR"
+
+          rm -rf apk && mkdir -p apk/assets apk/stage/lib/armeabi-v7a apk/stage/lib/arm64-v8a
+          cp -r data apk/assets/data
+          cp build-android/armeabi-v7a/libarenavector.so apk/stage/lib/armeabi-v7a/
+          cp build-android/arm64-v8a/libarenavector.so apk/stage/lib/arm64-v8a/
+
+          # Manifiesto + assets (sin recursos que compilar)
+          "$BT/aapt2" link -o apk/base.apk -I "$JAR" \
+            --manifest native/platform/android/AndroidManifest.xml -A apk/assets \
+            --min-sdk-version 24 --target-sdk-version 35 \
+            --version-code "$GITHUB_RUN_NUMBER" --version-name "0.1.$GITHUB_RUN_NUMBER"
+
+          # Bibliotecas nativas sin comprimir (lib/<abi>/libarenavector.so)
+          (cd apk/stage && zip -0 -r -X ../base.apk lib)
+
+          # Alinear (páginas de 16 KB si zipalign lo soporta)
+          "$BT/zipalign" -f -P 16 4 apk/base.apk apk/aligned.apk || "$BT/zipalign" -f -p 4 apk/base.apk apk/aligned.apk
+          "$BT/zipalign" -c 4 apk/aligned.apk
+
+          # Firma: clave fija si existen los secretos NATIVE_KEYSTORE_BASE64/NATIVE_KEYSTORE_PASSWORD (alias "arenavector"),
+          # si no, una clave de depuración nueva (cada compilación tendrá otra firma: hay que desinstalar para actualizar).
+          if [ -n "${KEYSTORE_B64:-}" ] && [ -n "${KEYSTORE_PASS:-}" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > apk/release.keystore
+            "$BT/apksigner" sign --ks apk/release.keystore --ks-key-alias arenavector --ks-pass env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS \
+              --out ArenaVectorNativo.apk apk/aligned.apk
+          else
+            keytool -genkeypair -keystore apk/debug.keystore -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            "$BT/apksigner" sign --ks apk/debug.keystore --ks-pass pass:android --key-pass pass:android \
+              --out ArenaVectorNativo.apk apk/aligned.apk
+          fi
+          "$BT/apksigner" verify --verbose ArenaVectorNativo.apk
+          ls -l ArenaVectorNativo.apk
+          unzip -l ArenaVectorNativo.apk | grep -E "lib/|AndroidManifest|assets/data/(weapons|maps/kepler)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArenaVectorNativo
+          path: ArenaVectorNativo.apk
+
+      - name: Publicar la release nativo-N (solo en main)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "nativo-${{ github.run_number }}" ArenaVectorNativo.apk \
+            --repo "${{ github.repository }}" \
+            --title "nativo-${{ github.run_number }}" \
+            --notes "APK del motor nativo (C++) generado automáticamente (commit ${{ github.sha }}). Paquete com.inesselene.arenavector.nativo: convive con el APK web."
