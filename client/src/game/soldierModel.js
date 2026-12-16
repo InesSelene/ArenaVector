@@ -132,7 +132,7 @@ export function solveArm(chain, S, T, side) {
   // antebrazo: +y hacia el codo
   _f.copyFrom(_e).subtractInPlace(_t); basisFrom(_f, hint, _qb);
   // el hombro sigue un poco al brazo; el resto se reparte hacia abajo en la cadena
-  Q.SlerpToRef(_one, _qa, 0.12, _qc);
+  Q.SlerpToRef(_one, _qa, 0, _qc);
   const set = (node, q) => { if (!node.rotationQuaternion) node.rotationQuaternion = new Q(); node.rotationQuaternion.copyFrom(q); };
   set(chain.sh, _qc);
   _qc.conjugateToRef(_qi); _qa.multiplyToRef(_qi, _qc); set(chain.ua, _qc);   // local = mundo * inversa(padre)
