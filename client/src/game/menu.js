@@ -80,7 +80,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
     const lo = game.lo, paint = (cv, s) => { const g = cv.getContext('2d'); g.clearRect(0, 0, s, s); g.fillStyle = lo.c1; g.fillRect(0, 0, s, s); g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(s * .07, s * .07, s * .86, s * .86); drawEmblem(g, lo.emblem, s, lo.ec); };
     paint(pEmb, 44); paint(tEmb, 24);
     if (document.activeElement !== nm) nm.value = game.name;
-    pTag.textContent = '- ' + tagOf(game.name); pRank.textContent = 'Soldado · Nivel ' + lvlOf(); nm.style.width = Math.max(4, nm.value.length + 1) + 'ch';
+    pTag.textContent = '- ' + tagOf(game.name); pRank.textContent = 'Soldado · Nivel ' + lvlOf(); { const g = (initMenu._mc ||= document.createElement('canvas').getContext('2d')), cs = getComputedStyle(nm); g.font = cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily; nm.style.width = Math.ceil(Math.max(40, g.measureText(nm.value || 'Soldado').width + 6)) + 'px'; }
     pCr.replaceChildren((Storage.get('stats', { kills: 0 }).kills || 0) * 10 + '', h('small', {}, ' cR')); tName.textContent = game.name;
   }
   function drawPrev() { if (mapSel === 'random') drawRandom(mPrev); else drawPreview(mPrev, MAPS[mapSel]); mPrevTxt.replaceChildren(h('small', {}, 'MAPA'), h('b', {}, mapName(mapSel).toUpperCase())); }
