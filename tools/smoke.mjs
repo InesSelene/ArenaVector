@@ -83,8 +83,20 @@ async function hudLayout(p, label) {
   return r;
 }
 
-async function boot(p, kind) {
+/** Pantalla de título: se muestra al arrancar; Enter (escritorio) o toque (móvil) en MENÚ PRINCIPAL lleva a main. */
+async function titleFlow(p, kind) {
   await p.goto(`${BASE}/?q=bajo${kind === 'mobile' ? '&touch' : ''}`);
+  await waitFor(p, () => window.__av, 30000);
+  await sleep(1500);
+  check(`${kind}: al arrancar se ve la pantalla de título con ARENA VECTOR y v3.3`, await ev(p, () => __av.UI.current === 'title' && /ARENA VECTOR/.test(document.querySelector('#title .ttl').textContent) && /v3\.3/.test(document.querySelector('#title .tver').textContent) && document.querySelector('#title .tit.on').id === 'tMenu'));
+  await shot(p, `${kind === 'mobile' ? 'mobile' : 'desk'}_00_title`);
+  if (kind === 'mobile') await p.tap('#tMenu'); else await p.keyboard.press('Enter');
+  await sleep(400);
+  check(`${kind}: MENÚ PRINCIPAL en el título abre main`, await ev(p, () => __av.UI.current === 'main'));
+}
+
+async function boot(p, kind) {
+  await p.goto(`${BASE}/?q=bajo&skiptitle${kind === 'mobile' ? '&touch' : ''}`);
   await waitFor(p, () => window.__av, 30000);
   await sleep(1200);
 }
@@ -93,12 +105,13 @@ try {
   /* ================= práctica, escritorio ================= */
   console.log('--- práctica (escritorio 1280x720)');
   let p = await newPage('desk', 'desk');
+  await titleFlow(p, 'desk');
   await boot(p, 'desk');
   check('el motor arranca y muestra el menú', await ev(p, () => !!document.getElementById('bPractice') && __av.UI.current === 'main'));
   
 
   // menú principal: navegación con teclado (↓ cambia el foco, Enter abre, Esc vuelve a main)
-  const focusId = () => ev(p, () => { const o = document.querySelector('.mopt.on'); return o && o.id; });
+  const focusId = () => ev(p, () => { const o = document.querySelector('#main .mopt.on'); return o && o.id; });
   check('menú: la primera opción (JUGAR PRÁCTICA) tiene el foco', (await focusId()) === 'bPractice');
   await p.keyboard.press('ArrowDown'); await sleep(150);
   check('menú: ↓ cambia el foco a MULTIJUGADOR', (await focusId()) === 'bMulti', await focusId());
@@ -156,6 +169,9 @@ try {
   await ev(p, () => { __av.forceActive(true); __av.god = true; }); await sleep(2500);
   check('práctica iniciada con bots', await ev(p, () => __av.mode === 'practice' && __av.game.bots.list.length >= 3));
   await shot(p, 'desk_05_play');
+  await ev(p, () => __av.game.onPause(true)); await sleep(300); await shot(p, 'desk_05b_pause');
+  check('pausa: panel visible con botón VOLVER A LA ARENA', await ev(p, () => getComputedStyle(document.getElementById('pause')).display === 'flex' && !!document.getElementById('bResume')));
+  await ev(p, () => __av.game.onPause(false));
 
   // recoger arma del suelo (Subfusil en [-30,0,-8])
   await ev(p, () => { const m = __av.me; m.c.position.set(-30, 0.2, -8); m.vx = m.vz = 0; __av.yaw = 1.2; __av.pitch = 0.35; });
@@ -253,10 +269,11 @@ try {
   /* ================= práctica, móvil ================= */
   console.log('--- práctica (móvil 844x390 dpr2 táctil)');
   p = await newPage('mobile', 'mobile');
+  await titleFlow(p, 'mobile');
   await boot(p, 'mobile');
   check('móvil: calidad Bajo por defecto', await ev(p, () => __av.renderer.qname === 'bajo' && document.body.classList.contains('touch')));
   await shot(p, 'mobile_01_menu');
-  check('móvil: las 6 opciones del menú miden ≥ 44 px y caben en pantalla', await ev(p, () => { const o = [...document.querySelectorAll('.mopt')], d = document.getElementById('mdesc').getBoundingClientRect(); return o.length === 6 && o.every((b) => b.getBoundingClientRect().height >= 43.5) && d.bottom <= innerHeight; }));
+  check('móvil: las 6 opciones del menú miden ≥ 44 px y caben en pantalla', await ev(p, () => { const o = [...document.querySelectorAll('#main .mopt')], d = document.getElementById('mdesc').getBoundingClientRect(), pl = document.querySelector('#main .plate').getBoundingClientRect(); return o.length === 6 && o.every((b) => b.getBoundingClientRect().height >= 43.5) && d.bottom <= pl.top + 1 && pl.bottom <= innerHeight; }));
   await ev(p, () => document.getElementById('bCust').click()); await sleep(1000); await shot(p, 'mobile_02_customize');
   for (const [c, i] of [['chest', 1], ['knee', 2], ['colors', -1]]) { await ev(p, (c, i) => { document.querySelector(`#customize .tab[data-cat=${c}]`).click(); if (i >= 0) document.querySelector(`#customize [data-part=${c}][data-i="${i}"]`).click(); }, c, i); await sleep(900); await shot(p, 'mobile_02_customize_' + c); }
   check('móvil: el panel de armadura cabe en pantalla (≤55 % del ancho, sin desbordar)', await ev(p, () => { const r = document.querySelector('#customize .cpanel').getBoundingClientRect(); return r.width <= innerWidth * 0.56 && r.left >= 0 && r.bottom <= innerHeight && r.top >= 0; }));
