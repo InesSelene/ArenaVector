@@ -166,13 +166,13 @@ export function writeGlb(model) {
   const ibmAcc = acc.length - 1;
   const meshNodes = [];
   for (const m of model.meshes) {
-    const b = m.buf, n = b.pos.length, ST = 20, vb = Buffer.alloc(n * ST);
+    const b = m.buf, n = b.pos.length, hasUV = m.slot === 'E', ST = hasUV ? 20 : 16, JO = hasUV ? 16 : 12, vb = Buffer.alloc(n * ST);
     let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
     for (let i = 0; i < n; i++) {
       const o = i * ST, p = b.pos[i], q = b.nrm[i], u = b.uv[i];
       for (let k = 0; k < 3; k++) { const pq = Math.round(p[k] / PQ); vb.writeInt16LE(pq, o + k * 2); mn[k] = Math.min(mn[k], pq); mx[k] = Math.max(mx[k], pq); vb.writeInt8(Math.max(-127, Math.min(127, Math.round(q[k] * 127))), o + 8 + k); }
-      vb.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round((u[0] / UVS) * 32767))), o + 12); vb.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round((u[1] / UVS) * 32767))), o + 14);
-      vb.writeUInt8(b.jnt[i], o + 16);
+      if (hasUV) { vb.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round((u[0] / UVS) * 32767))), o + 12); vb.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round((u[1] / UVS) * 32767))), o + 14); }
+      vb.writeUInt8(b.jnt[i], o + JO);
     }
     const ib = Buffer.alloc(b.idx.length * 2); b.idx.forEach((v, i) => ib.writeUInt16LE(v, i * 2));
     const vo = pushChunk(vb); bvs.push({ buffer: 0, byteOffset: vo, byteLength: vb.length, byteStride: ST, target: 34962 }); const vbv = bvs.length - 1;
@@ -181,8 +181,8 @@ export function writeGlb(model) {
     const attrs = {
       POSITION: A({ bufferView: vbv, byteOffset: 0, componentType: 5122, count: n, type: 'VEC3', min: mn, max: mx }),
       NORMAL: A({ bufferView: vbv, byteOffset: 8, componentType: 5120, normalized: true, count: n, type: 'VEC3' }),
-      TEXCOORD_0: A({ bufferView: vbv, byteOffset: 12, componentType: 5122, normalized: true, count: n, type: 'VEC2' }),
-      JOINTS_0: A({ bufferView: vbv, byteOffset: 16, componentType: 5121, count: n, type: 'VEC4' }),
+      ...(hasUV ? { TEXCOORD_0: A({ bufferView: vbv, byteOffset: 12, componentType: 5122, normalized: true, count: n, type: 'VEC2' }) } : {}),
+      JOINTS_0: A({ bufferView: vbv, byteOffset: JO, componentType: 5121, count: n, type: 'VEC4' }),
       WEIGHTS_0: A({ bufferView: wBV, byteOffset: 0, componentType: 5121, normalized: true, count: n, type: 'VEC4' }),
     };
     const ia = A({ bufferView: ibv, componentType: 5123, count: b.idx.length, type: 'SCALAR' });
@@ -190,7 +190,7 @@ export function writeGlb(model) {
     nodes.push({ name: m.name, mesh: meshesJ.length - 1, skin: 0 }); meshNodes.push(nodes.length - 1);
   }
   const json = {
-    asset: { version: '2.0', generator: 'arenavector tools/soldier/build-glb.mjs', extras: { uvScale: UVS, posScale: PQ, handedness: 'babylon-lh', ...model.extras } },
+    asset: { version: '2.0', generator: 'arenavector tools/soldier/build-glb.mjs', extras: { uvScale: UVS, posScale: PQ, uvBox: 2.5, handedness: 'babylon-lh', ...model.extras } },
     extensionsUsed: ['KHR_mesh_quantization'], extensionsRequired: ['KHR_mesh_quantization'],
     scene: 0, scenes: [{ nodes: [0, ...meshNodes] }], nodes, meshes: meshesJ, materials: gltfMats, accessors: acc, bufferViews: bvs,
     skins: [{ name: 'soldier', joints: J.map((_, i) => i), inverseBindMatrices: ibmAcc, skeleton: 0 }],

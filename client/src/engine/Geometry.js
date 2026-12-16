@@ -62,4 +62,6 @@ export function mergeChildren(node, shadow = false) {
   return mm;
 }
 export const casts = () => ctx.charShadows;
+/** Añade una malla al generador de sombras (solo si la calidad lo permite). */
+export const addCaster = (m) => { if (ctx.charShadows && ctx.shadows) ctx.shadows.addShadowCaster(m); };
 export const tess = () => (ctx.charShadows ? 12 : 8);

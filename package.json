@@ -17,7 +17,8 @@
     "test": "npm test -w server",
     "smoke": "node tools/smoke.mjs",
     "test:lan": "bash plugins/lan/test/run.sh",
-    "cap:sync": "npx cap sync android"
+    "cap:sync": "npx cap sync android",
+    "build:soldier": "node tools/soldier/build-glb.mjs"
   },
   "devDependencies": {
     "@capacitor/android": "8.6.3",

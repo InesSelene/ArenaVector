@@ -1,7 +1,8 @@
 // Soldado procedural personalizable + animaciones en tercera persona.
 import { B } from '../engine/babylon.js';
-import { bev, mat, hasMat, mergeChildren, casts, C3 } from '../engine/Geometry.js';
+import { bev, mat, hasMat, mergeChildren, casts, addCaster, C3 } from '../engine/Geometry.js';
 import { buildWeapon } from './weapons.js';
+import { soldierModel, buildSkinned, solveArm } from './soldierModel.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
 
@@ -47,9 +48,11 @@ export function drawEmblem(g, i, s, color) {
   g.restore();
 }
 
-let TX = null, S = {};
-export function initSoldier(scene, textures) {
-  TX = textures;
+let TX = null, S = {}, LOD = 2;
+/** Nivel de detalle del modelo .glb según la calidad gráfica (0 bajo, 1 medio, 2 alto). */
+export const setSoldierLod = (n) => { LOD = n; };
+export function initSoldier(scene, textures, qname) {
+  TX = textures; LOD = { bajo: 0, medio: 1, alto: 2 }[qname] ?? 2;
   // capa interior lisa (sin textura: la de tela era un damero que se veía en los brazos de primera persona)
   S.suit = mat('sSuit', '#2b3037', { spec: 0.18, pow: 28 });
   S.dark = mat('sDark', '#363c44', { tx: TX.armor, spec: 0.45, pow: 60, bl: 0.4 });
@@ -69,7 +72,14 @@ function emblemMat(i, hex) {
   return mat(key, '#000000', { emTex: t, noLight: true });
 }
 
-export function buildSoldier(scene, lo, pid, wkey = 'rifle') {
+/** Soldado en tercera persona: modelo .glb con esqueleto si está cargado; si no, el procedural. opts: {lod, proc}. */
+export function buildSoldier(scene, lo, pid, wkey = 'rifle', opts = {}) {
+  const M = soldierModel();
+  if (M && !opts.proc) { try { return buildSoldierGlb(scene, M, lo, pid, wkey, opts); } catch (e) { console.warn('[soldado] fallo del modelo glb, uso el procedural:', e); } }
+  return buildSoldierProc(scene, lo, pid, wkey);
+}
+
+function buildSoldierProc(scene, lo, pid, wkey = 'rifle') {
   lo = sanitizeLoadout(lo);
   const root = new B.TransformNode('soldier' + pid, scene); root.scaling.setAll(0.94);
   // materiales (máx. ~7 tras fusionar): capa interior, armadura oscura, color 1, color 2, luz/ribete, visor, emblema
@@ -197,7 +207,7 @@ export function buildSoldier(scene, lo, pid, wkey = 'rifle') {
   const sold = { root, hips, torso, head, legs, phase: 0, t: Math.random() * 6, deadK: 0, crouchK: 0, lo, armsNode: null, lArm: null, weapon: null, wkey: null, reload: 0, ads: 0, kick: 0, hitK: 0, hitSide: 0, fallDir: -1, fallRoll: 0.15 };
   const cs = casts();
   for (const n of [hips, torso, head, ...legs.flatMap((l) => [l.hip, l.knee]), ...torso.getChildTransformNodes(true).filter((t) => t.name === 'j' && t !== head)]) mergeChildren(n, cs);
-  setSoldierWeapon(sold, wkey);
+  setWeaponProc(sold, wkey);
   const hb = MB.CreateCapsule('hb', { radius: 0.36, height: 1.55 }, scene); hb.parent = root; hb.position.y = 0.8;
   const hh = MB.CreateSphere('hh', { diameter: 0.36, segments: 6 }, scene); hh.parent = root; hh.position.y = 1.78;
   for (const [m, hd] of [[hb, 0], [hh, 1]]) { m.visibility = 0; m.isPickable = true; m.metadata = { pid, head: hd }; }
@@ -205,7 +215,8 @@ export function buildSoldier(scene, lo, pid, wkey = 'rifle') {
   return sold;
 }
 
-export function setSoldierWeapon(s, key) {
+export function setSoldierWeapon(s, key) { return s.glb ? setWeaponGlb(s, key) : setWeaponProc(s, key); }
+function setWeaponProc(s, key) {
   if (s.wkey === key) return;
   s.wkey = key;
   const scene = s.root.getScene();
@@ -412,5 +423,63 @@ export function animateSoldier(s, dt, st) {
   const fd = s.fallDir || -1, g = topple * topple, bounce = topple >= 1 ? Math.sin(Math.min(1, (dT - 0.67) / 0.25) * Math.PI) * 0.06 * Math.exp(-(dT - 0.67) * 4) : 0;
   s.root.rotation.x = dead ? fd * (Math.PI / 2 - 0.08) * g - fd * bounce : 0;
   s.root.rotation.z = dead ? (s.fallRoll || 0.15) * g : 0;
+  if (s.ik) solveArms(s);
 }
-export const disposeSoldier = (s) => s.root.dispose(false, false);
+export function disposeSoldier(s) {
+  s.root.dispose(false, false);
+  if (s.glb) { s.skeleton.dispose(); s.multi.dispose(); }
+}
+
+/* ---------- soldado con modelo .glb ---------- */
+function buildSoldierGlb(scene, M, lo, pid, wkey, opts) {
+  lo = sanitizeLoadout(lo);
+  const root = new B.TransformNode('soldier' + pid, scene); root.scaling.setAll(0.94);
+  const nodes = { root };
+  for (const j of M.joints) {
+    if (j.name === 'root') continue;
+    const n = new B.TransformNode(j.name, scene); n.parent = nodes[M.joints[j.parent].name]; n.position.set(j.t[0], j.t[1], j.t[2]); nodes[j.name] = n;
+  }
+  const mats = { A: teamMat(lo.c1, lo.fin), A2: teamMat(lo.c2, lo.fin), D: S.dark, Su: S.suit, G: glowMat(lo.visor), Vz: visorMat(lo.visor), E: emblemMat(lo.emblem, lo.ec) };
+  const lod = opts.lod ?? LOD;
+  const sk = buildSkinned(scene, M, lo, lod, nodes, mats, root, pid);
+  addCaster(sk.mesh);
+  const legs = [{ hip: nodes.hip_L, knee: nodes.knee_L }, { hip: nodes.hip_R, knee: nodes.knee_R }]; // legs[0] = izquierda (x negativa), como en el procedural
+  const sold = { root, hips: nodes.hips, torso: nodes.torso, head: nodes.head, legs, phase: 0, t: Math.random() * 6, deadK: 0, crouchK: 0, lo, armsNode: null, lArm: null, weapon: null, wkey: null, reload: 0, ads: 0, kick: 0, hitK: 0, hitSide: 0, fallDir: -1, fallRoll: 0.15,
+    glb: true, nodes, skeleton: sk.skeleton, multi: sk.multi, mesh: sk.mesh, lod, ik: null };
+  setWeaponGlb(sold, wkey);
+  const hb = MB.CreateCapsule('hb', { radius: 0.36, height: 1.55 }, scene); hb.parent = root; hb.position.y = 0.8;
+  const hh = MB.CreateSphere('hh', { diameter: 0.36, segments: 6 }, scene); hh.parent = root; hh.position.y = 1.78;
+  for (const [m, hd] of [[hb, 0], [hh, 1]]) { m.visibility = 0; m.isPickable = true; m.metadata = { pid, head: hd }; }
+  if (!casts()) { const b = MB.CreateDisc('blob', { radius: 0.45, tessellation: 12 }, scene); b.rotation.x = Math.PI / 2; b.parent = root; b.position.y = 0.03; b.material = mat('blobM', '#000000', { alpha: 0.35 }); b.isPickable = false; }
+  return sold;
+}
+
+// Con esqueleto el arma sigue igual; los brazos ya no se construyen: la cinemática inversa los lleva al agarre (derecha) y al guardamanos (izquierda, dentro de lArm para la recarga)
+function setWeaponGlb(s, key) {
+  if (s.wkey === key) return;
+  s.wkey = key;
+  const scene = s.root.getScene();
+  if (s.armsNode) s.armsNode.dispose();
+  const an = new B.TransformNode('arms', scene); an.parent = s.torso; s.armsNode = an;
+  const W = new V3(0.1, 0.4, 0.24), A = teamMat(s.lo.c1);
+  const wp = buildWeapon(key, s.lo.c1, an, W, A); s.weapon = wp;
+  const la = new B.TransformNode('lArm', scene); la.parent = an; la.position.set(-0.35, 0.53, 0); s.lArm = la;
+  const wrist = new V3(0, -0.03, -0.05);
+  const rT = new B.TransformNode('rT', scene); rT.parent = an; rT.position.copyFrom(W.add(wp.grip).add(wrist));
+  const lT = new B.TransformNode('lT', scene); lT.parent = la; lT.position.copyFrom(W.add(wp.fore).add(wrist).subtract(la.position));
+  an.setPivotPoint(new V3(0, 0.5, 0)); // el arma gira desde la altura de los hombros (apuntar arriba/abajo)
+  s.rStyle = RSTYLE[key] || 'mag';
+  const N = s.nodes;
+  s.ik = { rT, lT, R: { sh: N.shoulder_R, ua: N.upperarm_R, fa: N.forearm_R, hd: N.hand_R, S: new V3(0.35, 0.55, 0), side: 1 }, L: { sh: N.shoulder_L, ua: N.upperarm_L, fa: N.forearm_L, hd: N.hand_L, S: new V3(-0.35, 0.55, 0), side: -1 } };
+  solveArms(s);
+}
+
+const _tw = new B.Matrix(), _ti = new B.Matrix(), _p = new V3();
+/** Lleva las manos al agarre y al guardamanos (espacio del torso). Barato: 2 resoluciones de 2 huesos por soldado y fotograma. */
+function solveArms(s) {
+  const ik = s.ik; if (!ik) return;
+  s.torso.computeWorldMatrix(true); _tw.copyFrom(s.torso.getWorldMatrix()); _tw.invertToRef(_ti);
+  s.armsNode.computeWorldMatrix(true); s.lArm.computeWorldMatrix(true); ik.rT.computeWorldMatrix(true); ik.lT.computeWorldMatrix(true);
+  V3.TransformCoordinatesToRef(ik.rT.absolutePosition, _ti, _p); solveArm(ik.R, ik.R.S, _p, 1);
+  V3.TransformCoordinatesToRef(ik.lT.absolutePosition, _ti, _p); solveArm(ik.L, ik.L.S, _p, -1);
+}
