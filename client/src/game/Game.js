@@ -78,14 +78,14 @@ export class Game {
     document.documentElement.style.setProperty('--bs', String((s.btnScale ?? 100) / 100));
     document.body.classList.toggle('fireleft', !!s.fireLeft);
     this.baseFov = this.fitFov(s.fov);
-    if (!this._fovRs) { this._fovRs = true; addEventListener('resize', () => setTimeout(() => { this.baseFov = this.fitFov(this.settings.fov); }, 50)); }
+    this.renderer.onFit = () => { this.baseFov = this.fitFov(this.settings.fov); };
   }
   /**
    * Campo de visión vertical efectivo. El ajuste es vertical, pero en pantallas muy anchas (móvil 20:9) daba ~115° en
    * horizontal: los bordes se estiraban y al girar el mapa parecía doblarse. Se limita el horizontal a ajuste + 24° (máx. 110°).
    */
   fitFov(deg) {
-    const v = (deg * Math.PI) / 180, a = Math.max(1, innerWidth / Math.max(1, innerHeight)), hMax = (Math.min(110, deg + 24) * Math.PI) / 180;
+    const c = this.renderer.canvas, v = (deg * Math.PI) / 180, a = Math.max(1, (c.clientWidth || innerWidth) / Math.max(1, c.clientHeight || innerHeight)), hMax = (Math.min(110, deg + 24) * Math.PI) / 180;
     return Math.min(v, 2 * Math.atan(Math.tan(hMax / 2) / a));
   }
 
@@ -633,7 +633,7 @@ export class Game {
     const dead = !!mine && mine.dead;
     this.deadT = dead ? Math.min(1, (this.deadT || 0) + dt * 2) : 0;
     this.cam.position.set(this.me.c.position.x, this.me.c.position.y + EYE - this.deadT * 1.2 - this.crouchT * 0.55, this.me.c.position.z);
-    const sk = this.shake * this.shake * 0.05; this.cam.rotation.set(this.pitch - this.rcP - this.recoil * 0.012 * (1 - this.ads * 0.4) + (sk ? (Math.random() - 0.5) * sk : 0), this.yaw + this.rcY + (sk ? (Math.random() - 0.5) * sk : 0), this.deadT * 0.5 + (sk ? (Math.random() - 0.5) * sk * 1.5 : 0));
+    const sk = this.shake * this.shake * 0.05; this.cam.rotation.set(this.pitch - this.rcP - this.recoil * 0.012 * (1 - this.ads * 0.4) + (sk ? (Math.random() - 0.5) * sk : 0), this.yaw + this.rcY + (sk ? (Math.random() - 0.5) * sk : 0), this.deadT * 0.5); // nunca se inclina el horizonte estando vivo
     // temporizadores
     this.fireT = Math.max(-0.06, this.fireT - dt); this.meleeT -= dt; this.burstT = Math.max(-0.06, this.burstT - dt);
     if (!W.heat || s.h > 0) { /* el calor se gestiona abajo */ }
