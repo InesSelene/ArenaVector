@@ -318,8 +318,6 @@ class Game {
   int uiN_ = 0;
   float menuT_ = 0;
   Screen lastScr_ = Screen::Playing;      // transiciones de pantalla (fundido del velo y deslizamiento del contenido)
-  Ambience menuAmb_;                      // ambiente fijo de día para el fondo del menú (la web no oscurece el mapa del menú)
-  std::string menuAmbMap_;
   float scrT0_ = -10, pressT_ = -10;
   int pressId_ = -1, menuSel_ = 0;
   float lastDrawT_ = 0;

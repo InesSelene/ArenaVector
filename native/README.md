@@ -104,6 +104,13 @@ Límites conocidos: no se sincronizan las armas del suelo (`pk`/`drop`/`pick`/`g
 - **Menu**: camara y escena de `camFor('main')` (`Game::menuCamera`), soldado en `ENV.showcase` (`MapData::showcase`), velo e indicaciones de `#ui::before`, texto vertical (`ui::textUp`), fundido/deslizamiento de pantalla (`ui::setAlpha/setOffset`) y barra de seleccion animada. Personalizar usa la misma camara con las vistas de `customize.js`.
 - Referencias web: `tools/webref2.mjs` (Playwright + Vite). Comparativas y diferencias: ver `igual2/diferencias.md` en la carpeta de salida.
 
+## Hecho (N8, parte 1: huecos visuales)
+
+- **Texturas y relieve**: `data/textures/*.png` ahora son de 512 px (como Medio/Alto de la web; +~100 KB en el APK, los PNG comprimen bien). Media/Alta las usan tal cual y generan el mapa de normales al cargar con el algoritmo de `Textures.js` (luminancia envolvente + diferencias centrales, intensidades por textura), así que los mapas de relieve no pesan nada en el APK. Baja reduce a 256 al cargar y no tiene relieve. El shader del mapa calcula el marco tangente por derivadas (nivel 0,7 como Babylon) y recalcula hemisférica, sol y especular con la normal perturbada. Cambiar la calidad en caliente recarga las texturas.
+- **Sombras**: el mapa de sombras dinámico (soldados) se repinta cada 2 fotogramas en Alta y cada 3 en Media (`shadowEvery` de la web); los intermedios reutilizan el anterior. Media también tiene sombra de soldados (1024). Los soldados reciben sombra del mapa y de los demás (y la propia). El mapa estático (el sol y la geometría no se mueven) se dibuja una sola vez: repintarlo cada 2-3 fotogramas no cambiaría nada y costaría mucho en gama baja.
+- **Resplandor** también en Media (a 1/8 de resolución y un solo desenfoque; Alta a 1/4 y dos). Baja no lo lleva.
+- **Menú y Personalizar** usan el ambiente real (ciclo día/noche, clima y partículas, visión nocturna verde de noche), el mismo `amb_` que la partida, en vez de un día despejado fijo.
+
 ## Siguientes pasos
 
 - Sombras de objetos dinamicos, sonido, sincronizar armas del suelo y ambiente en red.

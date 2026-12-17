@@ -620,10 +620,7 @@ void Game::render(const InputState& in) {
   cam.fovY = fov_;
   if (showcase) { cam.yaw = player_.yaw; cam.pitch = 0; cam.eye.y = player_.pos.y + params_.eye; }
   if (sceneOrbit()) menuCamera(cam);
-  if (sceneOrbit()) {
-    if (menuAmbMap_ != map_.id) { menuAmb_.init(map_, 0.0f, 1u); menuAmb_.forceWeather("clear"); menuAmb_.update(0.0f); menuAmbMap_ = map_.id; }
-    renderer_.setLook(menuAmb_.look());
-  } else renderer_.setLook(amb_.look());
+  renderer_.setLook(amb_.look());  // menús y Personalizar usan el ambiente real (día/noche/clima) como la web: ya no es siempre de día
   const bool shop = screen_ == Screen::Armory && shop_.gpu >= 0;
   renderer_.setMapVisible(!shop);
   if (shop) {
@@ -690,7 +687,7 @@ void Game::render(const InputState& in) {
   if (showcase) drawPreview3D(cam);
   drawGrenades(cam.eye, fwd);
   fx_.draw(renderer_, cam.eye);
-  if (!sceneOrbit()) weather_.draw(renderer_, cam.eye, time_, amb_.fx(), amb_.fxIntensity(), Weather::countFor(renderer_.quality()));
+  weather_.draw(renderer_, cam.eye, time_, amb_.fx(), amb_.fxIntensity(), Weather::countFor(renderer_.quality()));
   renderer_.flushWorld();
 
   if (screen_ != Screen::Playing) { drawUi(); renderer_.endFrame(); return; }

@@ -37,10 +37,10 @@ function setup() {
   if (boot) return boot;
   const renderer = new Renderer(document.getElementById('c'), { quality: 'bajo' });
   initGeometry(renderer.scene, renderer.shadows, false);
-  // texturas de 256 px (se exportan a data/textures/); Math.random sembrado para que la exportación sea reproducible
+  // texturas de 512 px como Medio/Alto de la web (se exportan a data/textures/; el nativo las reduce a 256 en Baja y genera el mapa de normales al cargar); Math.random sembrado para que la exportación sea reproducible
   const rnd0 = Math.random; let seed = 12345;
   Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const TX = createTextures(renderer.scene, { size: 256, bump: false });
+  const TX = createTextures(renderer.scene, { size: 512, bump: false });
   Math.random = rnd0;
   return (boot = { renderer, TX });
 }
