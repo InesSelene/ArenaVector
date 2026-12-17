@@ -38,9 +38,9 @@ void Game::layoutMulti() {
       break;
     case 1: {
       std::snprintf(lbl[0], sizeof lbl[0], "BOTS: %d", nHostBots_);
-      add(cx - 150 * k, H * 0.60f, 90 * k, bh, "-", BotsDown);
-      add(cx, H * 0.60f, 190 * k, bh, lbl[0], 0);
-      add(cx + 150 * k, H * 0.60f, 90 * k, bh, "+", BotsUp);
+      add(cx - 150 * k, H * 0.69f, 90 * k, bh, "-", BotsDown);
+      add(cx, H * 0.69f, 190 * k, bh, lbl[0], 0);
+      add(cx + 150 * k, H * 0.69f, 90 * k, bh, "+", BotsUp);
       add(cx - 215 * k, H - 90 * k, 400 * k, bh, "EMPEZAR", Start, true);
       add(cx + 215 * k, H - 90 * k, 400 * k, bh, "CANCELAR", kBack);
       break;
@@ -120,14 +120,14 @@ void Game::drawMulti() {
       line(H * 0.28f, 2.4f, b, 0.9f, 0.9f, 0.6f);
       std::snprintf(b, sizeof b, "MAPA: %s   JUGADORES: %d/8", nMap_.c_str(), netPlayers());
       line(H * 0.33f, 2.4f, b, 0.75f, 0.85f, 0.95f);
-      float y = H * 0.39f;
+      float y = H * 0.40f;
       hudText(r, cx - 160 * k, y, 2.4f * k, set_.name.c_str(), 0.5f, 0.9f, 1.0f, 1.0f);
-      hudText(r, cx + 60 * k, y, 2.0f * k, "(TU)", 0.6f, 0.7f, 0.8f, 1.0f);
-      y += 28 * k;
+      hudText(r, cx + 60 * k, y, 2.0f * k, "(ANFITRION)", 0.6f, 0.7f, 0.8f, 1.0f);
+      y += 26 * k;
       for (const Bot& bo : bots_) {
         if (bo.gone || !bo.remote) continue;
         hudText(r, cx - 160 * k, y, 2.4f * k, bo.nameBuf, 0.92f, 0.92f, 0.92f, 1.0f);
-        y += 28 * k;
+        y += 26 * k;
       }
       std::snprintf(b, sizeof b, "+ %d BOTS", nHostBots_);
       hudText(r, cx - 160 * k, y, 2.2f * k, b, 0.6f, 0.7f, 0.8f, 1.0f);

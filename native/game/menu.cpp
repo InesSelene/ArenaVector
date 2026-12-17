@@ -200,7 +200,7 @@ void Game::drawUi() {
   r.hudRect(0, H - 5 * k, W, 5 * k, 0.2f, 0.85f, 1.0f, 0.9f);
   if (showcase) drawCustom();
   if (screen_ == Screen::Multi) drawMulti();
-  else if (screen_ == Screen::Menu && nErrT_ > 0 && !nErr_.empty()) hudTextCentered(r, cx, H * 0.30f, 2.6f * k, nErr_.c_str(), 1.0f, 0.55f, 0.35f, 1.0f);
+  else if (screen_ == Screen::Menu && nErrT_ > 0 && !nErr_.empty()) hudTextCentered(r, cx, H - 60 * k, 2.6f * k, nErr_.c_str(), 1.0f, 0.55f, 0.35f, 1.0f);
   const char* title = "ARENA VECTOR";
   const char* sub = nullptr;
   switch (screen_) {

@@ -219,7 +219,7 @@ void Game::drawCustom() {
   hudTextCentered(r, cx, 26 * k, 5.0f * k, screen_ == Screen::Customize ? "PERSONALIZAR" : "ARMERO", 0.3f, 0.9f, 1.0f, 1.0f);
   const float rx = W - m - rW;
   if (screen_ == Screen::Customize) {
-    hudText(r, rx, top - 4 * k, 2.6f * k, kCatNames[custCat_], 0.7f, 0.9f, 1.0f, 1.0f);
+    if (custCat_ != 7) hudText(r, rx, top - 4 * k, 2.6f * k, kCatNames[custCat_], 0.7f, 0.9f, 1.0f, 1.0f);
     if (custCat_ == 7) {
       const float s = 56 * k, g = 8 * k;
       hudText(r, rx, top - 4 * k, 2.6f * k, "COLOR PRIMARIO", 0.7f, 0.9f, 1.0f, 1.0f);

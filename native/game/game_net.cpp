@@ -202,7 +202,7 @@ void Game::netUpdate(float dt) {
     json j;
     while (nrole_ == NetRole::Client && ncli_.next(j)) netClientMsg(j);
     if (nrole_ == NetRole::Client && ncli_.state() == net::LanClient::Closed) {
-      nErr_ = nStarted_ ? "EL ANFITRION TERMINO LA PARTIDA" : "NO SE PUDO CONECTAR CON LA SALA";
+      nErr_ = nStarted_ ? "EL ANFITRION TERMINO LA PARTIDA" : (nRoom_.empty() ? "NO SE PUDO CONECTAR CON LA SALA" : "EL ANFITRION CERRO LA SALA");
       nErrT_ = 6;
       netLeave();
       screen_ = Screen::Menu; nMulti_ = 0;
