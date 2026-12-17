@@ -122,4 +122,26 @@ window.AVEXPORT.stats = function (key, cfg) {
   return { meshes: meshes.length, tris: Math.round(tris), calls };
 };
 
+/** Arma como .glb: mallas fusionadas por material + nodos con nombre (muzzle, grip, fore, mag, charge, optic_eye) en coordenadas del arma. */
+window.AVEXPORT.weaponGlb = async function (key, cfg) {
+  const { renderer } = setup(), { scene } = renderer, g = mountWeapon(key, cfg);
+  const mk = (name, pos, parent) => { const n = new B.TransformNode(name, scene); n.parent = parent || g; n.position.copyFrom(pos); return n; };
+  g.muzzle.name = 'muzzle';
+  mk('grip', g.grip); mk('fore', g.fore); mk('charge', g.charge);
+  mk('optic_eye', new B.Vector3(0, g.optic.eye[0], g.optic.eye[1]));
+  if (g.magNode) g.magNode.name = 'mag';
+  if (g.bolt) g.bolt.name = 'bolt';
+  if (g.slide) g.slide.name = 'slide';
+  const keep = new Set();
+  for (const m of g.getChildMeshes(false)) {
+    if (!m.getTotalVertices || m.getTotalVertices() === 0 || m.name === 'keep' || !m.material) continue;
+    const mt = m.material; mt.diffuseTexture = null; mt.specularTexture = null; mt.bumpTexture = null; mt.emissiveTexture = null;
+    m.name = 'mesh_' + mt.name; m.isVisible = true; keep.add(m);
+  }
+  g.name = key;
+  const out = await B.GLTF2Export.GLBAsync(scene, 'w', { shouldExportNode: (n) => n === g || (n instanceof B.AbstractMesh ? keep.has(n) : n.getClassName() === 'TransformNode' && n.isDescendantOf(g)), exportUnusedUVs: false });
+  const file = Object.keys(out.files).find((k) => k.endsWith('.glb'));
+  const buf = new Uint8Array(await out.files[file].arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
 window.AVEXPORT_READY = true;
