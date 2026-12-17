@@ -231,11 +231,13 @@ void Game::fireShot() {
   float accA[kMaxActors] = {};
   bool headA[kMaxActors] = {};
   lastShot_[kPlayerId] = time_;
+  shotEndN_ = 0;
   for (int p = 0; p < d.pellets; ++p) {
     const Vec3 dd = wpn_.jitter(dir, sp);
     const RayResult h = castRay(o, dd, d.range, kPlayerId);
     const float dist = h.kind == RayResult::None ? std::min(d.range, 120.0f) : h.dist;
     const Vec3 end = o + dd * dist;
+    if (shotEndN_ < 8) shotEnd_[shotEndN_++] = end;
     fx_.tracer(muzzle_, end, col, width, life);
     if (h.kind == RayResult::World) fx_.impact(end, h.normal, col, beam ? 2 : (p < 3 ? 5 : 2), !beam && p < 3);
     else if (h.kind == RayResult::Actor && h.actor >= 0 && h.actor < kMaxActors) {
@@ -254,15 +256,28 @@ void Game::fireShot() {
     if (accA[a] > 0) {
       hitT_ = 0.13f; hitHead_ = headA[a];
       fx_.damageNumber({actorPos(a).x, actorPos(a).y + 1.9f, actorPos(a).z}, accA[a], headA[a]);
-      damageActor(a, accA[a], kPlayerId, headA[a], player_.pos, d.name.c_str());
+      damageActor(a, accA[a], kPlayerId, headA[a], player_.pos, d.name.c_str());  // en un cliente de red no hace nada: el anfitrión decide con el mensaje shot
     }
+  if (nrole_ != NetRole::Off && nStarted_) {
+    netFx(kPlayerId, d, muzzle_, shotEnd_, shotEndN_);
+    if (nrole_ == NetRole::Client) netSendShot(&d, accA, headA, false);
+  }
 }
 
 void Game::spawnProjectile(const Vec3& o, const Vec3& dir) {
-  const WeaponDef& d = *wpn_.cur().def;
+  spawnProjectileImpl(kPlayerId, o, dir, wpn_.cur().def);
+  if (nrole_ == NetRole::Off || !nStarted_) return;
+  auto r = [](float x) { return std::round(x * 100.0f) / 100.0f; };
+  const Vec3 v = dir * wpn_.cur().def->projSpeed;
+  using nlohmann::json;
+  netSendAll(json{{"t", "proj"}, {"id", std::string("r") + std::to_string((int)(time_ * 100))}, {"by", myNid_}, {"o", json::array({r(o.x), r(o.y), r(-o.z)})}, {"v", json::array({r(v.x), r(v.y), r(-v.z)})}});
+}
+
+void Game::spawnProjectileImpl(int owner, const Vec3& o, const Vec3& dir, const WeaponDef* def) {
+  if (!def) return;
   for (auto& p : proj_) {
     if (p.on) continue;
-    p.on = true; p.def = &d; p.pos = o + dir * 0.8f; p.vel = dir * d.projSpeed; p.life = d.projLife;
+    p.on = true; p.def = def; p.pos = o + dir * 0.8f; p.vel = dir * def->projSpeed; p.life = def->projLife; p.owner = owner;
     return;
   }
 }
@@ -285,7 +300,7 @@ void Game::explode(const Projectile& p, const Vec3& c) {
     }
     damageDummy(i, d.dmg * std::max(0.15f, 1.0f - dist / R), false);
   }
-  for (int a = 1; a < actorCount(); ++a) {
+  for (int a = p.owner == kPlayerId ? 1 : 0; a < actorCount(); ++a) {  // el jugador solo recibe aquí el daño de cohetes ajenos
     if (!actorAlive(a)) continue;
     const Vec3 ap = actorPos(a), tp{ap.x, ap.y + 1.0f, ap.z};
     const float dist = length(tp - c);
@@ -297,11 +312,10 @@ void Game::explode(const Projectile& p, const Vec3& c) {
       if (world_.raycast(c, dir, dist, wd, wn)) continue;
     }
     const float dmg = d.dmg * std::max(0.15f, 1.0f - dist / R);
-    hitT_ = 0.13f; hitHead_ = false;
-    fx_.damageNumber({ap.x, ap.y + 1.9f, ap.z}, dmg, false);
-    damageActor(a, dmg, kPlayerId, false, c, d.name.c_str());
+    if (p.owner == kPlayerId) { hitT_ = 0.13f; hitHead_ = false; fx_.damageNumber({ap.x, ap.y + 1.9f, ap.z}, dmg, false); }
+    damageActor(a, dmg, p.owner, false, c, d.name.c_str());
   }
-  {  // autodaño al jugador (el empuje de abajo es el salto con cohete)
+  if (p.owner == kPlayerId) {  // autodaño al jugador (el empuje de abajo es el salto con cohete)
     const Vec3 tp{player_.pos.x, player_.pos.y + 1.0f, player_.pos.z};
     const float dist = length(tp - c);
     if (dist < R && !pv_.dead) damageActor(kPlayerId, d.dmg * std::max(0.15f, 1.0f - dist / R), kPlayerId, false, c, d.name.c_str());
@@ -326,7 +340,7 @@ void Game::updateProjectiles(float dt) {
     p.life -= dt;
     if (L > 1e-6f) {
       const Vec3 dir = step * (1.0f / L);
-      const RayResult h = castRay(p.pos, dir, L + 0.15f, kPlayerId);
+      const RayResult h = castRay(p.pos, dir, L + 0.15f, p.owner);
       if (h.kind != RayResult::None) { p.on = false; explode(p, p.pos + dir * h.dist); continue; }
     }
     p.pos += step;
@@ -408,8 +422,15 @@ void Game::stepFixed(InputState& in, bool first) {
   cp.speed *= (1.0f - crouchK_ * 0.45f) * (1.0f - wpn_.ads() * 0.25f) * (wpn_.cur().def ? wpn_.cur().def->moveK : 1.0f);  // agachado -45 %, apuntar -25 %, accesorios
   controllerStep(player_, cp, world_, kStep, dead ? 0.0f : in.moveY, dead ? 0.0f : in.moveX, !dead && in.jump && crouchK_ < 0.5f);
   applyPads(player_);
-  if (map_.killY > -1e8f && player_.pos.y < map_.killY && !dead) damageActor(kPlayerId, 999.0f, kPlayerId, false, player_.pos, "lava");  // la lava mata
-  if (player_.pos.y < params_.fallLimit) { if (!dead) damageActor(kPlayerId, 999.0f, kPlayerId, false, player_.pos, "vacio"); else respawn(spawnIndex_ + 1); }
+  nFallCd_ = std::max(0.0f, nFallCd_ - kStep);
+  const bool lava = map_.killY > -1e8f && player_.pos.y < map_.killY, abyss = player_.pos.y < params_.fallLimit;
+  if (nrole_ == NetRole::Client) {  // el anfitrión decide: se le avisa de la caída (una vez por segundo)
+    if ((lava || abyss) && !dead && nFallCd_ <= 0) { nFallCd_ = 1.0f; ncli_.send(nlohmann::json{{"t", "fall"}}); }
+    if (abyss && dead) respawn(spawnIndex_ + 1);
+  } else {
+    if (lava && !dead) damageActor(kPlayerId, 999.0f, kPlayerId, false, player_.pos, "lava");  // la lava mata
+    if (abyss) { if (!dead) damageActor(kPlayerId, 999.0f, kPlayerId, false, player_.pos, "vacio"); else respawn(spawnIndex_ + 1); }
+  }
   WeaponInput wi;
   if (!dead) {
     wi.fire = in.fire && throwT_ <= 0 && meleeT_ <= 0; wi.firePressed = first && in.firePress; wi.ads = in.ads;
@@ -443,9 +464,17 @@ void Game::stepFixed(InputState& in, bool first) {
     if (m.dead && (m.respawnT -= kStep) <= 0) { m.dead = false; m.hp = m.maxHp; }
   }
   // vida, escudo, bots y bajas
-  pv_.tick(time_, kStep);
+  if (nrole_ != NetRole::Client) pv_.tick(time_, kStep);  // en un cliente la vida llega por la red
   stepBots(kStep);
-  if (dead) { deadT_ += kStep; if (time_ >= pv_.respawnAt) respawnActor(kPlayerId); }
+  if (dead) { deadT_ += kStep; if (time_ >= pv_.respawnAt && nrole_ != NetRole::Client) respawnActor(kPlayerId); }
+  if (nrole_ == NetRole::Host && nStarted_ && !roundOver_) {  // límite de tiempo de la partida (web: 600 s)
+    roundT_ -= kStep;
+    if (roundT_ <= 0) {
+      int best = 0;
+      for (int i = 1; i < actorCount(); ++i) if (vitalsOf(i).kills > vitalsOf(best).kills && !bots_[(size_t)(i - 1)].gone) best = i;
+      pendingWinner_ = best;
+    }
+  }
   hurtFlash_ = std::max(0.0f, hurtFlash_ - kStep);
   for (auto& h : hitInd_) h.t = std::max(0.0f, h.t - kStep);
   for (auto& f : feed_) f.t = std::max(0.0f, f.t - kStep);
@@ -459,16 +488,33 @@ void Game::stepFixed(InputState& in, bool first) {
 
 void Game::doMelee() {
   const RayResult r = castRay(eye(), aimDir(), 2.4f, kPlayerId);
-  if (r.kind == RayResult::Actor) { hitT_ = 0.13f; hitHead_ = false; damageActor(r.actor, kMeleeDamage, kPlayerId, false, player_.pos, "golpe"); }
+  if (r.kind == RayResult::Actor) {
+    hitT_ = 0.13f; hitHead_ = false;
+    if (nrole_ == NetRole::Client) { float a[kMaxActors] = {}; bool h[kMaxActors] = {}; a[r.actor] = kMeleeDamage; netSendShot(nullptr, a, h, true); }
+    else damageActor(r.actor, kMeleeDamage, kPlayerId, false, player_.pos, "golpe");
+  }
   else if (r.kind == RayResult::Dummy) { hitT_ = 0.13f; hitHead_ = false; damageDummy(r.dummy, kMeleeDamage, false); }
+}
+
+void Game::simIdle(float dt) {  // en red la partida sigue corriendo con el menú de pausa o los resultados abiertos (el jugador quieto)
+  acc_ += dt > 0.1f ? 0.1f : dt;
+  idle_ = InputState{};
+  int guard = 0;
+  while (acc_ >= kStep && guard++ < 6) {
+    stepFixed(idle_, false);
+    if (pendingWinner_ >= 0) { const int w = pendingWinner_; pendingWinner_ = -1; endMatch(w); }
+    acc_ -= kStep;
+  }
 }
 
 void Game::update(float dt, InputState& in) {
   if (dt > 1e-4f) fps_ += (1.0f / dt - fps_) * 0.05f;
+  netUpdate(dt);
   if (screen_ != Screen::Playing) {  // menús: la simulación está en pausa; el fondo es la escena congelada con la cámara girando despacio
     menuT_ += dt;
     amb_.update(dt > 0.1f ? 0.1f : dt);
-    time_ += dt > 0.1f ? 0.1f : dt;
+    const bool live = nrole_ != NetRole::Off && nStarted_ && (screen_ == Screen::Paused || screen_ == Screen::Results || (screen_ == Screen::Settings && settingsBack_ == Screen::Paused));
+    if (live) simIdle(dt); else time_ += dt > 0.1f ? 0.1f : dt;
     if (screen_ == Screen::Menu || screen_ == Screen::Maps || screen_ == Screen::Settings || screen_ == Screen::Customize || screen_ == Screen::Armory) player_.yaw += dt * 0.12f;
     layoutUi();
     if (in.backPress) { if (!handleBack()) quit_ = true; }
@@ -552,7 +598,7 @@ void Game::render(const InputState& in) {
   rebuildBotModels();
   for (size_t bi = 0; bi < bots_.size() && !showcase; ++bi) {
     const Bot& b = bots_[bi];
-    if (b.vit.dead && !(soldierOk_ && rigs_[bi].deadT < 2.4f)) continue;
+    if (b.gone || (b.vit.dead && !(soldierOk_ && rigs_[bi].deadT < 2.4f))) continue;
     const Vec3 dv = b.ps.pos - cam.eye;
     if (dot(dv, dv) > 110.0f * 110.0f || dot(dv, fwd) < -3.0f) continue;
     drawBot(b, (int)bi);
@@ -633,8 +679,12 @@ void Game::render(const InputState& in) {
     hs.ind[i].ang = std::atan2(rgt, fwdc); hs.ind[i].a = h.t / 1.6f * 1.4f;
   }
   for (int i = 0; i < 4; ++i) { hs.feed[i] = feed_[i].text; hs.feedA[i] = feed_[i].t > 0 ? feed_[i].t : 0; }
-  hs.nScores = std::min(8, actorCount());
-  for (int i = 0; i < hs.nScores; ++i) { hs.scoreName[i] = actorName(i); hs.scoreKills[i] = i == 0 ? pv_.kills : bots_[(size_t)(i - 1)].vit.kills; hs.scoreMe[i] = i == 0; }
+  hs.nScores = 0;
+  for (int i = 0; i < actorCount() && hs.nScores < 8; ++i) {
+    if (i > 0 && bots_[(size_t)(i - 1)].gone) continue;
+    const int n = hs.nScores++;
+    hs.scoreName[n] = actorName(i); hs.scoreKills[n] = vitalsOf(i).kills; hs.scoreMe[n] = i == 0;
+  }
   if (bots_.empty()) hs.nScores = 0;
   drawHud(renderer_, hs, in);
   // etiquetas 3D proyectadas: nombres de las armas cercanas, vida de muñecos y números de daño
@@ -661,7 +711,7 @@ void Game::render(const InputState& in) {
     renderer_.hudRect(sx - w * 0.5f, sy, w * (m.hp / m.maxHp), 6 * k, 0.9f, 0.25f, 0.2f, 0.95f);
   }
   for (const Bot& b : bots_) {  // nombre y barra de vida de los bots a la vista
-    if (b.vit.dead) continue;
+    if (b.vit.dead || b.gone) continue;
     const Vec3 top{b.ps.pos.x, b.ps.pos.y + 1.95f, b.ps.pos.z};
     const float d = length(top - cam.eye);
     if (d > 45.0f || d < 1.0f || !los(cam.eye, top)) continue;
@@ -681,6 +731,12 @@ void Game::render(const InputState& in) {
     char b[16];
     std::snprintf(b, sizeof b, "%d", (int)std::lround(n.value));
     hudTextCentered(renderer_, sx, sy, (n.head ? 3.0f : 2.4f) * k, b, 1.0f, n.head ? 0.85f : 1.0f, n.head ? 0.2f : 1.0f, clampf((0.9f - n.t) * 3.0f, 0, 1));
+  }
+  if (nrole_ != NetRole::Off && nStarted_) {  // reloj de la partida (arriba, centro)
+    const int t = (int)std::max(0.0f, roundT_);
+    char b[16];
+    std::snprintf(b, sizeof b, "%d:%02d", t / 60, t % 60);
+    hudTextCentered(renderer_, (float)renderer_.width() * 0.5f, 12 * k + in.insets.t, 2.6f * k, b, 0.9f, 0.95f, 1.0f, 0.9f);
   }
   renderer_.endFrame();
 }

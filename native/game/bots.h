@@ -35,6 +35,13 @@ struct Bot {
   Vitals vit;
   WeaponState wpn;
   bool crouch = false, remote = false;  // remote: jugador de red (sin IA; su estado llega por la red)
+  bool gone = false;             // hueco libre (el jugador de red salió): ni se dibuja ni cuenta
+  char nid[12] = "";             // id de red del protocolo LAN ("h", "p1", "bot0"...)
+  int conn = -1;                 // anfitrión: conexión TCP del jugador remoto (-1 = bot propio)
+  Vec3 tp;                       // destino recibido por la red (se suaviza hacia él)
+  float tyaw = 0, tpitch = 0;
+  bool tvalid = false, tair = false;
+  char wk[12] = "";              // clave del arma que lleva (red)
   State st = Patrol;
   // --- navegación ---
   int path[kPath] = {};

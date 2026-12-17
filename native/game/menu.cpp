@@ -27,6 +27,12 @@ void Game::initSettings(const std::string& prefFile, const Settings& defaults) {
   prefFile_ = prefFile;
   if (!prefFile.empty()) loadSettings(prefFile, set_);
   clampSettings(set_);
+  if (set_.name == "Soldado") {  // nombre propio para distinguirse en la red (se guarda: no cambia entre partidas)
+    char b[16];
+    std::snprintf(b, sizeof b, "Soldado%02d", (int)(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() % 90) + 10);
+    set_.name = b;
+    if (!prefFile.empty()) saveSettings(prefFile, set_);
+  }
   applySettings(false);
 }
 
@@ -42,33 +48,54 @@ bool Game::handleBack() {
     case Screen::Paused: screen_ = Screen::Playing; return true;
     case Screen::Settings: screen_ = settingsBack_; applySettings(true); return true;
     case Screen::Maps: screen_ = Screen::Menu; return true;
-    case Screen::Results: screen_ = Screen::Menu; return true;
-    case Screen::Customize: case Screen::Armory: case Screen::Multi: screen_ = Screen::Menu; return true;
+    case Screen::Results: netLeave(); screen_ = Screen::Menu; return true;
+    case Screen::Customize: case Screen::Armory: screen_ = Screen::Menu; return true;
+    case Screen::Multi:
+      if (nMulti_ != 0) { netLeave(); netSearch(false); nMulti_ = 0; return true; }  // de una subpantalla a la principal de Multijugador
+      screen_ = Screen::Menu;
+      return true;
     case Screen::Menu: return false;
   }
   return false;
 }
 
 bool Game::startMatch() {
+  netLeave();
   std::string id = set_.map;
   if (id == "random") {  // al azar según el reloj, distinto del mapa actual
     const long long t = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     int k = (int)(t % 4);
     if (id = kMaps[k].id, id == map_.id) id = kMaps[(k + 1) % 4].id;
   }
+  return startMatchOn(id);
+}
+
+/// Carga el mapa `id` (y lo sube a la GPU si cambió) sin empezar a jugar.
+bool Game::loadMapFor(const std::string& id) {
   const bool change = id != map_.id;
   std::string err;
   if (!loadData(id, err)) { std::fprintf(stderr, "[arena] no se pudo cargar %s: %s\n", id.c_str(), err.c_str()); return false; }
   if (change && glReady_) renderer_.uploadMap(scene_, map_);
-  pendingWinner_ = -1;
+  pendingWinner_ = -1; roundOver_ = false;
+  return true;
+}
+
+bool Game::startMatchOn(const std::string& id) {
+  if (!loadMapFor(id)) return false;
   screen_ = Screen::Playing;
   return true;
 }
 
 void Game::endMatch(int winner) {
   resWinner_ = winner;
-  resN_ = std::min(kMaxActors, actorCount());
-  for (int i = 0; i < resN_; ++i) { res_[i].name = actorName(i); res_[i].kills = vitalsOf(i).kills; res_[i].deaths = vitalsOf(i).deaths; res_[i].me = i == 0; }
+  resN_ = 0;
+  for (int i = 0; i < actorCount() && resN_ < kMaxActors; ++i) {
+    if (i > 0 && bots_[(size_t)(i - 1)].gone) continue;
+    ResultRow& q = res_[resN_++];
+    q.name = actorName(i); q.kills = vitalsOf(i).kills; q.deaths = vitalsOf(i).deaths; q.me = i == 0;
+  }
+  roundOver_ = true; nEndT_ = 8.0f;
+  netEnded(winner);
   std::stable_sort(res_, res_ + resN_, [](const ResultRow& a, const ResultRow& b) { return a.kills != b.kills ? a.kills > b.kills : a.deaths < b.deaths; });
   screen_ = Screen::Results;
 }
@@ -81,6 +108,7 @@ void Game::debugScores() {
 
 void Game::layoutUi() {
   if (screen_ == Screen::Customize || screen_ == Screen::Armory) { layoutCustom(); return; }
+  if (screen_ == Screen::Multi) { layoutMulti(); return; }
   const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = std::max(1.0f, H / 720.0f);
   uiN_ = 0;
   auto add = [&](float cx, float cy, float w, float h, const char* label, int id, bool sel = false) {
@@ -130,6 +158,7 @@ void Game::layoutUi() {
       add(cx, y0 - 40 * k + gap * 2.2f, bw, bh, "SALIR AL MENU", ToMenu);
       break;
     case Screen::Results:
+      if (netActive()) { add(cx, H - 90 * k, 400 * k, bh, "SALIR", ToMenu); break; }   // en red la ronda nueva empieza sola
       add(cx - 215 * k, H - 90 * k, 400 * k, bh, "REVANCHA", Again, true);
       add(cx + 215 * k, H - 90 * k, 400 * k, bh, "MENU", ToMenu);
       break;
@@ -138,7 +167,7 @@ void Game::layoutUi() {
 }
 
 void Game::uiAction(int id) {
-  if (customAction(id)) return;
+  if (customAction(id) || multiAction(id)) return;
   switch (id) {
     case OpenCustom: screen_ = Screen::Customize; break;
     case OpenArmory: screen_ = Screen::Armory; break;
@@ -153,7 +182,7 @@ void Game::uiAction(int id) {
     case Fps60: set_.fpsCap = 60; applySettings(true); break;
     case FpsMax: set_.fpsCap = 0; applySettings(true); break;
     case Resume: screen_ = Screen::Playing; break;
-    case ToMenu: screen_ = Screen::Menu; break;
+    case ToMenu: netLeave(); screen_ = Screen::Menu; break;
     default:
       if (id >= MapBase && id < MapBase + 4) { set_.map = kMaps[id - MapBase].id; applySettings(true); screen_ = Screen::Menu; }
       else if (id == MapRandom) { set_.map = "random"; applySettings(true); screen_ = Screen::Menu; }
@@ -170,6 +199,8 @@ void Game::drawUi() {
   r.hudRect(0, 0, W, 5 * k, 0.2f, 0.85f, 1.0f, 0.9f);
   r.hudRect(0, H - 5 * k, W, 5 * k, 0.2f, 0.85f, 1.0f, 0.9f);
   if (showcase) drawCustom();
+  if (screen_ == Screen::Multi) drawMulti();
+  else if (screen_ == Screen::Menu && nErrT_ > 0 && !nErr_.empty()) hudTextCentered(r, cx, H * 0.30f, 2.6f * k, nErr_.c_str(), 1.0f, 0.55f, 0.35f, 1.0f);
   const char* title = "ARENA VECTOR";
   const char* sub = nullptr;
   switch (screen_) {
@@ -178,6 +209,7 @@ void Game::drawUi() {
     case Screen::Paused: title = "PAUSA"; break;
     case Screen::Menu: sub = "TODOS CONTRA TODOS  -  15 BAJAS PARA GANAR"; break;
     case Screen::Results: title = resWinner_ == 0 ? "VICTORIA" : "FIN DE PARTIDA"; break;
+    case Screen::Multi: title = "MULTIJUGADOR"; break;
     default: break;
   }
   const float ty = screen_ == Screen::Menu ? H * 0.17f : H * 0.12f;
@@ -187,6 +219,11 @@ void Game::drawUi() {
     hudTextCentered(r, cx, ty, 9.0f * k, title, 0.3f * pulse, 0.9f * pulse, 1.0f * pulse, 1.0f);
   } else {
     hudTextCentered(r, cx, ty, 6.0f * k, title, results && resWinner_ == 0 ? 0.4f : 0.3f, results && resWinner_ == 0 ? 1.0f : 0.9f, results && resWinner_ == 0 ? 0.5f : 1.0f, 1.0f);
+  }
+  if (screen_ == Screen::Results && netActive() && nStarted_) {
+    char b[40];
+    std::snprintf(b, sizeof b, "NUEVA RONDA EN %d", (int)std::ceil(std::max(0.0f, nEndT_)));
+    hudTextCentered(r, cx, H - 150 * k, 2.6f * k, b, 0.75f, 0.85f, 0.95f, 0.9f);
   }
   if (sub && !showcase) hudTextCentered(r, cx, ty + 90 * k, 2.4f * k, sub, 0.75f, 0.85f, 0.95f, 0.85f);
   if (results) {

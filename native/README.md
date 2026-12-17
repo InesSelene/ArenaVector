@@ -8,7 +8,8 @@ Motor propio en C++20 para Android de gama baja (2 GB de RAM, armeabi-v7a **y** 
 - `game/`: carga `weapons.json` y el mapa (por defecto Kepler), aparece en `SPAWNS[0]`, caminar/mirar/saltar, mira central.
 - `platform/pc/`: SDL2 (ventana, teclado y ratón, `--shot`).
 - `platform/android/`: NativeActivity (EGL GLES3, táctil: joystick izquierdo, arrastrar a la derecha para mirar, botón de salto; ciclo de vida pausa/reanudar/ventana destruida).
-- `tests/`: prueba de datos (ctest).
+- `net/`: red Wi-Fi (sockets POSIX, protocolo de `plugins/lan`).
+- `tests/`: pruebas (ctest).
 
 Calidad: Baja/Media/Alta = escala de render 0.6/0.8/1.0 (FBO reducido + blit). Android arranca en Baja; en PC F1/F2/F3 o `--quality`.
 
@@ -77,8 +78,17 @@ Capturas PC nuevas: `--menu --maps --settings --pause --results`, `--play` (salt
 - Menú: JUGAR, **PERSONALIZAR**, **ARMERO**, MULTIJUGADOR, AJUSTES, MAPA. PERSONALIZAR: soldado que gira en el centro, categorías a la izquierda (casco, pecho, hombro izq./der., rodillas, mochila, emblema, colores), opciones o muestras de color a la derecha, ALEATORIO / RESTABLECER / LISTO. ARMERO: lista de armas, el arma gira en el centro, ranuras y opciones a la derecha y barras de estadísticas (verde sube, rojo baja respecto a fábrica). Todo se guarda en `ajustes.txt` (`lo=` y `arm=` en JSON). Capturas: `--custom CAT` y `--armory ARMA RANURA`. Prueba: `personalizacion_armero`.
 - Límites conocidos: el emblema se elige y se guarda (y viaja por la red) pero no se pinta en el modelo; el acabado (mate/satinado/metálico) tampoco cambia el sombreado; los accesorios afectan a las estadísticas y a la mira (zoom/telescopio) pero el modelo 3D del arma sigue siendo el de fábrica (no hay piezas de accesorio sueltas en los `.glb`).
 
+## Hecho (N5d: multijugador por Wi-Fi)
+
+`net/lan.*` (biblioteca `arena_net`, sockets POSIX no bloqueantes, sin hilos: todo avanza con `poll()` desde `Game::update`) habla el protocolo de `plugins/lan`: TCP 27961 con mensajes JSON de una línea (máx. 64 KB, hasta 7 clientes, `TCP_NODELAY`, `MSG_NOSIGNAL`) y baliza UDP 27962 cada segundo (`{"game":"arenavector","v":1,"name","players","max","port"}`) a 255.255.255.255 y a la difusión de cada interfaz. `LanHost` (acepta, lee, envía, baliza), `LanClient` (conexión no bloqueante con 6 s de espera) y `LanDiscovery` (lista de salas vistas en los últimos 3,5 s).
+
+`game/game_net.cpp` es la capa de juego, con los mismos mensajes que `Game.js`: `hello`/`welcome`/`full`/`join`/`leave`/`begin`, `st` (20 Hz: posición en coordenadas de Babylon, yaw/cabeceo con el signo de la web, `a` aire, `c` agachado, `w` arma), `ps` (10 Hz: vida, escudo, muerto, bajas, muertes, tiempo), `shot`/`fx` (trazadoras), `kill`, `spawn`, `end` (15 bajas o 600 s), `reset` (a los 8 s), `dmg`, `gr`, `proj`, `loadout`, `fall`. El anfitrión (id `h`) es la autoridad: simula sus bots (`bot0`...), valida los impactos que declara cada cliente (tope `dmg*head*pellets*1,2`, x1,35 por accesorios; golpe 50 y a menos de 4,5 m), lleva vida/escudo/bajas/reaparición y reparte el estado. Los clientes (`p1`, `p2`...) predicen su propio movimiento y disparo y no aplican daño: los demás combatientes son entradas de `bots_` con `remote = true` (sin IA; posición suavizada hacia lo recibido, 14/s, como la web). Hasta 8 combatientes entre jugadores y bots. Menú **MULTIJUGADOR** (`game/menu_net.cpp`): CREAR PARTIDA (sala con IP y puerto, bots +/-, EMPEZAR), BUSCAR EN MI WI-FI (lista por baliza) y UNIRSE POR IP (teclado numérico en pantalla, recuerda la última IP). Durante la partida la pausa y los resultados no paran la simulación; tras los resultados la ronda siguiente empieza sola. PC: `--host N [--autobegin]`, `--join IP[:puerto]`, `--multi 0|1|3|4 [--ip texto]`, `--net-wait MS`.
+
+Android: permisos `INTERNET`, `ACCESS_WIFI_STATE` y `CHANGE_WIFI_MULTICAST_STATE` en el manifiesto; mientras se buscan salas se mantiene un `WifiManager.MulticastLock` (JNI, `multicastLock` en `platform/android/main.cpp`, enganchado con `Game::setMulticastHook`). Prueba `red_lan`: sockets (hello/welcome, baliza y descubrimiento, línea de más de 64 KB) y dos `Game` en el mismo proceso por 127.0.0.1 (unión, bot del anfitrión visible en el cliente, posiciones sincronizadas en los dos sentidos, baja por disparo del cliente validada por el anfitrión, `ps`, reaparición con `spawn` y salida del cliente). También probado con dos procesos `arena_pc` (`--host 2 --autobegin` y `--join 127.0.0.1`).
+
+Límites conocidos: no se sincronizan las armas del suelo (`pk`/`drop`/`pick`/`got`: cada jugador recoge las suyas y en red no se sueltan armas al morir), ni el ambiente (`amb`), ni `boom`/`reload`/`ads` (el cliente simula cohetes y granadas para verlos, pero solo el anfitrión reparte daño). No se ha probado con el APK web real (el formato de los mensajes sale de leer `plugins/lan` y `Game.js`); el bloqueo multicast y el reloj de Android solo están comprobados con cabeceras de pega.
+
 ## Siguientes pasos
 
-- Limite de tiempo de partida (600 s en la web), sombras de objetos dinamicos, sonido.
-- **N4 LAN**: protocolo compatible con `plugins/lan` (TCP 27961, JSON por líneas, baliza UDP 27962) para jugar nativo↔web en la red local.
-- **N5 internet nativo↔nativo**: STUN + MQTT para el emparejamiento.
+- Sombras de objetos dinamicos, sonido, sincronizar armas del suelo y ambiente en red.
+- **N5 internet nativo↔nativo**: STUN + MQTT para el emparejamiento (fuera de esta pasada; hoy solo Wi-Fi/LAN).

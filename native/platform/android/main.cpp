@@ -204,6 +204,57 @@ bool queryInsets(android_app* app, Insets& out) {
   return ok;
 }
 
+/// Bloqueo multicast del Wi-Fi (WifiManager.createMulticastLock): sin él muchos móviles descartan las difusiones UDP (la baliza de las salas)
+/// con la pantalla apagada o en ahorro de energía. Se activa solo mientras se buscan partidas (gancho de Game::netSearch).
+void multicastLock(bool on) {
+  static jobject lock = nullptr;  // referencia global: vive entre llamadas
+  android_app* app = g.app;
+  if (!app) return;
+  JavaVM* vm = app->activity->vm;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
+    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+    attached = true;
+  }
+  if (env) {
+    if (on && !lock) {
+      jobject act = app->activity->clazz;
+      jclass ac = env->GetObjectClass(act);
+      jmethodID getCtx = env->GetMethodID(ac, "getApplicationContext", "()Landroid/content/Context;");
+      jmethodID getSvc = env->GetMethodID(ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+      jobject ctx = getCtx ? env->CallObjectMethod(act, getCtx) : nullptr;
+      jstring wifiName = env->NewStringUTF("wifi");
+      jobject wm = (ctx && getSvc && !env->ExceptionCheck()) ? env->CallObjectMethod(ctx, getSvc, wifiName) : nullptr;
+      if (env->ExceptionCheck()) env->ExceptionClear();
+      if (wm) {
+        jclass wc = env->GetObjectClass(wm);
+        jmethodID mk = env->GetMethodID(wc, "createMulticastLock", "(Ljava/lang/String;)Landroid/net/wifi/WifiManager$MulticastLock;");
+        jstring tag = env->NewStringUTF("arenavector-lan");
+        jobject l = mk ? env->CallObjectMethod(wm, mk, tag) : nullptr;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (l) {
+          jclass lc = env->GetObjectClass(l);
+          jmethodID setRef = env->GetMethodID(lc, "setReferenceCounted", "(Z)V"), acq = env->GetMethodID(lc, "acquire", "()V");
+          if (setRef) env->CallVoidMethod(l, setRef, (jboolean)JNI_FALSE);
+          if (acq) env->CallVoidMethod(l, acq);
+          if (env->ExceptionCheck()) env->ExceptionClear();
+          lock = env->NewGlobalRef(l);
+        }
+      }
+    } else if (!on && lock) {
+      jclass lc = env->GetObjectClass(lock);
+      jmethodID rel = env->GetMethodID(lc, "release", "()V");
+      if (rel) env->CallVoidMethod(lock, rel);
+      if (env->ExceptionCheck()) env->ExceptionClear();
+      env->DeleteGlobalRef(lock);
+      lock = nullptr;
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
+  if (attached) vm->DetachCurrentThread();
+}
+
 /// Pide dibujar bajo la muesca (layoutInDisplayCutoutMode = SHORT_EDGES / ALWAYS) para ocupar toda la pantalla; el HUD respeta los márgenes seguros.
 void allowCutout(android_app* app) {
   JavaVM* vm = app->activity->vm;
@@ -442,6 +493,7 @@ void android_main(android_app* app) {
     std::string pref;
     if (app->activity->internalDataPath) pref = std::string(app->activity->internalDataPath) + "/ajustes.txt";
     g.game.initSettings(pref, def);
+    g.game.setMulticastHook(multicastLock);
     g.game.setScreen(Game::Screen::Menu);
   }
 

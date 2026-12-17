@@ -27,7 +27,7 @@ using namespace av;
 static void usage() {
   std::fprintf(stderr,
                "Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH]\n"
-               "             [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I] [--bots N] [--dummies] [--lookbot] [--time 0..1] [--weather rain|snow|ash|fog|clear]]\n");
+               "             [--host N] [--join IP[:puerto]] [--multi 0|1|3|4] [--net-wait MS] [--autobegin] [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I] [--bots N] [--dummies] [--lookbot] [--time 0..1] [--weather rain|snow|ash|fog|clear]]\n");
 }
 
 int main(int argc, char** argv) {
@@ -44,6 +44,9 @@ int main(int argc, char** argv) {
   int customCat = 0, armorySlot = 0;
   std::string armoryWeapon;
   int grenadeFrame = -1;
+  int multiPage = -1, hostBots = -1, netWait = 0;
+  bool autoBegin = false;
+  std::string joinArg, ipArg;
   bool lineup = false;
   float yawArg = 0, pitchArg = 0;
   bool haveYaw = false, havePitch = false;
@@ -78,6 +81,12 @@ int main(int argc, char** argv) {
     else if (a == "--results") screenArg = "results";
     else if (a == "--custom") { screenArg = "custom"; customCat = std::atoi(next()); }       // PERSONALIZAR (categoría 0..7)
     else if (a == "--armory") { screenArg = "armory"; armoryWeapon = next(); armorySlot = std::atoi(next()); }  // ARMERO (arma, ranura 0..5)
+    else if (a == "--multi") multiPage = std::atoi(next());             // pantalla MULTIJUGADOR (página 0 principal, 1 sala, 3 búsqueda, 4 IP)
+    else if (a == "--host") hostBots = std::atoi(next());               // abre una sala con N bots propios
+    else if (a == "--join") joinArg = next();                           // se une a IP[:puerto]
+    else if (a == "--ip") ipArg = next();                               // texto de la IP en la página 4
+    else if (a == "--autobegin") autoBegin = true;                      // el anfitrión empieza al entrar el primer cliente
+    else if (a == "--net-wait") netWait = std::atoi(next());            // ms de espera por fotograma (las capturas van más rápido que la red)
     else if (a == "--grenade") grenadeFrame = std::atoi(next());       // pulsa GRANADA en ese fotograma
     else if (a == "--lineup") lineup = true;                           // en el último fotograma, los bots posan en fila delante de la cámara
     else if (a == "--play") playArg = true;                              // sin menú: directo a la partida
@@ -131,6 +140,15 @@ int main(int argc, char** argv) {
     game.placeAt(p, haveYaw ? yawArg : game.player().yaw / kDeg, havePitch ? pitchArg : game.player().pitch / kDeg);
   }
 
+  if (hostBots >= 0 && !game.netHost(hostBots, err)) { std::fprintf(stderr, "No se pudo abrir la sala: %s\n", err.c_str()); return 1; }
+  if (!joinArg.empty()) {
+    std::string ip = joinArg;
+    int port = net::kTcpPort;
+    const size_t c = ip.find(':');
+    if (c != std::string::npos) { port = std::atoi(ip.c_str() + c + 1); ip.resize(c); }
+    if (!game.netJoin(ip, port, err)) { std::fprintf(stderr, "No se pudo conectar: %s\n", err.c_str()); return 1; }
+  }
+  if (multiPage >= 0) game.openMulti(multiPage, ipArg);
   if (!screenArg.empty()) {  // capturas de menús
     if (screenArg == "results") game.debugScores();
     else if (screenArg == "custom") game.openCustomize(customCat);
@@ -214,6 +232,8 @@ int main(int argc, char** argv) {
     Uint64 now = SDL_GetPerformanceCounter();
     float dt = (float)((double)(now - last) / (double)SDL_GetPerformanceFrequency());
     last = now;
+    if (autoBegin && game.netRole() == Game::NetRole::Host && !game.netStarted() && game.netPlayers() > 1 + (hostBots > 0 ? hostBots : 0)) game.netBegin();
+    if (netWait > 0) SDL_Delay((Uint32)netWait);
     game.update(shot ? 1.0f / 60.0f : dt, in);  // en captura el tiempo es simulado: resultado determinista
     game.render(in);
     if (game.wantsQuit()) running = false;

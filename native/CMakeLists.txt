@@ -46,6 +46,11 @@ add_library(arena_core STATIC
 target_include_directories(arena_core PUBLIC engine ${cgltf_SOURCE_DIR})
 target_link_libraries(arena_core PUBLIC nlohmann_json::nlohmann_json)
 
+# --- Red Wi-Fi (sockets POSIX, protocolo de plugins/lan): sin OpenGL ni SDL ---
+add_library(arena_net STATIC net/lan.cpp)
+target_include_directories(arena_net PUBLIC net)
+target_link_libraries(arena_net PUBLIC nlohmann_json::nlohmann_json)
+
 # --- Render (GLES 3.0 / GL 3.3 core) ---
 add_library(arena_render STATIC engine/renderer.cpp)
 target_link_libraries(arena_render PUBLIC arena_core)
@@ -61,10 +66,10 @@ if(ANDROID)
 endif()
 
 # --- Juego (independiente de la plataforma) ---
-add_library(arena_game STATIC game/game.cpp game/game_bots.cpp game/game_grenade.cpp game/soldier_rig.cpp game/settings.cpp game/menu.cpp game/menu_custom.cpp game/attachments.cpp game/loadout.cpp game/nav.cpp game/viewmodel.cpp game/fx.cpp game/hud.cpp game/touch_layout.cpp game/ambience.cpp game/weather.cpp)
+add_library(arena_game STATIC game/game.cpp game/game_bots.cpp game/game_grenade.cpp game/soldier_rig.cpp game/settings.cpp game/menu.cpp game/menu_custom.cpp game/game_net.cpp game/menu_net.cpp game/attachments.cpp game/loadout.cpp game/nav.cpp game/viewmodel.cpp game/fx.cpp game/hud.cpp game/touch_layout.cpp game/ambience.cpp game/weather.cpp)
 target_include_directories(arena_game PUBLIC game)
 target_include_directories(arena_game SYSTEM PRIVATE ${stb_SOURCE_DIR})
-target_link_libraries(arena_game PUBLIC arena_render)
+target_link_libraries(arena_game PUBLIC arena_render arena_net)
 
 if(ANDROID)
   # NativeActivity: libarenavector.so (lib_name del manifiesto)
@@ -103,5 +108,9 @@ else()
     target_compile_definitions(arena_custom_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
     target_link_libraries(arena_custom_tests PRIVATE arena_game)
     add_test(NAME personalizacion_armero COMMAND arena_custom_tests)
+    add_executable(arena_net_tests tests/test_net.cpp)
+    target_compile_definitions(arena_net_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
+    target_link_libraries(arena_net_tests PRIVATE arena_game)
+    add_test(NAME red_lan COMMAND arena_net_tests)
   endif()
 endif()

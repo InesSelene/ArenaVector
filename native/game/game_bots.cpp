@@ -55,18 +55,24 @@ void Game::applyPads(PlayerState& s) {
 /* ---------- alta de bots y reaparición ---------- */
 
 void Game::setupBots() {
-  bots_.clear();
+  // los jugadores de red ya conectados se conservan (sin los huecos libres); los bots propios se crean de nuevo
+  int keep = 0;
+  for (size_t i = 0; i < bots_.size(); ++i) if (bots_[i].remote && !bots_[i].gone && keep++ != (int)i) { bots_[(size_t)keep - 1] = bots_[i]; bots_[(size_t)keep - 1].name = bots_[(size_t)keep - 1].nameBuf; }
+  bots_.resize((size_t)keep);
+  for (Bot& b : bots_) if (b.remote) b.name = b.nameBuf;
   bots_.reserve(kMaxBots);
   for (float& t : lastShot_) t = -99.0f;
   pv_ = Vitals{};
   if (useDummies_) return;
-  for (int i = 0; i < botCount_ && i < kMaxBots; ++i) {
+  const int own = std::min(botCount_, kMaxBots - keep);
+  for (int i = 0; i < own; ++i) {
     Bot b;
     b.name = kBotNames[i];
     b.color = kBotColors[i];
     b.lo = cdata_.loaded ? randomLoadout(cdata_, brng_) : Loadout{};  // atuendo aleatorio
     b.color = rgbOf(b.lo.c1);
     b.wpn.rng.s ^= 0x9e3779b9u * (uint32_t)(i + 1);
+    std::snprintf(b.nid, sizeof b.nid, "bot%d", i);
     bots_.push_back(std::move(b));
   }
   for (int i = 0; i < (int)bots_.size(); ++i) respawnActor(i + 1);
@@ -95,10 +101,19 @@ void Game::respawnActor(int id) {
     grenades_ = 2; throwT_ = 0;
     wpn_.init(pw_);
     deadT_ = 0;
+    netSpawned(id);
     return;
   }
   Bot& b = bots_[(size_t)(id - 1)];
   const Vec3 s = map_.spawns[(size_t)si];
+  if (b.remote) {  // jugador de red: el anfitrión elige el punto y se lo comunica
+    b.ps = PlayerState{};
+    b.ps.pos = {s.x, s.y + 0.05f, s.z};
+    b.tp = b.ps.pos; b.tvalid = true; b.tyaw = b.ps.yaw = yawOf(-s.x, -s.z); b.tpitch = 0;
+    b.vit.reset(); b.st = Bot::Patrol; b.wpn.init(weapons_); b.crouch = false;
+    netSpawned(id);
+    return;
+  }
   b.ps = PlayerState{};
   b.ps.pos = {s.x, s.y + 0.05f, s.z};
   b.ps.yaw = yawOf(-s.x, -s.z);
@@ -110,12 +125,14 @@ void Game::respawnActor(int id) {
   b.st = Bot::Patrol; b.plen = 0; b.pi = 0; b.goal = -1; b.tid = -1; b.hasLast = b.hasThreat = false; b.gk = 0;
   b.react = 0; b.pauseT = b.pulseT = 0; b.coverCd = 0; b.think = 0.2f;
   b.grens = 2; b.grenCd = 6.0f + rr(0, 8.0f);
+  netSpawned(id);
 }
 
 /* ---------- daño y bajas ---------- */
 
 void Game::damageActor(int victim, float amt, int attacker, bool head, const Vec3& from, const char* weapon) {
   if (victim < 0 || victim >= actorCount()) return;
+  if (nrole_ == NetRole::Client || roundOver_) return;  // en un cliente decide el anfitrión; terminada la ronda ya no hay daño
   Vitals& v = vitalsOf(victim);
   if (v.dead || !(amt > 0)) return;
   const bool self = victim == attacker;
@@ -130,7 +147,8 @@ void Game::damageActor(int victim, float amt, int attacker, bool head, const Vec
   } else {
     Bot& b = bots_[(size_t)(victim - 1)];
     b.flash = 0.12f;
-    if (!self) botAlert(b, from);
+    if (!self && !b.remote) botAlert(b, from);
+    if (b.remote && b.conn >= 0 && !self) nhost_.send(b.conn, nlohmann::json{{"t", "dmg"}, {"f", nlohmann::json::array({std::round(from.x * 10.0f) / 10.0f, std::round(-from.z * 10.0f) / 10.0f})}});
   }
   if (killed) killActor(victim, attacker, head, weapon);
 }
@@ -138,7 +156,7 @@ void Game::damageActor(int victim, float amt, int attacker, bool head, const Vec
 void Game::killActor(int victim, int attacker, bool head, const char* weapon) {
   if (attacker >= 0 && attacker < actorCount() && attacker != victim) {
     vitalsOf(attacker).kills++;
-    if (!useDummies_ && vitalsOf(attacker).kills >= kKillLimit && screen_ == Screen::Playing) pendingWinner_ = attacker;
+    if (!useDummies_ && vitalsOf(attacker).kills >= kKillLimit && (screen_ == Screen::Playing || nrole_ == NetRole::Host)) pendingWinner_ = attacker;
   }
   char b[48];
   if (attacker >= 0 && attacker != victim && attacker < actorCount()) std::snprintf(b, sizeof b, "%s > %s%s", actorName(attacker), actorName(victim), head ? " *" : "");
@@ -147,12 +165,13 @@ void Game::killActor(int victim, int attacker, bool head, const char* weapon) {
   if (attacker == kPlayerId && victim != kPlayerId) { killT_ = 0.45f; hitHead_ = head; }
   if (victim == kPlayerId) {
     deadT_ = 0;
-    spawnDropAt(wpn_.cur(), player_.pos);
+    if (!netActive()) spawnDropAt(wpn_.cur(), player_.pos);  // en red las armas del suelo no se sincronizan: no se sueltan
   } else {
     Bot& bt = bots_[(size_t)(victim - 1)];
     bt.st = Bot::Dead; bt.plen = 0; bt.tid = -1;
-    spawnDropAt(bt.wpn.cur(), bt.ps.pos);
+    if (!netActive()) spawnDropAt(bt.wpn.cur(), bt.ps.pos);
   }
+  netOnKill(victim, attacker, head, weapon);
 }
 
 /* ---------- navegación del bot ---------- */
@@ -366,11 +385,14 @@ void Game::botShoot(Bot& b, int id) {
   float acc[kMaxActors] = {};
   bool hd[kMaxActors] = {};
   const Vec3 col = def.rgb();
+  Vec3 ends[8];
+  int nEnds = 0;
   for (int p = 0; p < def.pellets; ++p) {
     const Vec3 d = b.wpn.jitter(base, sp);
     const RayResult h = castRay(eye, d, def.range, id);
     const float dist = h.kind == RayResult::None ? std::min(def.range, 120.0f) : h.dist;
     const Vec3 end = eye + d * dist;
+    if (nEnds < 8) ends[nEnds++] = end;
     fx_.tracer(eye + d * 0.7f + Vec3{0, -0.25f, 0}, end, col, def.pellets > 1 ? 0.016f : 0.025f, 0.07f);
     if (h.kind == RayResult::World) fx_.impact(end, h.normal, col, 2, p < 3);
     else if (h.kind == RayResult::Actor && h.actor >= 0 && h.actor < kMaxActors) {
@@ -382,6 +404,7 @@ void Game::botShoot(Bot& b, int id) {
   for (int o = 0; o < actorCount() && o < kMaxActors; ++o) if (acc[o] > 0) damageActor(o, acc[o], id, hd[o], b.ps.pos, def.name.c_str());
   lastShot_[id] = time_;
   b.muzzle = 0.06f;
+  if (nrole_ == NetRole::Host && nStarted_) netFx(id, def, eye + base * 0.7f + Vec3{0, -0.25f, 0}, ends, nEnds);
 }
 
 /* ---------- IA ---------- */
@@ -393,6 +416,8 @@ void Game::stepBots(float dt) {
     b.vit.tick(time_, dt);
     b.flash = std::max(0.0f, b.flash - dt);
     b.muzzle = std::max(0.0f, b.muzzle - dt);
+    if (b.gone) continue;
+    if (b.remote) { stepRemote(b, id, dt); continue; }
     if (b.vit.dead) {
       b.st = Bot::Dead;
       b.ps.vel.x *= 0.8f; b.ps.vel.z *= 0.8f;
