@@ -310,7 +310,10 @@ class Game {
   void layoutMulti();    // menu_net.cpp
   void drawMulti();
   bool multiAction(int id);
-  struct UiBtn { float x = 0, y = 0, w = 0, h = 0; const char* label = ""; int id = 0; bool sel = false; bool swatch = false; unsigned rgb = 0; };
+ public:
+  enum UiKind { KBtn = 0, KRow, KTab, KChip, KSwatch, KWeapon, KOpt, KText, KGhost };
+  struct UiBtn { float x = 0, y = 0, w = 0, h = 0; const char* label = ""; int id = 0; bool sel = false; bool swatch = false; unsigned rgb = 0; int kind = KBtn; const char* sub = ""; const char* icon = ""; };
+ private:
   UiBtn ui_[48];
   int uiN_ = 0;
   float menuT_ = 0;
@@ -328,6 +331,7 @@ class Game {
   void applySettings(bool save);
   // --- modelos .glb (armas y soldado) ---
   std::vector<WeaponModel> wmods_;
+  WeaponModel shop_;  // taller del Armero (data/ui/workshop.glb)
   SoldierModel soldier_;
   bool soldierOk_ = false;
   SoldierRig rigs_[kMaxBots];

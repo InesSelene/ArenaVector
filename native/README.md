@@ -88,6 +88,16 @@ Android: permisos `INTERNET`, `ACCESS_WIFI_STATE` y `CHANGE_WIFI_MULTICAST_STATE
 
 Límites conocidos: no se sincronizan las armas del suelo (`pk`/`drop`/`pick`/`got`: cada jugador recoge las suyas y en red no se sueltan armas al morir), ni el ambiente (`amb`), ni `boom`/`reload`/`ads` (el cliente simula cohetes y granadas para verlos, pero solo el anfitrión reparte daño). No se ha probado con el APK web real (el formato de los mensajes sale de leer `plugins/lan` y `Game.js`); el bloqueo multicast y el reloj de Android solo están comprobados con cabeceras de pega.
 
+## Hecho (N6: aspecto igual a la web)
+
+- **Texto**: Chakra Petch (OFL, `tools/fonts/`) horneada en un atlas SDF (`data/ui/fonts.png/json`, 5 estilos, acentos del español, kerning) con `tools/fontbake` (`cmake --build build-native --target fontbake`). El HUD lo dibuja con `fwidth` y espaciado de letras como el CSS.
+- **Kit de interfaz** `engine/ui.h/.cpp` (`av::ui`): texto, paneles redondeados/cortados, degradados, bordes, resplandores, discos, anillos, iconos y recorte, todo en el lote único del HUD; colores de `style.css`/`armory.css`.
+- **HUD** (`game/hud.cpp`): panel de arma, radar con enemigos, escudo+salud, tiempo/marcador, botones y joystick con chevrones; medidas del DOM de `hud.js` con `s = alto/400`.
+- **Armero**: taller de `armoryScene.js` exportado a `data/ui/workshop.glb` (8 materiales; colores fijados en `menu_custom.cpp`), siluetas `w_<arma>` en `icons.png`, estadísticas con deltas y descripciones de `attachments.json`.
+- **Menús** (principal, mapa, ajustes, pausa, resultados, multijugador, personalizar) con filas, pestañas y cajas como `menu.js`/`customize.js`.
+- `NODE_PATH=/opt/node22/lib/node_modules npm run export:data` regenera iconos, siluetas y taller. Comparativas web/nativo: `python3 tools/sidebyside.py web.png nativo.png salida.png`; referencias web con `tools/webref.mjs`.
+- Peso añadido a los assets: fuentes ~415 KB, taller ~500 KB, iconos +16 KB (el APK los comprime).
+
 ## Siguientes pasos
 
 - Sombras de objetos dinamicos, sonido, sincronizar armas del suelo y ambiente en red.

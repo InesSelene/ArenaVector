@@ -44,6 +44,8 @@ class Renderer {
   void uploadMap(const GltfScene& scene, const MapData& map);
   /// Ambiente actual (se puede llamar en cada fotograma; solo cambia uniformes).
   void setLook(const Look& l) { look_ = l; }
+  /// false: beginFrame no dibuja el mapa ni el cielo (pantalla del Armero: solo taller y objetos).
+  void setMapVisible(bool v) { mapVisible_ = v; }
   /// Sombras: Baja = apagadas, Media 1024, Alta 2048 (mapa estático, se dibuja una vez por cambio de calidad).
   static int shadowSizeOf(Quality q) { return q == Quality::Baja ? 0 : (q == Quality::Media ? 1024 : 2048); }
   float timeSeconds = 0;  // reloj para el pulso de la lava
@@ -97,6 +99,7 @@ class Renderer {
   void readPixels(std::vector<uint8_t>& rgba) const;
 
  private:
+  bool mapVisible_ = true;
   struct Batch { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool idx32 = false; int material = 0; };
   /// Material listo para dibujar (tabla `mats` del JSON o, si falta, el del .glb).
   struct RMat { Vec3 base, emit; float alpha = 1, u = 1, v = 1; bool unlit = false, blend = false, doubleSided = false; int tex = -1; float pulse[3] = {0, 0, 0}; };

@@ -32,6 +32,8 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
     WeaponModel wm; std::string e2;
     if (loadWeaponModel(d.key, wm, e2)) wmods_.push_back(std::move(wm)); else std::printf("[arena] aviso: %s\n", e2.c_str());
   }
+  if (shop_.v.empty()) { std::string e2; if (!loadGlbModel("ui/workshop.glb", "workshop", shop_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str());
+    else { const size_t n = shop_.idx.size(); shop_.idx.reserve(n * 2); for (size_t i = 0; i + 2 < n; i += 3) { shop_.idx.push_back(shop_.idx[i]); shop_.idx.push_back(shop_.idx[i + 2]); shop_.idx.push_back(shop_.idx[i + 1]); } } }  // doble cara: la sala y la mesa se ven desde cualquier lado
   if (!soldierOk_) { std::string e2; soldierOk_ = loadSoldierModel(soldier_, e2); if (!soldierOk_) std::printf("[arena] aviso: %s\n", e2.c_str()); }
   setupObjects();
   setAmbience(ambPhase_, ambWeather_);
@@ -100,6 +102,7 @@ const WeaponModel* Game::wmodel(const WeaponDef* d) const {
 
 void Game::uploadModels() {
   for (WeaponModel& w : wmods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
+  if (!shop_.v.empty()) shop_.gpu = renderer_.createModel(shop_.v.data(), (int)shop_.v.size(), shop_.idx.data(), (int)shop_.idx.size());
   if (soldierOk_) {
     soldier_.gpu = renderer_.createModel(soldier_.v.data(), (int)soldier_.v.size(), nullptr, 0);
     for (int i = 0; i < kMaxBots; ++i) botGpu_[i] = soldier_.gpu >= 0 ? renderer_.cloneModel(soldier_.gpu) : -1;
@@ -580,10 +583,30 @@ void Game::render(const InputState& in) {
   CameraView cam;
   cam.eye = eye();
   cam.yaw = player_.yaw + wpn_.viewYaw(); cam.pitch = player_.pitch + wpn_.viewPitch();
-  const bool showcase = screen_ == Screen::Customize || screen_ == Screen::Armory;
+  const bool showcase = screen_ == Screen::Customize || screen_ == Screen::Armory || screen_ == Screen::Menu;
   if (showcase) { cam.yaw = player_.yaw; cam.pitch = 0; cam.eye.y = player_.pos.y + params_.eye; }
   cam.fovY = fov_;
   renderer_.setLook(amb_.look());
+  const bool shop = screen_ == Screen::Armory && shop_.gpu >= 0;
+  renderer_.setMapVisible(!shop);
+  if (shop) {
+    // cámara y luz del taller (armory.js: ArcRotate alpha -90°, beta 0,85, fov 0,55; arma centrada en el hueco entre lista y tarjeta)
+    const float W = (float)renderer_.width(), H = (float)renderer_.height(), a = H / 400.0f, beta = 0.85f;
+    cam.fovY = 0.55f;
+    const float hf = 2.0f * std::atan(std::tan(cam.fovY * 0.5f) * (W / H));
+    const float L = 215 * a, R = 282 * a, free = std::max(160.0f, W - L - R - 20), need = 2.2f;
+    const float D = clampf(need / (2.0f * std::tan(hf * 0.5f) * (free / W)), 3.0f, 16.0f);
+    const float wpp = 2.0f * D * std::tan(hf * 0.5f) / W, dx = (L + (W - R)) / 2.0f - W / 2.0f;
+    const Vec3 T{-dx * wpp, 0.1f, -0.1f};
+    cam.eye = T + Vec3{0, D * std::cos(beta), D * std::sin(beta)};
+    cam.yaw = 0; cam.pitch = -(1.5708f - beta);
+    Look lk = amb_.look();
+    lk.env.clear = {0.03f, 0.05f, 0.075f};
+    lk.env.hemiSky = {0.5f, 0.55f, 0.7f}; lk.env.hemiGround = {0.28f, 0.28f, 0.34f};
+    lk.env.sunDir = normalize(Vec3{-0.3f, -1.0f, -0.35f}); lk.env.sunColor = {0.75f, 0.7f, 0.6f};
+    lk.env.density = 0; lk.emitTint = {1, 1, 1};
+    renderer_.setLook(lk);
+  }
   renderer_.timeSeconds = time_;
   renderer_.beginFrame(cam);
   const Vec3 fwd = forwardFromAngles(cam.yaw, cam.pitch);

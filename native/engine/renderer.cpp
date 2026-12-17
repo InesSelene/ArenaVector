@@ -659,13 +659,12 @@ void Renderer::beginFrame(const CameraView& cam) {
   if (!shadowSize_) {  // sin sombras: whiteTex_ no tiene comparación; el shader no la usa (uShCfg.x = 0)
   }
   glActiveTexture(GL_TEXTURE0);
-  drawBatches(false);
-  drawSky(cam, aspect);
+  if (mapVisible_) { drawBatches(false); drawSky(cam, aspect); }
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   glDepthMask(GL_FALSE);
   glUseProgram(progScene_);
-  drawBatches(true);
+  if (mapVisible_) drawBatches(true);
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
 }

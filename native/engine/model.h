@@ -26,6 +26,7 @@ struct WeaponModel {
   Vec3 muzzle, grip, fore, charge, eye; // puntos con nombre (espacio del arma, +z = cañón); eye = ojo de la mira (optic_eye)
   Vec3 magRest;                         // posición de reposo del cargador
   bool hasMag = false, hasBolt = false, hasSlide = false;
+  Vec3 bmin, bmax;                      // caja envolvente (espacio del modelo)
   int gpu = -1;                         // identificador en el Renderer
 };
 
@@ -48,6 +49,8 @@ struct SoldierModel {
 
 /// Carga data/weapons/<key>.glb.
 bool loadWeaponModel(const std::string& key, WeaponModel& out, std::string& err);
+/// Carga un .glb estático cualquiera (data/<rel>) con la misma convención que las armas (taller del Armero: data/ui/workshop.glb).
+bool loadGlbModel(const std::string& rel, const std::string& key, WeaponModel& out, std::string& err);
 /// Carga data/soldier.glb (esqueleto de 16 huesos, piezas por variante y LOD 0..1).
 bool loadSoldierModel(SoldierModel& out, std::string& err);
 

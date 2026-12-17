@@ -6,6 +6,7 @@
 
 #include "game.h"
 #include "hud.h"
+#include "ui.h"
 
 namespace av {
 
@@ -21,11 +22,14 @@ void Game::openMulti(int page, const std::string& ip) {
 }
 
 void Game::layoutMulti() {
-  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = std::max(1.0f, H / 720.0f), cx = W * 0.5f;
+  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = H / 720.0f, cx = W * 0.5f;
   uiN_ = 0;
   auto add = [&](float x, float y, float w, float h, const char* label, int id, bool sel = false) {
     if (uiN_ >= 48) return;
-    ui_[uiN_++] = UiBtn{x - w * 0.5f, y - h * 0.5f, w, h, label, id, sel, false, 0};
+    UiBtn b{x - w * 0.5f, y - h * 0.5f, w, h, label, id, sel, false, 0};
+    b.kind = (id == BotsDown || id == BotsUp || (id >= Digit && id <= Del && id != 0)) ? KChip : (id == Start || id == Connect || id == kBack || id == 0) ? KGhost : KBtn;
+    if (nMulti_ == 0 || nMulti_ == 3) { b.kind = KBtn; }
+    ui_[uiN_++] = b;
   };
   const float bw = 480 * k, bh = 64 * k, g = 78 * k, y0 = H * 0.36f;
   static char lbl[8][40];
