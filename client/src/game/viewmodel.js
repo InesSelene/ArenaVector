@@ -197,7 +197,7 @@ export class ViewModel {
     const f = this.fcfg, k = (f.size / 0.22) * (0.85 + Math.random() * 0.3) * (this.fbig || 1) * (aimState.ads > 0.5 ? 0.55 : 1);
     this.flashT = f.life; this.flash.rotation.z = f.rot ? Math.random() * 6.28 : 0; this.flash.scaling.set(k, k, 1); this.flash.isVisible = true;
     if (f.trail && this.trail && aimState.ads < 0.6) { this.trailT = 0.32; this.trail.n.setEnabled(true); }
-    if (this.fx && !this.fx.lowQ) this.fx.flashLight(this.g.muzzle.getAbsolutePosition().add(this.cam.getDirection(B.Axis.Z).scale(0.5)), WEAPONS[this.key].col, this.key === 'arc' ? 0.7 : f.size > 0.5 ? 2.6 : 1.7, 0.09, 8);
+    if (this.fx && !this.fx.lowQ) this.fx.flashLight(this.g.muzzle.getAbsolutePosition().add(this.cam.getDirection(B.Axis.Z).scale(0.5)), WEAPONS[this.key].col, this.key === 'arc' ? 0.45 : f.size > 0.5 ? 1.1 : 0.7, 0.06, 4.5);
   }
   startMelee() { this.melee = 1; }
   /** Lanzar granada: la mano izquierda saca la granada, la lleva atrás y la lanza (evento gr_release a mitad). */

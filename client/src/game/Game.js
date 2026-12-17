@@ -619,7 +619,7 @@ export class Game {
     // cámara
     this.recoil = Math.max(0, this.recoil - dt * 4);
     { const rec = (W.rc ? W.rc.rec : 7) * (this.shotIdxT > 0.2 ? 0.15 : 1), k = Math.exp(-rec * dt); this.rcP *= k; this.rcY *= k; if (this.rcP < 1e-5) this.rcP = 0; this.bloom *= Math.exp(-dt * 2.2); this.shotIdxT -= dt; if (this.shotIdxT <= 0) this.shotIdx = 0;
-      if (this.renderer.glow) { this.glowK = Math.max(0, this.glowK - dt * 14); this.renderer.glow.intensity = 0.5 + 0.45 * this.glowK; } }
+      this.glowK = Math.max(0, this.glowK - dt * 14); /* antes subía el brillo de TODO el mapa en cada disparo */ }
     const dead = !!mine && mine.dead;
     this.deadT = dead ? Math.min(1, (this.deadT || 0) + dt * 2) : 0;
     this.cam.position.set(this.me.c.position.x, this.me.c.position.y + EYE - this.deadT * 1.2 - this.crouchT * 0.55, this.me.c.position.z);
