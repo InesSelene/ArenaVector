@@ -6,6 +6,7 @@ import { Net, lanDiscover } from '../engine/Net.js';
 import { MAPS, MAP_IDS, getMap, isMapId, randomMapId } from './maps/index.js';
 import { drawEmblem } from './soldier.js';
 import { TIMES, WEATHERS, ACCENTS, sanitizeAmb, ambLabel } from './maps/ambience.js';
+import { DIFFS } from './bots.js';
 
 export function initMenu(game, { touch, lobby, defaults }) {
   const S = game.settings, save = () => Storage.set('settings', S);
@@ -172,7 +173,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
     slider('sFov', 'Campo de visión', 60, 100, 1, 'fov', (v) => v + '°'),
     slider('sVol', 'Volumen', 0, 1, 0.05, 'vol', (v) => Math.round(v * 100) + '%'),
     check('sInv', 'Invertir eje Y', 'invertY'),
-    h('label', {}, 'Dificultad de los bots'), choice('diff', ['Fácil', 'Normal', 'Difícil']),
+    h('label', {}, 'Dificultad de los bots'), choice('diff', DIFFS.map((d) => d.name)),
     h('div', { class: 'mob' },
       h('label', {}, 'Ayuda de puntería (táctil)'), choice('assist', ['Off', 'Baja', 'Alta']),
       check('sAuto', 'Disparo automático al apuntar a un enemigo', 'autofire'),
