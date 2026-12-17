@@ -2,6 +2,7 @@
 // cuatro plataformas de observación elevadas y largas líneas de tiro para el cañón de riel.
 import { B } from '../../engine/babylon.js';
 import { mat } from '../../engine/Geometry.js';
+import { dressMap } from './dress.js';
 import { makeKit, makeSky, rng } from './kit.js';
 
 const MB = B.MeshBuilder, V3 = B.Vector3;
@@ -115,5 +116,6 @@ export function build(scene, renderer, TX) {
   // focos de luz fría en el muro
   for (let k = 0; k < 18; k++) { const a = (k * Math.PI * 2) / 18, x = (RW - 0.6) * Math.cos(a), z = (RW - 0.6) * Math.sin(a); dbox(x, 4.2, z, 2.2, 0.15, 0.15, 'glow', -a + Math.PI / 2); }
   K.finish(M);
+  dressMap(scene, renderer, { shape: 'circle', r: 44.5, h: 10, accent: '#7ee8ff', tag: 'GLC-1', seed: 9 });
   return { M, sky, tick: null, floor: fl };
 }
