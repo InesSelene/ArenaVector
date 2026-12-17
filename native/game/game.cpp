@@ -621,14 +621,14 @@ void Game::render(const InputState& in) {
   if (showcase) { cam.yaw = player_.yaw; cam.pitch = 0; cam.eye.y = player_.pos.y + params_.eye; }
   if (sceneOrbit()) menuCamera(cam);
   renderer_.setLook(amb_.look());  // menús y Personalizar usan el ambiente real (día/noche/clima) como la web: ya no es siempre de día
-  const bool shop = screen_ == Screen::Armory && shop_.gpu >= 0;
+  const bool shop = screen_ == Screen::Armory && armView_ == 2 && shop_.gpu >= 0;
   renderer_.setMapVisible(!shop);
   if (shop) {
     // cámara y luz del taller (armory.js: ArcRotate alpha -90°, beta 0,85, fov 0,55; arma centrada en el hueco entre lista y tarjeta)
     const float W = (float)renderer_.width(), H = (float)renderer_.height(), a = H / 400.0f, beta = 0.85f;
     cam.fovY = 0.55f;
     const float hf = 2.0f * std::atan(std::tan(cam.fovY * 0.5f) * (W / H));
-    const float L = 215 * a, R = 282 * a, free = std::max(160.0f, W - L - R - 20), need = 2.2f;
+    const float L = 179 * a, R = 282 * a, free = std::max(160.0f, W - L - R - 20), need = 2.6f;
     const float D = clampf(need / (2.0f * std::tan(hf * 0.5f) * (free / W)), 3.0f, 16.0f);
     const float wpp = 2.0f * D * std::tan(hf * 0.5f) / W, dx = (L + (W - R)) / 2.0f - W / 2.0f;
     const Vec3 T{-dx * wpp, 0.1f, -0.1f};

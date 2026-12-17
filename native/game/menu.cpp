@@ -50,7 +50,8 @@ bool Game::handleBack() {
     case Screen::Settings: screen_ = settingsBack_; applySettings(true); return true;
     case Screen::Maps: screen_ = Screen::Menu; return true;
     case Screen::Results: netLeave(); screen_ = Screen::Menu; return true;
-    case Screen::Customize: case Screen::Armory: screen_ = Screen::Menu; return true;
+    case Screen::Armory: if (armView_ != 0) { armView_ = 0; return true; } screen_ = Screen::Menu; return true;
+    case Screen::Customize: screen_ = Screen::Menu; return true;
     case Screen::Multi:
       if (nMulti_ != 0) { netLeave(); netSearch(false); nMulti_ = 0; return true; }  // de una subpantalla a la principal de Multijugador
       screen_ = Screen::Menu;
@@ -173,7 +174,7 @@ void Game::uiAction(int id) {
   if (customAction(id) || multiAction(id)) return;
   switch (id) {
     case OpenCustom: screen_ = Screen::Customize; break;
-    case OpenArmory: screen_ = Screen::Armory; break;
+    case OpenArmory: screen_ = Screen::Armory; armView_ = 0; break;
     case Play: case Again: startMatch(); break;
     case PickMap: screen_ = Screen::Maps; break;
     case OpenSettings: settingsBack_ = screen_ == Screen::Paused ? Screen::Paused : Screen::Menu; screen_ = Screen::Settings; break;
@@ -253,7 +254,7 @@ void paintBtn(const Game::UiBtn& b, float k, float s, float an, float flash) {
     case Game::KOpt: {
       fill(box(b.x, b.y, b.w, b.h), alpha(col::white, b.sel ? 0.14f : 0.085f));
       if (b.sel) fill(box(b.x, b.y, 2.4f * s, b.h), col::hl);
-      const bool two = b.h >= 30 * s;  // con poco alto solo cabe el nombre (la descripción se solapaba con él)
+      const bool two = b.h >= 25 * s;  // con poco alto solo cabe el nombre (la descripción se solapaba con él)
       const float u = std::min(1.0f, b.h / 35.0f);
       textIn(Semi, 9.0f * u * s, b.x + 11 * s, b.w - 16 * s, b.y + b.h * (two ? 0.33f : 0.5f), b.label, col::ink2, Left, 1.5f * s * u, true);
       if (two) textIn(Reg, 7.4f * u * s, b.x + 11 * s, b.w - 16 * s, b.y + b.h * 0.74f, b.sub, col::mut, Left, 0, true);

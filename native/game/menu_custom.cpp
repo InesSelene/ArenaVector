@@ -15,7 +15,7 @@
 namespace av {
 
 namespace {
-enum Id { CatBase = 100, OptBase = 200, SwC1 = 300, SwC2 = 320, SwV = 340, Rand = 360, Reset = 361, Done = 362, WpnBase = 400, SlotBase = 420, ArmOpt = 440, ArmReset = 460, ArmBack = 461 };
+enum Id { CardChange = 470, CardCustom = 472, PickBase = 480, EquipHere = 495, CatBase = 100, OptBase = 200, SwC1 = 300, SwC2 = 320, SwV = 340, Rand = 360, Reset = 361, Done = 362, WpnBase = 400, SlotBase = 420, ArmOpt = 440, ArmReset = 460, ArmBack = 461 };
 constexpr int kCats = 8;
 const char* const kCatNames[kCats] = {"CASCO", "PECHO", "HOMBRO IZQ.", "HOMBRO DER.", "RODILLAS", "MOCHILA", "EMBLEMA", "COLORES"};
 char g_lbl[48][48];   // textos de botones de esta pantalla (copias: los búferes de ui::upper rotan)
@@ -69,7 +69,7 @@ void Game::saveJson() {
 
 void Game::refreshPlayerWeapons() {
   if (pw_.list.size() != weapons_.list.size()) pw_ = weapons_;  // la primera vez (o tras recargar): copia completa
-  pw_.version = weapons_.version; pw_.recoilPattern = weapons_.recoilPattern; pw_.startKeys = weapons_.startKeys;
+  pw_.version = weapons_.version; pw_.recoilPattern = weapons_.recoilPattern; pw_.startKeys = {loadoutKey(0), loadoutKey(1)};
   for (size_t i = 0; i < weapons_.list.size(); ++i) {  // en su sitio: los punteros de wpn_ siguen valiendo
     const WeaponDef& b = weapons_.list[i];
     pw_.list[i] = adata_.loaded ? adata_.apply(b, armoryCfg(b.key)) : b;
@@ -98,7 +98,17 @@ void Game::setLoadout(const Loadout& l) {
   saveJson();
 }
 
+std::string Game::loadoutKey(int slot) const {
+  const std::string& chosen = slot == 0 ? set_.loP : set_.loS;
+  if (!chosen.empty() && weapons_.find(chosen)) return chosen;
+  return (size_t)slot < weapons_.startKeys.size() ? weapons_.startKeys[(size_t)slot] : std::string("rifle");
+}
+
+/// weapon = "home" / "pick": vistas de inicio y de elección; una clave de arma abre la mesa de trabajo con esa arma.
 void Game::openArmory(const std::string& weapon, int slot) {
+  armView_ = 2;
+  if (weapon == "home") armView_ = 0;
+  else if (weapon == "pick") armView_ = 1;
   for (size_t i = 0; i < pw_.list.size(); ++i) if (pw_.list[i].key == weapon) armWeapon_ = (int)i;
   armSlot_ = slot;
   screen_ = Screen::Armory;
@@ -117,8 +127,19 @@ void Game::layoutCustom() {
   };
   if (screen_ == Screen::Customize) {
     const float px = W - 742 * k, pw = 704 * k, cx0 = px + 18 * k, cw = pw - 36 * k;
-    for (int i = 0; i < kCats; ++i) add(px + (float)(i % 4) * pw / 4, 84 * k + (float)(i / 4) * 46 * k, pw / 4, 46 * k, kCatNames[i], CatBase + i, KTab, i == custCat_);
-    const float top = 200 * k;
+    // pestañas en una sola fila con desplazamiento (como `.tabs{flex-direction:row;overflow-x:auto}` de la web móvil): la elegida se mantiene a la vista
+    {
+      float tx[kCats + 1]; tx[0] = 0;
+      for (int i = 0; i < kCats; ++i) tx[i + 1] = tx[i] + ui::textWidth(ui::Reg, 19 * k, ui::upper(kCatNames[i]), 3.4f * k) + 34 * k;
+      const float maxS = std::max(0.0f, tx[kCats] - pw), want = std::max(0.0f, std::min(maxS, (tx[custCat_] + tx[custCat_ + 1]) * 0.5f - pw * 0.5f));
+      tabScroll_ += (want - tabScroll_) * 0.25f;
+      for (int i = 0; i < kCats; ++i) {
+        const float x = px + tx[i] - tabScroll_, w = tx[i + 1] - tx[i];
+        if (x + w < px + 2 || x > px + pw - 2) continue;
+        add(std::max(x, px), 70 * k, std::min(x + w, px + pw) - std::max(x, px), 46 * k, kCatNames[i], CatBase + i, KTab, i == custCat_);
+      }
+    }
+    const float top = 132 * k;
     auto list = [&](const std::vector<std::string>& names, int cur) {
       const float bw = (cw - 2 * 11 * k) / 3.0f;
       for (size_t i = 0; i < names.size(); ++i) add(cx0 + (float)(i % 3) * (bw + 11 * k), top + (float)(i / 3) * 97 * k, bw, 86 * k, ascii(names[i]), OptBase + (int)i, KBtn, (int)i == cur);
@@ -149,15 +170,32 @@ void Game::layoutCustom() {
     add(px + bw3, 606 * k, bw3, 90 * k, "RESTABLECER", Reset, KText);
     add(px + 2 * bw3, 606 * k, bw3, 90 * k, "LISTO", Done, KText, true);
     ui_[uiN_ - 3].id = Rand; ui_[uiN_ - 2].id = Reset; ui_[uiN_ - 1].id = Done;
-  } else {  // Armero (unidades de 400 px de alto, como la web en el móvil)
+  } else {  // Armero (unidades de 400 px de alto, como la web en el móvil): barra superior + vistas inicio / elegir / mesa
+    if (armWeapon_ >= (int)pw_.list.size()) armWeapon_ = 0;
+    add(8 * a, 2 * a, 70 * a, 34 * a, "", ArmBack, KHit);
+    const float bx0 = 14 * a, gap = 8 * a;
+    if (armView_ == 0) {
+      const float cw = (W - 2 * bx0 - 2 * gap) / 3.0f, cy = 46 * a, ch = H - cy - 12 * a;
+      for (int c = 0; c < 2; ++c) {
+        const float x = bx0 + (float)c * (cw + gap);
+        add(x, cy, cw, ch - 44 * a, "", CardChange + c, KHit);
+        add(x + 6 * a, cy + ch - 40 * a, (cw - 18 * a) / 2, 34 * a, "CAMBIAR", CardChange + c, KGhost);
+        add(x + 12 * a + (cw - 18 * a) / 2, cy + ch - 40 * a, (cw - 18 * a) / 2, 34 * a, "PERSONALIZAR", CardCustom + c, KGhost, true);
+      }
+    } else if (armView_ == 1) {
+      const int n = (int)std::min<size_t>(pw_.list.size(), 8);
+      const float gw = (W - 2 * bx0 - 3 * gap) / 4.0f, gh = 96 * a, gy = 78 * a;
+      const std::string cur = loadoutKey(armTarget_);
+      for (int i = 0; i < n; ++i) add(bx0 + (float)(i % 4) * (gw + gap), gy + (float)(i / 4) * (gh + gap), gw, gh, ascii(pw_.list[(size_t)i].name), PickBase + i, KHit, pw_.list[(size_t)i].key == cur);
+    } else {
+    add(W - 14 * a - 196 * a, 2 * a, 196 * a, 34 * a, armTarget_ == 0 ? "EQUIPAR COMO PRINCIPAL" : "EQUIPAR COMO SECUNDARIA", EquipHere, KHit);
     const int nw = (int)std::min<size_t>(pw_.list.size(), 8);
-    const float lx = 50 * a, lw = 165 * a, rh = 30 * a, rp = 31 * a, ry = 92 * a;
+    const float lx = 14 * a, lw = 165 * a, rh = 30 * a, rp = 31 * a, ry = 46 * a;
     static const char* const kOrd[8] = {"FUSIL", "PISTOLA", "SUBFUSIL", "CARABINA", "ESCOPETA", "RIEL", "NOVA", "ARCO"};
     int ord[8], no2 = 0;
     for (const char* nm : kOrd) for (int i = 0; i < nw; ++i) if (std::strcmp(ui::upper(pw_.list[(size_t)i].shortName.c_str()), nm) == 0 && no2 < 8) ord[no2++] = i;
     for (int i = 0; i < nw && no2 < nw; ++i) { bool have = false; for (int q = 0; q < no2; ++q) have |= ord[q] == i; if (!have) ord[no2++] = i; }
     for (int q = 0; q < no2; ++q) { const int i = ord[q]; add(lx, ry + (float)q * rp, lw, rh, ascii(pw_.list[(size_t)i].shortName), WpnBase + i, KWeapon, i == armWeapon_, 0, "", iconOf(pw_.list[(size_t)i].key)); }
-    if (armWeapon_ >= (int)pw_.list.size()) armWeapon_ = 0;
     const std::string& key = pw_.list[(size_t)armWeapon_].key;
     int slots[kAttSlots];
     const int ns = adata_.slotsOf(key, slots);
@@ -165,18 +203,18 @@ void Game::layoutCustom() {
     const float pw = 268 * a, px = W - 14 * a - pw, sx = px + 8 * a, sw = pw - 16 * a;
     const AttachCfg cfg = armoryCfg(key);
     const int perRow = ns > 4 ? 3 : 4;
-    const float tw = (sw - (float)(perRow - 1) * 4 * a) / (float)perRow, th = 24 * a;
-    for (int i = 0; i < ns; ++i) add(sx + (float)(i % perRow) * (tw + 4 * a), 168 * a + (float)(i / perRow) * (th + 3 * a), tw, th, ascii(adata_.slotName[slots[i]]), SlotBase + slots[i], KTab, slots[i] == armSlot_, 0, "", "slot");
+    const float tw = (sw - (float)(perRow - 1) * 4 * a) / (float)perRow, th = 22 * a;
+    for (int i = 0; i < ns; ++i) add(sx + (float)(i % perRow) * (tw + 4 * a), 142 * a + (float)(i / perRow) * (th + 3 * a), tw, th, ascii(adata_.slotName[slots[i]]), SlotBase + slots[i], KTab, slots[i] == armSlot_, 0, "", "slot");
     const auto* opts = adata_.optionsOf(key, armSlot_);
-    const float oy0 = (ns > 4 ? 168 + 2 * 27 : 168 + 27) * a + 22 * a, avail = 342 * a - oy0;
+    const float oy0 = (ns > 4 ? 142 + 2 * 25 : 142 + 25) * a + 18 * a, avail = 364 * a - oy0;
     const int no = opts ? (int)std::min<size_t>(opts->size(), 8) : 0;
     const float pitch = no ? std::min(38.0f * a, avail / (float)no) : 0;
     for (int i = 0; i < no; ++i) {
       const AttachOpt* o = adata_.find(armSlot_, (*opts)[(size_t)i]);
       add(sx, oy0 + (float)i * pitch, sw, pitch - 3 * a, ascii(o ? o->name : (*opts)[(size_t)i]), ArmOpt + i, KOpt, cfg.opt[armSlot_] == (*opts)[(size_t)i], 0, keep(o ? o->desc : ""));
     }
-    add(50 * a, 346 * a, 100 * a, 33 * a, "‹ VOLVER", ArmBack, KGhost);
-    add(px + pw - 8 * a - 88 * a, 346 * a, 88 * a, 26 * a, "RESTAURAR", ArmReset, KGhost);
+    add(px + pw - 8 * a - 88 * a, 372 * a, 88 * a, 24 * a, "RESTAURAR", ArmReset, KGhost);
+    }
   }
 }
 
@@ -199,6 +237,29 @@ bool Game::customAction(int id) {
     return false;
   }
   if (screen_ == Screen::Armory) {
+    if (id == ArmBack) { handleBack(); return true; }
+    if (armView_ == 0 && (id == CardChange || id == CardChange + 1)) { armTarget_ = id - CardChange; armView_ = 1; return true; }
+    if (armView_ == 0 && (id == CardCustom || id == CardCustom + 1)) {
+      armTarget_ = id - CardCustom;
+      const std::string k = loadoutKey(armTarget_);
+      for (size_t i = 0; i < pw_.list.size(); ++i) if (pw_.list[i].key == k) armWeapon_ = (int)i;
+      armView_ = 2; return true;
+    }
+    if (armView_ == 1 && id >= PickBase && id < PickBase + 8 && (size_t)(id - PickBase) < pw_.list.size()) {  // como setSlot de armory.js: si ya estaba en la otra ranura se intercambian
+      const std::string k = pw_.list[(size_t)(id - PickBase)].key, o0 = loadoutKey(0), o1 = loadoutKey(1);
+      std::string& mine = armTarget_ == 0 ? set_.loP : set_.loS; std::string& other = armTarget_ == 0 ? set_.loS : set_.loP;
+      const std::string& oldMine = armTarget_ == 0 ? o0 : o1; const std::string& oldOther = armTarget_ == 0 ? o1 : o0;
+      mine = k; other = oldOther == k ? oldMine : oldOther;
+      if (!prefFile_.empty()) saveSettings(prefFile_, set_);
+      armView_ = 0; return true;
+    }
+    if (id == EquipHere) {
+      std::string& mine = armTarget_ == 0 ? set_.loP : set_.loS; std::string& other = armTarget_ == 0 ? set_.loS : set_.loP;
+      const std::string k = pw_.list[(size_t)armWeapon_].key, om = loadoutKey(armTarget_), oo = loadoutKey(1 - armTarget_);
+      mine = k; other = oo == k ? om : oo;
+      if (!prefFile_.empty()) saveSettings(prefFile_, set_);
+      armView_ = 0; return true;
+    }
     if (id >= WpnBase && id < WpnBase + 8) { armWeapon_ = id - WpnBase; return true; }
     if (id >= SlotBase && id < SlotBase + kAttSlots) { armSlot_ = id - SlotBase; return true; }
     const std::string& key = pw_.list[(size_t)armWeapon_].key;
@@ -208,7 +269,6 @@ bool Game::customAction(int id) {
       return true;
     }
     if (id == ArmReset) { setArmoryCfg(key, adata_.defaultCfg(key)); return true; }
-    if (id == ArmBack) { screen_ = Screen::Menu; return true; }
   }
   return false;
 }
@@ -231,10 +291,10 @@ void Game::drawCustom() {
     textIn(Semi, 36 * k, px + 78 * k, 400 * k, hy, "ARMADURA", col::ink, Left, 6.5f * k, false);
     textIn(Reg, 22 * k, px + 78 * k + tw + 28 * k, 300 * k, hy + 6 * k, upper(kCatNames[custCat_]), col::dim, Left, 4 * k, false);
     rect(px, 69 * k, pw, std::max(1.0f, 1.5f * k), alpha(col::ink, 0.3f));
-    rect(px, 182 * k, pw, std::max(1.0f, k), alpha(col::ink, 0.22f));
+    rect(px, 116 * k, pw, std::max(1.0f, k), alpha(col::ink, 0.22f));
     rect(px, 604 * k, pw, std::max(1.0f, k), alpha(col::ink, 0.22f));
     if (custCat_ == 7) {
-      const float sz = 40 * k, g = 12 * k, top = 200 * k, gh = 30 * k + (float)(((int)cdata_.colors.size() + 8) / 9) * (sz + g) + 8 * k;
+      const float sz = 40 * k, g = 12 * k, top = 132 * k, gh = 30 * k + (float)(((int)cdata_.colors.size() + 8) / 9) * (sz + g) + 8 * k;
       textIn(Semi, 18 * k, px + 22 * k, 300 * k, top + 6 * k, "COLOR PRIMARIO", col::dim, Left, 3 * k, false);
       textIn(Semi, 18 * k, px + 22 * k, 300 * k, top + gh + 6 * k, "COLOR SECUNDARIO", col::dim, Left, 3 * k, false);
       textIn(Semi, 18 * k, px + 22 * k, 300 * k, top + 2 * gh + 6 * k, "COLOR DEL VISOR", col::dim, Left, 3 * k, false);
@@ -242,25 +302,111 @@ void Game::drawCustom() {
     return;
   }
   // ----- Armero -----
-  const float pw = 268 * a, px = W - 14 * a - pw, py = 69 * a, ph = 309 * a;
-  rectV(0, 0, W, 66 * a, hex(0x03060a, 0.82f), hex(0x03060a, 0.55f));
-  rect(0, 65 * a, W, std::max(1.0f, 0.8f * a), alpha(col::white, 0.1f));
-  const float cw = textWidth(Semi, 9.5f * a, "ARSENAL", 1.6f * a);
-  textIn(Semi, 9.5f * a, 50 * a, 200 * a, 55 * a, "ARSENAL", col::ink2, Left, 1.6f * a, false);
-  rect(50 * a + cw + 8 * a, 49 * a, std::max(1.0f, 0.7f * a), 12 * a, alpha(col::white, 0.25f));
-  textIn(Reg, 9.5f * a, 50 * a + cw + 16 * a, 300 * a, 55 * a, "ACCESORIOS Y ESTADÍSTICAS", col::mut, Left, 1.6f * a, false);
-  textIn(Semi, 21 * a, 50 * a, 300 * a, 78 * a, "ARMERO", col::ink2, Left, 3.5f * a, false);
+  const float bar = 38 * a, hair = std::max(1.0f, 0.8f * a);
+  if (armView_ != 2) rectV(0, 0, W, H, hex(0x1d2733), hex(0x090c10));  // inicio y elección: fondo liso de la web (radial #1d2733 -> #090c10)
+  rectV(0, 0, W, bar, hex(0x060504, 0.86f), hex(0x060504, 0.6f));
+  rect(0, bar - hair, W, hair, alpha(col::white, 0.13f));
+  textIn(Semi, 10.5f * a, 14 * a, 90 * a, bar * 0.5f, "\xE2\x80\xB9 ATR\xC3\x81S", col::ink2, Left, 1.2f * a, false);
+  rect(86 * a, bar * 0.5f - 7 * a, hair, 14 * a, alpha(col::white, 0.13f));
+  const float tw0 = textWidth(Semi, 11 * a, "EQUIPAMIENTO", 1.8f * a);
+  textIn(Semi, 11 * a, 94 * a, 200 * a, bar * 0.5f, "EQUIPAMIENTO", col::ink2, Left, 1.8f * a, false);
+  textIn(Reg, 8.6f * a, 94 * a + tw0 + 8 * a, 260 * a, bar * 0.5f, armView_ == 0 ? "ELIGE QU\xC3\x89 LLEVAS A LA PARTIDA" : armView_ == 2 ? "ACCESORIOS Y ESTAD\xC3\x8DSTICAS" : "", col::mut, Left, 1.2f * a, false);
+  auto chipsOf = [&](const WeaponDef& d, float x, float y, float maxX) {
+    const AttachCfg c = armoryCfg(d.key), df = adata_.defaultCfg(d.key);
+    int slots2[kAttSlots]; const int n2 = adata_.slotsOf(d.key, slots2);
+    int shown = 0, mods = 0;
+    for (int i = 0; i < n2; ++i) {
+      const int sl = slots2[i];
+      const bool mod = sl == 0 ? c.opt[sl] != df.opt[sl] : (c.opt[sl] != "none" && c.opt[sl] != "std" && !c.opt[sl].empty());
+      if (!mod) continue;
+      ++mods;
+      const AttachOpt* o = adata_.find(sl, c.opt[sl]);
+      if (!o || shown >= 3) continue;
+      const char* t = ui::upper(o->name.c_str());
+      const float w = textWidth(Semi, 7.4f * a, t, 0.5f * a) + 12 * a;
+      if (x + w > maxX) continue;
+      fill(box(x, y, w, 14 * a), alpha(col::hl, 0.12f)); stroke(box(x, y, w, 14 * a), hair, alpha(col::hl, 0.5f));
+      textIn(Semi, 7.4f * a, x, w, y + 7 * a, t, hex(0xf0c98c), Center, 0.5f * a, true);
+      x += w + 4 * a; ++shown;
+    }
+    if (!mods) {
+      const float w = textWidth(Semi, 7.4f * a, "SIN ACCESORIOS", 0.5f * a) + 12 * a;
+      stroke(box(x, y, w, 14 * a), hair, alpha(col::white, 0.13f));
+      textIn(Semi, 7.4f * a, x, w, y + 7 * a, "SIN ACCESORIOS", col::mut, Center, 0.5f * a, true);
+    }
+  };
+  if (armView_ == 0) {
+    const float bx0 = 14 * a, gap = 8 * a, cw = (W - 2 * bx0 - 2 * gap) / 3.0f, cy = 46 * a, ch = H - cy - 12 * a;
+    for (int c = 0; c < 3; ++c) {
+      const float x = bx0 + (float)c * (cw + gap);
+      fill(box(x, cy, cw, ch), hex(0x28323e, 0.75f), hex(0x10141a, 0.85f));
+      stroke(box(x, cy, cw, ch), hair, alpha(col::white, 0.13f));
+      fill(box(x, cy, cw, 2.2f * a), c == 2 ? hex(0x6f8f6a) : col::hl);
+      const Color lc = c == 2 ? hex(0x9dc196) : col::hl;
+      textIn(Bold, 8.6f * a, x + 10 * a, cw, cy + 14 * a, c == 0 ? "PRINCIPAL" : c == 1 ? "SECUNDARIA" : "GRANADA", lc, Left, 1.8f * a, false);
+      if (c < 2) {
+        const WeaponDef* d = pw_.find(loadoutKey(c));
+        if (!d) continue;
+        icon(iconOf(d->key), x + cw * 0.06f, cy + 24 * a, cw * 0.88f, ch - 24 * a - 124 * a, alpha(col::ink2, 0.95f));
+        textIn(Bold, 16 * a, x + 10 * a, cw - 20 * a, cy + ch - 94 * a, ascii(d->name), col::ink2, Left, 1.1f * a, true);
+        textIn(Reg, 8 * a, x + 10 * a, cw - 20 * a, cy + ch - 79 * a, typeEs(d->type), col::mut, Left, 0.4f * a, true);
+        chipsOf(*d, x + 10 * a, cy + ch - 68 * a, x + cw - 10 * a);
+      } else {
+        icon("grenade", x + cw * 0.3f, cy + 24 * a, cw * 0.4f, ch - 24 * a - 124 * a, hex(0xcfd8c9));
+        textIn(Bold, 14 * a, x + 10 * a, cw - 20 * a, cy + ch - 94 * a, "GRANADA DE FRAGMENTACI\xC3\x93N", col::ink2, Left, 0.8f * a, true);
+        textIn(Reg, 8 * a, x + 10 * a, cw - 20 * a, cy + ch - 79 * a, "Explosi\xC3\xB3n en \xC3\xA1rea tras 2,5 s. Cuenta con 2.", col::mut, Left, 0.2f * a, true);
+        const float w = textWidth(Semi, 7.4f * a, "TIPO \xC3\x9ANICO", 0.5f * a) + 12 * a;
+        stroke(box(x + 10 * a, cy + ch - 68 * a, w, 14 * a), hair, alpha(col::white, 0.13f));
+        textIn(Semi, 7.4f * a, x + 10 * a, w, cy + ch - 61 * a, "TIPO \xC3\x9ANICO", col::mut, Center, 0.5f * a, true);
+      }
+    }
+    return;
+  }
+  if (armView_ == 1) {
+    textIn(Bold, 14 * a, 14 * a, W, 58 * a, armTarget_ == 0 ? "ELEGIR ARMA PRINCIPAL" : "ELEGIR ARMA SECUNDARIA", col::ink2, Left, 1.6f * a, false);
+    const int n = (int)std::min<size_t>(pw_.list.size(), 8);
+    const float bx0 = 14 * a, gap = 8 * a, gw = (W - 2 * bx0 - 3 * gap) / 4.0f, gh = 96 * a, gy = 78 * a;
+    const std::string cur = loadoutKey(armTarget_);
+    for (int i = 0; i < n; ++i) {
+      const WeaponDef& d = pw_.list[(size_t)i];
+      const float x = bx0 + (float)(i % 4) * (gw + gap), y = gy + (float)(i / 4) * (gh + gap);
+      const bool on = d.key == cur;
+      fill(box(x, y, gw, gh), alpha(col::white, on ? 0.14f : 0.05f));
+      stroke(box(x, y, gw, gh), hair, alpha(col::white, 0.13f));
+      if (on) fill(box(x, y, 2.4f * a, gh), col::hl);
+      icon(iconOf(d.key), x + 10 * a, y + 6 * a, 70 * a, 24 * a, alpha(col::ink2, 0.95f));
+      textIn(Bold, 11 * a, x + 10 * a, gw - 16 * a, y + 41 * a, ascii(d.name), col::ink2, Left, 0.8f * a, true);
+      textIn(Reg, 7.4f * a, x + 10 * a, gw - 16 * a, y + 52 * a, typeEs(d.type), col::mut, Left, 0.2f * a, true);
+      float b0[kStatCount]; statBars(adata_.apply(weapons_.list[(size_t)i], armoryCfg(d.key)), b0);
+      static const char* const kN[3] = {"DA\xC3\x91O", "ALCANCE", "CADENCIA"}; static const int kI[3] = {0, 1, 4};
+      for (int q = 0; q < 3; ++q) {
+        const float by = y + 61 * a + (float)q * 11 * a;
+        textIn(Semi, 6.4f * a, x + 10 * a, 50 * a, by + 3 * a, kN[q], col::mut, Left, 0.6f * a, false);
+        fill(box(x + 58 * a, by + 1 * a, gw - 70 * a, 3.4f * a), alpha(col::white, 0.1f));
+        fill(box(x + 58 * a, by + 1 * a, (gw - 70 * a) * b0[kI[q]] / 100.0f, 3.4f * a), hex(0xd9d3c7));
+      }
+    }
+    return;
+  }
+  // mesa de trabajo: botón de equipar (naranja con esquina cortada) y tarjeta de accesorios
+  {
+    const float ex = W - 14 * a - 196 * a, ey = 2 * a, ew = 196 * a, eh = 34 * a, c = 6 * a;
+    fill(box(ex, ey, ew, eh), col::hl);
+    textIn(Bold, 9.6f * a, ex, ew, ey + eh * 0.5f, armTarget_ == 0 ? "EQUIPAR COMO PRINCIPAL" : "EQUIPAR COMO SECUNDARIA", col::dark, Center, 1.2f * a, true);
+    (void)c;
+  }
+  const float pw = 268 * a, px = W - 14 * a - pw, py = 43 * a, ph = H - py - 6 * a;
   fill(box(px, py, pw, ph), hex(0x0e1218, 0.9f), hex(0x0a0d12, 0.94f));
   stroke(box(px, py, pw, ph), std::max(1.0f, 0.9f * a), alpha(col::white, 0.16f));
   const WeaponDef& w = pw_.list[(size_t)armWeapon_];
-  textIn(Semi, 17 * a, px + 8 * a, 150 * a, 86 * a, ascii(w.shortName), col::ink2, Left, 2.2f * a, true);
-  textIn(Reg, 9.5f * a, px + pw - 150 * a - 8 * a, 150 * a, 90 * a, typeEs(w.type), col::mut, Right, 0.8f * a, true);
+  textIn(Semi, 17 * a, px + 8 * a, 150 * a, 60 * a, ascii(w.shortName), col::ink2, Left, 2.2f * a, true);
+  textIn(Reg, 9.5f * a, px + pw - 150 * a - 8 * a, 150 * a, 64 * a, typeEs(w.type), col::mut, Right, 0.8f * a, true);
   float base[kStatCount], cur[kStatCount];
   statBars(adata_.apply(weapons_.list[(size_t)armWeapon_], adata_.defaultCfg(w.key)), base);
   statBars(w, cur);
   const float cwid = (pw - 16 * a - 10 * a) * 0.5f;
   for (int i = 0; i < kStatCount; ++i) {
-    const float bx = px + 8 * a + (float)(i % 2) * (cwid + 10 * a), by = (107.0f + (float)(i / 2) * 19.4f) * a;
+    const float bx = px + 8 * a + (float)(i % 2) * (cwid + 10 * a), by = (81.0f + (float)(i / 2) * 19.4f) * a;
     textIn(Reg, 8.6f * a, bx, cwid, by, kStatEs[i], col::ink2, Left, 1.3f * a, false);
     const float lo = std::min(base[i], cur[i]) / 100.0f, hi = std::max(base[i], cur[i]) / 100.0f, bh = 3.4f * a, yy = by + 9 * a;
     fill(box(bx, yy, cwid, bh), alpha(col::white, 0.11f));
@@ -269,23 +415,24 @@ void Game::drawCustom() {
     if (dlt != 0) {
       const bool up = dlt > 0;
       fill(box(bx + cwid * lo, yy, cwid * (hi - lo), bh), up ? col::good : col::bad);
-      char b[24]; std::snprintf(b, sizeof b, "%s%d", up ? "+" : "−", std::min(std::abs(dlt), 999));
+      char b[24]; std::snprintf(b, sizeof b, "%s%d", up ? "+" : "\xE2\x88\x92", std::min(std::abs(dlt), 999));
       textIn(Semi, 8.6f * a, bx, cwid, by, b, up ? col::good : col::bad, Right, 0, false);
     }
   }
-  rect(px + 6 * a, 163 * a, pw - 12 * a, std::max(1.0f, 0.7f * a), alpha(col::white, 0.14f));
+  rect(px + 6 * a, 137 * a, pw - 12 * a, std::max(1.0f, 0.7f * a), alpha(col::white, 0.14f));
   const AttachCfg cfg = armoryCfg(w.key);
   const AttachOpt* o = adata_.find(armSlot_, cfg.opt[armSlot_]);
   int slots[kAttSlots];
   const int ns = adata_.slotsOf(w.key, slots);
-  const float sy = (ns > 4 ? 168 + 2 * 27 : 168 + 27) * a + 10 * a;
+  const float sy = (ns > 4 ? 142 + 2 * 25 : 142 + 25) * a + 8 * a;
   textIn(Semi, 11.5f * a, px + 8 * a, 140 * a, sy, ascii(adata_.slotName[armSlot_]), col::ink2, Left, 2.2f * a, false);
   if (o) textIn(Reg, 9.6f * a, px + pw - 8 * a - 120 * a, 120 * a, sy, o->name.c_str(), col::hl, Right, 0.3f * a, true);
-  textIn(Semi, 15.5f * a, 215 * a, W - 215 * a - 282 * a, 365 * a, ascii(w.name), col::ink2, Center, 3.3f * a, true);
+  textIn(Semi, 15.5f * a, 179 * a, W - 179 * a - 282 * a, 385 * a, ascii(w.name), col::ink2, Center, 3.3f * a, true);
 }
 
 void Game::drawPreview3D(const CameraView& cam) {
   Renderer& r = renderer_;
+  if (screen_ == Screen::Armory && armView_ != 2) return;
   const Vec3 f = forwardFromAngles(cam.yaw, 0);
   if (screen_ == Screen::Armory) {
     const WeaponDef& d = pw_.list[(size_t)armWeapon_];

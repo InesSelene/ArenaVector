@@ -111,6 +111,12 @@ Límites conocidos: no se sincronizan las armas del suelo (`pk`/`drop`/`pick`/`g
 - **Resplandor** también en Media (a 1/8 de resolución y un solo desenfoque; Alta a 1/4 y dos). Baja no lo lleva.
 - **Menú y Personalizar** usan el ambiente real (ciclo día/noche, clima y partículas, visión nocturna verde de noche), el mismo `amb_` que la partida, en vez de un día despejado fijo.
 
+## Hecho (N8, parte 2: Armero y Personalizar como la web)
+
+- **Armero** con la navegación de `armory.js`: barra superior (ATRÁS / EQUIPAMIENTO / EQUIPAR COMO PRINCIPAL|SECUNDARIA), vista de inicio con tres tarjetas (PRINCIPAL, SECUNDARIA, GRANADA; chips de accesorios, CAMBIAR y PERSONALIZAR), vista de elección de arma (rejilla con barras) y la mesa de trabajo (lista, arma, tarjeta). Atrás vuelve de la mesa/elección al inicio y del inicio al menú. Las armas elegidas se guardan (`wp=`/`ws=` en `ajustes.txt`) y son las que lleva el jugador al empezar (intercambio si la elegida ya estaba en la otra ranura, como `setSlot`). Capturas: `--armory home|pick|ARMA`.
+- **Personalizar**: las pestañas van en una sola fila con desplazamiento automático a la elegida.
+- Pendiente: variante de escritorio (>520 px de alto) de estos menús y del HUD, y el arrastre con el dedo de las pestañas.
+
 ## Siguientes pasos
 
 - Sombras de objetos dinamicos, sonido, sincronizar armas del suelo y ambiente en red.

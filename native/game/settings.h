@@ -11,9 +11,10 @@ struct Settings {
   int fpsCap = 60;        // 30, 60 o 0 (= máximo, sin sincronía vertical)
   std::string map = "kepler";  // id del mapa o "random"
   std::string loJson, armJson; // personalización del soldado y accesorios de armas (JSON de una línea; los interpreta Game)
+  std::string loP, loS;         // armas elegidas en el Armero (clave de arma; vacío = las de fábrica)
   std::string name = "Soldado"; // nombre en las partidas de red
   std::string lastIp;           // última IP escrita en UNIRSE POR IP
-  bool operator==(const Settings& o) const { return quality == o.quality && sens == o.sens && fpsCap == o.fpsCap && map == o.map && loJson == o.loJson && armJson == o.armJson && name == o.name && lastIp == o.lastIp; }
+  bool operator==(const Settings& o) const { return quality == o.quality && sens == o.sens && fpsCap == o.fpsCap && map == o.map && loJson == o.loJson && loP == o.loP && loS == o.loS && armJson == o.armJson && name == o.name && lastIp == o.lastIp; }
 };
 
 /// Lee `path` sobre `s` (los valores ausentes o inválidos se dejan como están). false si no existe el archivo.

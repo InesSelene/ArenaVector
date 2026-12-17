@@ -311,7 +311,7 @@ class Game {
   void drawMulti();
   bool multiAction(int id);
  public:
-  enum UiKind { KBtn = 0, KRow, KTab, KChip, KSwatch, KWeapon, KOpt, KText, KGhost };
+  enum UiKind { KBtn = 0, KRow, KTab, KChip, KSwatch, KWeapon, KOpt, KText, KGhost, KHit };
   struct UiBtn { float x = 0, y = 0, w = 0, h = 0; const char* label = ""; int id = 0; bool sel = false; bool swatch = false; unsigned rgb = 0; int kind = KBtn; const char* sub = ""; const char* icon = ""; };
  private:
   UiBtn ui_[48];
@@ -362,6 +362,9 @@ class Game {
   int prevGpu_ = -1;
   SoldierRig prevRig_;
   int custCat_ = 0, armWeapon_ = 0, armSlot_ = 0;
+  int armView_ = 2, armTarget_ = 0;       // Armero: vista (0 inicio con tarjetas, 1 elegir arma, 2 mesa de trabajo) y ranura que se edita (0 principal, 1 secundaria)
+  float tabScroll_ = 0;                   // Personalizar: desplazamiento de la fila de pestañas
+  std::string loadoutKey(int slot) const;  // arma elegida para la ranura 0 (principal) / 1 (secundaria)
   void refreshPlayerWeapons();
   const WeaponDef* pdef(const WeaponDef* base) const { return base ? pw_.find(base->key) : nullptr; }
   void loadPersonalization();
