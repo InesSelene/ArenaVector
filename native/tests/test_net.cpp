@@ -162,6 +162,53 @@ int main(int argc, char** argv) {
       const bool resp = pump(*host, *cli, [] {}, [&] { return !host->vitals().dead && !byNid(*cli, "h")->vit.dead; }, 6.0f);
       CHECK(resp, "el anfitrión reaparece a los 3,5 s y el cliente lo ve vivo");
     }
+    // ---------- armas del suelo, ambiente, recarga y apuntado ----------
+    {
+      float ap, bp; uint32_t as, bs; float at, bt;
+      host->ambience().netState(ap, as, at); cli->ambience().netState(bp, bs, bt);
+      CHECK(std::fabs(ap - bp) < 0.01f && as == bs, "el ambiente del anfitrión llega al cliente (fase %.3f/%.3f, semilla %u/%u)", (double)ap, (double)bp, as, bs);
+      // el cliente recoge un arma de suelo que no lleva: lo concede el anfitrión (`pick` -> `pk` + `got`)
+      int pi = -1;
+      for (size_t i = 0; i < host->mapPickCount(); ++i) {
+        const WeaponDef* d = cli->picks()[i].def;
+        if (d && d->key != cli->weapon().cur().def->key && d->key != cli->weapon().other().def->key && host->picks()[i].on) { pi = (int)i; break; }
+      }
+      CHECK(pi >= 0, "hay un arma de suelo distinta de las del cliente");
+      if (pi >= 0) {
+        const std::string want = host->picks()[(size_t)pi].def->key, old = cli->weapon().cur().def->key;
+        const Vec3 pp = host->picks()[(size_t)pi].pos;
+        host->playerMut().pos = {pp.x + 40, pp.y + 0.05f, pp.z};  // el anfitrión lejos
+        for (int f = 0; f < 600 && cli->weapon().cur().def->key != want; ++f) {
+          cli->playerMut().pos = {pp.x, pp.y + 0.05f, pp.z};
+          InputState a, b;
+          b.pickupPress = f % 10 == 0;
+          host->update(kDt, a); cli->update(kDt, b);
+          usleep(300);
+        }
+        CHECK(cli->weapon().cur().def->key == want, "el cliente recibe `got` y equipa %s (lleva %s)", want.c_str(), cli->weapon().cur().def->key.c_str());
+        const bool gone = pump(*host, *cli, [] {}, [&] { return !host->picks()[(size_t)pi].on && !cli->picks()[(size_t)pi].on; }, 2.0f);
+        CHECK(gone, "el arma de suelo desaparece en los dos (`pk`)");
+        // y el arma que llevaba se suelta en el suelo y se ve en los dos (`drop`)
+        auto dropOf = [&](const Game& g) { for (size_t i = g.mapPickCount(); i < g.picks().size(); ++i) if (g.picks()[i].on && g.picks()[i].def && g.picks()[i].def->key == old) return (int)i; return -1; };
+        const bool dropped = pump(*host, *cli, [] {}, [&] { return dropOf(*host) >= 0 && dropOf(*cli) >= 0; }, 2.0f);
+        CHECK(dropped, "el arma cambiada aparece soltada en el anfitrión (%d) y en el cliente (%d)", dropOf(*host), dropOf(*cli));
+      }
+      // recarga y apuntado del cliente se ven en el anfitrión (`reload` / `ads`)
+      cli->playerMut().pos = {host->map().spawns[0].x, host->map().spawns[0].y + 0.05f, host->map().spawns[0].z};
+      Bot* rb = nullptr; for (Bot& b : host->botsMut()) if (b.remote && !b.gone) rb = &b;
+      bool sawAds = false, sawRel = false;
+      for (int f = 0; f < 240 && !(sawAds && sawRel); ++f) {
+        InputState a, b;
+        b.ads = f < 120; b.fire = f >= 20 && f < 24; b.firePress = f == 20; b.reloadPress = f == 40;
+        host->update(kDt, a); cli->update(kDt, b);
+        if (rb && rb->nAds > 0.5f) sawAds = true;
+        if (rb && rb->nrT > 0) sawRel = true;
+        usleep(300);
+      }
+      CHECK(sawAds, "el anfitrión ve apuntar al cliente (`ads`)");
+      CHECK(sawRel, "el anfitrión ve recargar al cliente (`reload`)");
+    }
+
     // salida del cliente: el anfitrión libera el hueco
     cli->netLeave();
     const bool left = pump(*host, *cli, [] {}, [&] { return byNid(*host, "p1") == nullptr; }, 3.0f);

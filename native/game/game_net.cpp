@@ -171,6 +171,11 @@ bool Game::netBegin() {
   if (!startMatchOn(nMap_)) return false;
   nStarted_ = true; roundT_ = 600; roundOver_ = false; nSendT_ = nPsT_ = 0;
   nhost_.broadcast(json{{"t", "begin"}});
+  {  // el ambiente se reinicia al empezar: se reenvía (`amb`, mismo contenido que el `amb` del welcome)
+    float ap; uint32_t as; float at;
+    amb_.netState(ap, as, at);
+    nhost_.broadcast(json{{"t", "amb"}, {"p", r3(ap)}, {"s", as}, {"t0", std::round(at * 10.0f) / 10.0f}});
+  }
   for (const Bot& b : bots_)
     if (!b.remote) nhost_.broadcast(json{{"t", "join"}, {"id", b.nid}, {"name", b.name}, {"lo", loadoutToJson(b.lo)}});
   netSendAll(json{{"t", "ps"}, {"rt", 600}, {"l", json::array()}});
@@ -221,6 +226,19 @@ void Game::netSendAll(const json& j, int except) {
 /// Posiciones y vida de los combatientes que simula esta máquina (anfitrión: él y sus bots; cliente: solo el jugador).
 void Game::netState() {
   const json null;
+  {  // `reload` y `ads` del jugador local y, en el anfitrión, `reload` de sus bots (flancos)
+    const bool rl = wpn_.reloading(), ad = wpn_.ads() > 0.5f;
+    if (rl && !sentRel_) netSendAll(json{{"t", "reload"}, {"id", myNid_}, {"d", r2(wpn_.cur().def ? wpn_.reloadDur() : 1.5f)}});
+    if (ad != sentAds_) netSendAll(json{{"t", "ads"}, {"id", myNid_}, {"v", ad ? 1 : 0}});
+    sentRel_ = rl; sentAds_ = ad;
+    if (nrole_ == NetRole::Host)
+      for (Bot& b : bots_) {
+        if (b.remote || b.gone) continue;
+        const bool brl = b.wpn.reloading();
+        if (brl && !b.nrSent) nhost_.broadcast(json{{"t", "reload"}, {"id", b.nid}, {"d", r2(b.wpn.reloadDur())}});
+        b.nrSent = brl;
+      }
+  }
   for (int a = 0; a < actorCount(); ++a) {
     json m;
     if (a == kPlayerId) {
@@ -317,8 +335,14 @@ void Game::netHello(int conn, const json& d) {
   pl.push_back(json{{"id", "h"}, {"name", set_.name}, {"lo", loadoutToJson(lo_)}, {"k", pv_.kills}, {"d", pv_.deaths}});
   for (const Bot& b : bots_)
     if (!b.gone && (b.remote || nStarted_)) pl.push_back(json{{"id", b.nid}, {"name", b.nameBuf[0] ? std::string(b.nameBuf) : std::string(b.name)}, {"lo", loadoutToJson(b.lo)}, {"k", b.vit.kills}, {"d", b.vit.deaths}});
-  nhost_.send(conn, json{{"t", "welcome"}, {"id", nid}, {"players", std::move(pl)}, {"pk", json::array()}, {"drops", json::array()}, {"rt", (int)roundT_}, {"kills", kKillLimit},
-                         {"started", nStarted_}, {"name", nRoom_}, {"map", nMap_}});
+  json pk = json::array(), drops = json::array();
+  for (size_t i = 0; i < mapPickCount_; ++i) pk.push_back(picks_[i].on ? 1 : 0);
+  for (size_t i = mapPickCount_; i < picks_.size(); ++i)
+    if (picks_[i].on && picks_[i].def && picks_[i].did[0]) drops.push_back(json{{"id", std::string(picks_[i].did)}, {"w", picks_[i].def->key}, {"a", picks_[i].ammo}, {"r", picks_[i].reserve}, {"p", wire(picks_[i].pos)}});
+  float ap; uint32_t as; float at;
+  amb_.netState(ap, as, at);
+  nhost_.send(conn, json{{"t", "welcome"}, {"id", nid}, {"players", std::move(pl)}, {"pk", std::move(pk)}, {"drops", std::move(drops)}, {"rt", (int)roundT_}, {"kills", kKillLimit},
+                         {"started", nStarted_}, {"name", nRoom_}, {"map", nMap_}, {"amb", json{{"p", r3(ap)}, {"s", as}, {"t", std::round(at * 10.0f) / 10.0f}}}});
   nhost_.broadcast(json{{"t", "join"}, {"id", nid}, {"name", name}, {"lo", loadoutToJson(lo)}}, conn);
   char t[48];
   std::snprintf(t, sizeof t, "%s entro", name.c_str());
@@ -387,6 +411,14 @@ void Game::netHostMsg(int conn, const json& j) {
     if (L < 1e-3f) return;
     spawnProjectileImpl(id, o, v * (1.0f / L), def);
     nhost_.broadcast(json{{"t", "proj"}, {"id", str(j, "id").substr(0, 24)}, {"by", b.nid}, {"o", wire(o)}, {"v", wire(v * (def->projSpeed / L))}}, conn);
+  } else if (t == "pick") {
+    netGrantPick(id, conn, j);
+  } else if (t == "reload") {
+    b.nrD = std::max(0.2f, std::min(5.0f, num(j, "d", 1.5f))); b.nrT = b.nrD;
+    nhost_.broadcast(json{{"t", "reload"}, {"id", b.nid}, {"d", r2(b.nrD)}}, conn);
+  } else if (t == "ads") {
+    b.nAds = num(j, "v") > 0.5f ? 1.0f : 0.0f;
+    nhost_.broadcast(json{{"t", "ads"}, {"id", b.nid}, {"v", b.nAds > 0.5f ? 1 : 0}}, conn);
   } else if (t == "loadout") {
     const json* lj = field(j, "lo");
     if (!lj) return;
@@ -416,9 +448,16 @@ void Game::netClientMsg(const json& j) {
         const int a = netAddRemote(str(p, "id").substr(0, 11).c_str(), str(p, "name"), loadoutFromJson(cdata_, lj ? *lj : json::object()), -1);
         if (a > 0) { bots_[(size_t)(a - 1)].vit.kills = (int)num(p, "k"); bots_[(size_t)(a - 1)].vit.deaths = (int)num(p, "d"); }
       }
+    if (const json* pk = field(j, "pk"); pk && pk->is_array())
+      for (size_t i = 0; i < pk->size() && i < mapPickCount_; ++i) if ((*pk)[i].is_number()) picks_[i].on = (*pk)[i].get<float>() > 0.5f;
+    if (const json* dr = field(j, "drops"); dr && dr->is_array()) for (const json& d : *dr) if (d.is_object()) netPickMsg("drop", d);
+    if (const json* am = field(j, "amb"); am && am->is_object()) { nAmbOk_ = true; nAmbP_ = num(*am, "p"); nAmbS_ = (uint32_t)num(*am, "s"); nAmbT_ = num(*am, "t"); amb_.sync(nAmbP_, nAmbS_, nAmbT_); }
     const json* st = field(j, "started");
     screen_ = Screen::Multi; nMulti_ = 2;
     if (st && st->is_boolean() && st->get<bool>()) netClientMsg(json{{"t", "begin"}});
+  } else if (t == "amb") {
+    nAmbOk_ = true; nAmbP_ = num(j, "p"); nAmbS_ = (uint32_t)num(j, "s"); nAmbT_ = num(j, "t0");
+    amb_.sync(nAmbP_, nAmbS_, nAmbT_);
   } else if (t == "begin") {
     if (nStarted_) return;
     nStarted_ = true; roundOver_ = false; acc_ = 0;
@@ -543,10 +582,57 @@ void Game::netClientMsg(const json& j) {
       ++hitIndN_;
       h.from = f; h.t = 1.6f;
     }
+  } else if (t == "pk" || t == "drop" || t == "dropgone" || t == "got") {
+    netPickMsg(t, j);
+  } else if (t == "boom") {
+    Vec3 c;
+    if (v3(j, "p", c)) fx_.boom(c, std::max(1.0f, std::min(20.0f, num(j, "r", 4.5f))));
+  } else if (t == "reload" || t == "ads") {
+    const int a = netActorOf(str(j, "id").c_str());
+    if (a > 0) {
+      Bot& rb = bots_[(size_t)(a - 1)];
+      if (t == "reload") { rb.nrD = std::max(0.2f, std::min(5.0f, num(j, "d", 1.5f))); rb.nrT = rb.nrD; }
+      else rb.nAds = num(j, "v") > 0.5f ? 1.0f : 0.0f;
+    }
   } else if (t == "loadout") {
     const int a = netActorOf(str(j, "id").c_str());
     const json* lj = field(j, "lo");
     if (a > 0 && lj) { bots_[(size_t)(a - 1)].lo = loadoutFromJson(cdata_, *lj); bots_[(size_t)(a - 1)].color = rgbOf(bots_[(size_t)(a - 1)].lo.c1); }
+  }
+}
+
+/* ---------- armas del suelo (cliente) ---------- */
+
+void Game::netBroadcastDrop(const PickSpot& s) {
+  nhost_.broadcast(json{{"t", "drop"}, {"id", std::string(s.did)}, {"w", s.def->key}, {"a", s.ammo}, {"r", s.reserve}, {"p", wire(s.pos)}});
+}
+
+void Game::netPickMsg(const std::string& t, const json& j) {
+  if (t == "pk") {
+    const int i = (int)num(j, "i", -1);
+    if (i >= 0 && (size_t)i < mapPickCount_) picks_[(size_t)i].on = num(j, "on") > 0.5f;
+  } else if (t == "drop") {
+    Vec3 p;
+    const WeaponDef* def = weapons_.find(str(j, "w"));
+    const std::string id = str(j, "id").substr(0, 19);
+    if (!def || !v3(j, "p", p) || id.empty()) return;
+    for (size_t i = mapPickCount_; i < picks_.size(); ++i) if (picks_[i].on && id == picks_[i].did) return;  // ya la tenemos
+    addDrop(def, (int)num(j, "a"), (int)num(j, "r"), p, id.c_str());
+  } else if (t == "dropgone") {
+    const std::string id = str(j, "id");
+    for (size_t i = mapPickCount_; i < picks_.size(); ++i) if (picks_[i].on && id == picks_[i].did) picks_[i].on = false;
+  } else if (t == "got") {
+    const WeaponDef* def = pdef(weapons_.find(str(j, "w")));
+    if (!def) return;
+    const int a = (int)num(j, "a"), r = (int)num(j, "r");
+    if (wpn_.cur().def == def || wpn_.other().def == def) {
+      wpn_.addAmmo(def, a + r);
+      setTip(("+ MUNICION " + def->shortName).c_str());
+    } else {
+      wpn_.equip(wpn_.curIndex(), def, a, r);
+      pickCd_ = 0.9f;
+      setTip(def->name.c_str());
+    }
   }
 }
 
@@ -557,6 +643,7 @@ void Game::stepRemote(Bot& b, int id, float dt) {
     b.vit.tick(time_, dt);
     if (b.vit.dead && time_ >= b.vit.respawnAt && !roundOver_ && nStarted_) { respawnActor(id); return; }
   }
+  b.nrT = std::max(0.0f, b.nrT - dt);
   if (b.vit.dead) { b.st = Bot::Dead; b.ps.vel.x *= 0.8f; b.ps.vel.z *= 0.8f; return; }
   b.st = Bot::Patrol;
   if (!b.tvalid) { b.ps.pos = b.tp; b.tvalid = true; }

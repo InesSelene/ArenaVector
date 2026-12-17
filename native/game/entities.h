@@ -50,6 +50,7 @@ struct PickSpot {
   bool on = true, drop = false, used = false;
   float respawnT = 0, ttl = 0;
   int ammo = 0, reserve = 0;  // solo soltadas
+  char did[20] = {0};         // id de red de la soltada (la web: "d<N><jugador>")
 };
 
 struct Projectile {

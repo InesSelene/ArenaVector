@@ -70,6 +70,8 @@ class Game {
   Renderer& renderer() { return renderer_; }
   const PlayerState& player() const { return player_; }
   PlayerState& playerMut() { return player_; }  // pruebas
+  size_t mapPickCount() const { return mapPickCount_; }
+  const WeaponState& weapon() const { return wpn_; }
   const CollisionWorld& world() const { return world_; }
   WeaponState& weaponState() { return wpn_; }
   const std::vector<Dummy>& dummies() const { return dummies_; }
@@ -260,6 +262,17 @@ class Game {
   float hurtFlash_ = 0, deadT_ = 0;
   struct Feed { char text[48] = ""; float t = 0; };
   Feed feed_[4];
+  bool nAmbOk_ = false;                   // cliente: ambiente recibido del anfitrión (se reaplica al recargar el mapa)
+  float nAmbP_ = 0, nAmbT_ = 0;
+  uint32_t nAmbS_ = 0;
+  int dropCtr_ = 0;
+  float pickReqT_ = 0;
+  bool sentAds_ = false, sentRel_ = false;
+  PickSpot* addDrop(const WeaponDef* d, int ammo, int reserve, const Vec3& pos, const char* id);
+  void pickConsumed(int idx);                       // anfitrión: difunde `pk`/`dropgone`
+  void netGrantPick(int actor, int conn, const nlohmann::json& j);
+  void netPickMsg(const std::string& t, const nlohmann::json& j);   // cliente: pk, drop, dropgone, got
+  void netBroadcastDrop(const PickSpot& s);
   size_t mapPickCount_ = 0;  // las primeras entradas de picks_ son del mapa; después, hasta kMaxDrops soltadas
   char tip_[64] = "";
   char prompt_[96] = "";

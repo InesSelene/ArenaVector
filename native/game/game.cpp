@@ -61,6 +61,7 @@ void Game::setAmbience(float phase, const std::string& weather) {
   const float ph = phase >= 0 ? phase : (float)std::fmod(now / day, 1.0);
   amb_.init(map_, ph, (uint32_t)now);
   amb_.forceWeather(weather);
+  if (nrole_ == NetRole::Client && nAmbOk_) amb_.sync(nAmbP_, nAmbS_, nAmbT_); else nAmbOk_ = false;
   amb_.update(0.0f);
 }
 
@@ -288,7 +289,9 @@ void Game::spawnProjectileImpl(int owner, const Vec3& o, const Vec3& dir, const 
 void Game::explode(const Projectile& p, const Vec3& c) {
   const WeaponDef& d = *p.def;
   const float R = d.projRadius;
+  if (nrole_ == NetRole::Client) return;  // el efecto llega con `boom` del anfitrión
   fx_.boom(c, R);
+  if (nrole_ == NetRole::Host && nStarted_) nhost_.broadcast(nlohmann::json{{"t", "boom"}, {"id", ""}, {"p", nlohmann::json::array({std::round(c.x * 100.0f) / 100.0f, std::round(c.y * 100.0f) / 100.0f, std::round(-c.z * 100.0f) / 100.0f})}, {"r", R}});
   for (int i = 0; i < (int)dummies_.size(); ++i) {
     const Dummy& m = dummies_[(size_t)i];
     if (m.dead) continue;
@@ -359,17 +362,63 @@ void Game::spawnDrop(const WeaponSlot& s) {
 }
 
 void Game::spawnDropAt(const WeaponSlot& s, const Vec3& pos) {
-  if (!s.def) return;
+  if (!s.def || nrole_ == NetRole::Client) return;  // en red solo el anfitrión crea armas sueltas y las difunde (`drop`)
+  char id[20] = {0};
+  if (nrole_ == NetRole::Host && nStarted_) std::snprintf(id, sizeof id, "d%dh", dropCtr_++);
+  PickSpot* sp = addDrop(s.def, s.ammo, s.reserve, pos, id);
+  if (sp && id[0]) netBroadcastDrop(*sp);
+}
+
+PickSpot* Game::addDrop(const WeaponDef* def, int ammo, int reserve, const Vec3& pos, const char* id) {
+  if (!def) return nullptr;
   PickSpot* slot = nullptr;
   for (size_t i = mapPickCount_; i < picks_.size(); ++i) if (!picks_[i].on) { slot = &picks_[i]; break; }
   if (!slot) {
-    if (picks_.size() >= mapPickCount_ + kMaxDrops) return;
+    if (picks_.size() >= mapPickCount_ + kMaxDrops) return nullptr;
     picks_.emplace_back();  // sin reasignar: la capacidad se reservó en setupObjects
     slot = &picks_.back();
   }
-  slot->def = s.def; slot->drop = true; slot->on = true; slot->used = false; slot->ttl = kDropTtl;
+  slot->def = def; slot->drop = true; slot->on = true; slot->used = false; slot->ttl = kDropTtl;
   slot->pos = pos;
-  slot->ammo = s.ammo; slot->reserve = s.reserve;
+  slot->ammo = ammo; slot->reserve = reserve;
+  std::snprintf(slot->did, sizeof slot->did, "%s", id ? id : "");
+  return slot;
+}
+
+void Game::pickConsumed(int idx) {
+  if (nrole_ != NetRole::Host || !nStarted_) return;
+  const PickSpot& s = picks_[(size_t)idx];
+  if (s.drop) { if (s.did[0]) nhost_.broadcast(nlohmann::json{{"t", "dropgone"}, {"id", std::string(s.did)}}); }
+  else nhost_.broadcast(nlohmann::json{{"t", "pk"}, {"i", idx}, {"on", 0}});
+}
+
+/// Anfitrión: concede un arma a un jugador remoto si sigue disponible y está cerca (`grant` de Game.js) y le envía `got`.
+void Game::netGrantPick(int actor, int conn, const nlohmann::json& j) {
+  Bot& b = bots_[(size_t)(actor - 1)];
+  const std::string kind = j.value("kind", std::string());
+  int idx = -1;
+  if (kind == "spawn") { const int i = j.contains("id") && j["id"].is_number() ? j["id"].get<int>() : -1; if (i >= 0 && (size_t)i < mapPickCount_) idx = i; }
+  else if (kind == "drop" && j.contains("id") && j["id"].is_string()) {
+    const std::string id = j["id"].get<std::string>();
+    for (size_t i = mapPickCount_; i < picks_.size(); ++i) if (picks_[i].on && id == picks_[i].did) idx = (int)i;
+  }
+  if (idx < 0) return;
+  PickSpot& s = picks_[(size_t)idx];
+  if (!s.on || !s.def || std::hypot(b.ps.pos.x - s.pos.x, b.ps.pos.z - s.pos.z) > 3.5f) return;
+  const WeaponDef* def = s.def;
+  const int a = s.drop ? s.ammo : def->mag, r = s.drop ? s.reserve : def->reserve;
+  s.on = false; s.respawnT = kPickRespawn;
+  pickConsumed(idx);
+  const nlohmann::json* cw = j.contains("cw") && j["cw"].is_object() ? &j["cw"] : nullptr;
+  if (cw) {
+    const WeaponDef* cd = weapons_.find(cw->value("k", std::string()));
+    if (cd && cd != def) {
+      WeaponSlot ws; ws.def = cd; ws.ammo = std::min(cd->mag, cw->value("a", 0)); ws.reserve = std::min(WeaponState::ammoCap(*cd), cw->value("r", 0));
+      const Vec3 f = forwardFromAngles(b.ps.yaw, 0);
+      spawnDropAt(ws, {b.ps.pos.x + f.x * 2.4f, b.ps.pos.y, b.ps.pos.z + f.z * 2.4f});
+    }
+  }
+  nhost_.send(conn, nlohmann::json{{"t", "got"}, {"w", def->key}, {"a", a}, {"r", r}});
 }
 
 void Game::updatePickups(float dt, InputState& in, bool pressPickup) {
@@ -378,11 +427,12 @@ void Game::updatePickups(float dt, InputState& in, bool pressPickup) {
   float best = kReach;
   for (int i = 0; i < (int)picks_.size(); ++i) {
     PickSpot& s = picks_[(size_t)i];
-    if (s.drop) {
-      if (s.on) { s.ttl -= dt; if (s.ttl <= 0) s.on = false; }
+    if (nrole_ == NetRole::Client) {}  // en red el anfitrión manda: `pk`, `drop` y `dropgone`
+    else if (s.drop) {
+      if (s.on) { s.ttl -= dt; if (s.ttl <= 0) { s.on = false; pickConsumed(i); } }
     } else if (!s.on) {
       s.respawnT -= dt;
-      if (s.respawnT <= 0) s.on = true;
+      if (s.respawnT <= 0) { s.on = true; if (nrole_ == NetRole::Host && nStarted_) nhost_.broadcast(nlohmann::json{{"t", "pk"}, {"i", i}, {"on", 1}}); }
     }
     if (!s.on) continue;
     const float dx = player_.pos.x - s.pos.x, dz = player_.pos.z - s.pos.z, hd = std::sqrt(dx * dx + dz * dz);
@@ -394,7 +444,22 @@ void Game::updatePickups(float dt, InputState& in, bool pressPickup) {
   PickSpot& s = picks_[(size_t)near];
   const WeaponDef* def = pdef(s.def);
   const bool owned = wpn_.cur().def == def || wpn_.other().def == def;
-  auto consume = [&]() { s.on = false; s.respawnT = kPickRespawn; };
+  auto consume = [&]() { s.on = false; s.respawnT = kPickRespawn; pickConsumed(near); };
+  if (nrole_ == NetRole::Client) {  // el anfitrión decide: se pide y llega `got` (como requestPick de la web)
+    pickReqT_ -= dt;
+    auto request = [&](bool swap) {
+      nlohmann::json q{{"t", "pick"}, {"kind", s.drop ? "drop" : "spawn"}, {"id", s.drop ? nlohmann::json(std::string(s.did)) : nlohmann::json(near)}};
+      if (swap && wpn_.cur().def) q["cw"] = nlohmann::json{{"k", wpn_.cur().def->key}, {"a", wpn_.cur().ammo}, {"r", wpn_.cur().reserve}};
+      else q["cw"] = nullptr;
+      ncli_.send(q);
+      pickReqT_ = 0.6f;
+    };
+    if (owned) { if (!def->hasHeat && pickReqT_ <= 0) for (const WeaponSlot* sl : {&wpn_.cur(), &wpn_.other()}) if (sl->def == def && sl->reserve < WeaponState::ammoCap(*def)) { request(false); break; } return; }
+    std::snprintf(prompt_, sizeof prompt_, in.touch.enabled ? "RECOGER %s" : "E  RECOGER %s", def->shortName.c_str());
+    hasPrompt_ = true;
+    if (pressPickup && pickReqT_ <= 0) request(true);
+    return;
+  }
   if (owned) {  // misma arma: reabastece al pasar por encima
     const int amount = s.drop ? s.ammo + s.reserve : def->mag + def->reserve;
     if (!def->hasHeat && wpn_.addAmmo(def, amount)) {

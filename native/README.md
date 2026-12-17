@@ -117,6 +117,10 @@ Límites conocidos: no se sincronizan las armas del suelo (`pk`/`drop`/`pick`/`g
 - **Personalizar**: las pestañas van en una sola fila con desplazamiento automático a la elegida.
 - Pendiente: variante de escritorio (>520 px de alto) de estos menús y del HUD, y el arrastre con el dedo de las pestañas.
 
+## Hecho (N8, parte 3: Wi-Fi, huecos cerrados)
+
+Mismos mensajes que `Game.js`: `pk {i,on}` (armas del mapa), `drop {id,w,a,r,p}` / `dropgone {id}` (soltadas; el anfitrión las crea al morir alguien o al cambiar arma y las difunde), `pick {kind,id,cw}` (cliente -> anfitrión, que valida a menos de 3,5 m, suelta el arma cambiada a 2,4 m y responde `got {w,a,r}`), `boom {id,p,r}` (explosión de cohete: el cliente ya no explota los suyos, solo pinta el `boom`), `reload {id,d}` y `ads {id,v}` (se ven en el soldado remoto), y el ambiente (`amb: {p,s,t}` en el `welcome`, más un mensaje `amb {p,s,t0}` al empezar porque el anfitrión nativo reinicia el reloj). El `welcome` lleva ahora el estado de `pk` y `drops`. Granadas (`gr`) ya iban. Prueba `red_lan` ampliada: ambiente, recogida con `got`/`pk`/`drop`, `reload` y `ads`. Sin probar en test: `boom` (solo el camino de código) y el ambiente contra un anfitrión web real.
+
 ## Siguientes pasos
 
 - Sombras de objetos dinamicos, sonido, sincronizar armas del suelo y ambiente en red.
