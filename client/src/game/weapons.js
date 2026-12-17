@@ -261,7 +261,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
   let magNode = null;
   const Mag = (x, y, z, tilt, sz, build) => {
     const sc = cfg.mag === 'ext' ? 1.38 : 1, dir = new V3(0, -Math.cos(tilt), -Math.sin(tilt)), off2 = dir.scale((sz.h * (sc - 1)) / 2);
-    magNode = new B.TransformNode('mag', scene); magNode.parent = g; magNode.position.set(x + off2.x, y + off2.y, z + off2.z); magNode.rotation.x = tilt; magNode.scaling.y = sc;
+    magNode = new B.TransformNode('mag', scene); magNode.parent = g; magNode.position.set(x + off2.x, y + off2.y, z + off2.z); magNode.rotation.x = tilt; g.magScale = sc;
     const was = cur; cur = magNode; build(); cur = was;
     const P = (m, mt, mx, my, mz2) => { m.parent = magNode; m.position.set(mx, my, mz2); m.material = mt; m.isPickable = false; return m; };
     if (cfg.mag === 'fast') { P(Bx(sz.w + 0.012, 0.022, sz.d + 0.012, 0.004), gm, 0, -sz.h / 2 + 0.005, 0); P(Bx(sz.w + 0.004, 0.02, sz.d + 0.004, 0.004), tc, 0, sz.h * 0.28, 0); }
@@ -465,7 +465,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
   const gf = (() => { const hg = { rifle: [-0.06, 0.26], smg: [-0.06, 0.12], carbine: [-0.055, 0.3], shotgun: [-0.095, 0.3], rail: [-0.06, 0.3], launcher: [-0.135, 0.22], arc: [-0.135, 0.2] }[key]; return hg && Grip(hg[0], hg[1]); })();
   if (gf) fore = gf;
   mergeChildren(g, false);
-  if (magNode) mergeChildren(magNode, false);
+  if (magNode) { mergeChildren(magNode, false); magNode.scaling.y = g.magScale || 1; } // escalar DESPUÉS de fusionar: la fusión hornea la matriz mundial y una escala no uniforme del padre deforma/espeja el cargador
   for (const n of [boltNode, slideNode, ...(g.fins || [])]) if (n) mergeChildren(n, false);
   g.bolt = boltNode; g.slide = slideNode;
   g.magNode = magNode;
