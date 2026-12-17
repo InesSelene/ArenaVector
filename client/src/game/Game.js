@@ -21,6 +21,7 @@ const EYE = 1.62, GRAV = 19;
 const SUPP = { f: [900, 140], dur: 0.08, vol: 0.1, sfx: 'suppressed' };
 const capOf = (k) => Math.round(WEAPONS[k].reserve * 1.5);
 const now = () => performance.now();
+const BOT_DIFF = 3; // dificultad fija de los bots (Veterano): Ines no quiere elegirla en Ajustes
 
 export class Game {
   constructor(ctx) {
@@ -51,7 +52,7 @@ export class Game {
       physics: this.physics, fx: this.fx, audio: this.audio, pickups: this.pickups,
       posOf: (id) => this.posOf(id), ray: (s, o, d, r) => this.ray(s, o, d, r), ended: () => !!this.rules.matchEnd,
       damage: (...a) => this.damage(...a), volAt: (p) => this.volAt(p),
-      grant: (id, ref, cw) => this.grant(id, ref, cw), diff: () => this.settings.diff ?? 1, loud: this.loud,
+      grant: (id, ref, cw) => this.grant(id, ref, cw), diff: () => BOT_DIFF, loud: this.loud,
       grenade: (id, o, v) => { this.throwGrenade(id, o, v); this.net.broadcast({ t: 'gr', id, o: arr(o), v: arr(v) }); },
       onBotFire: (id, wk, o, ends) => { this.lastFire[id] = now(); this.loud[id] = [this.bots.t, 1]; if (this.net.role === 'host') this.net.broadcast({ t: 'fx', id, w: wk, o: arr(o), e: ends.map(arr) }); },
     });

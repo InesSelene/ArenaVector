@@ -24,7 +24,7 @@ const qs = new URLSearchParams(location.search);
 const TOUCH = qs.has('touch') || ((matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window) && !qs.has('desk'));
 if (TOUCH) document.body.classList.add('touch');
 
-const defaults = { q: TOUCH ? 'bajo' : 'alto', sens: 1, invertY: false, fov: 72, vol: 0.8, assist: 1, autofire: false, fireLeft: false, btnScale: 100, sensAds: 1, haptics: true, diff: 1, fps: false, server: '', cloud: false, name: 'Soldado', lo: defaultLoadout() };
+const defaults = { q: TOUCH ? 'bajo' : 'alto', sens: 1, invertY: false, fov: 72, vol: 0.8, assist: 1, autofire: false, fireLeft: false, btnScale: 100, sensAds: 1, haptics: true, diff: 3, fps: false, server: '', cloud: false, name: 'Soldado', lo: defaultLoadout() };
 const settings = Object.assign({}, defaults, Storage.get('settings', {}));
 if (qs.get('q') && QUALITY[qs.get('q')]) settings.q = qs.get('q');
 if (!QUALITY[settings.q]) settings.q = defaults.q;
