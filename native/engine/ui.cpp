@@ -20,6 +20,7 @@ constexpr float kPi = 3.14159265f;
 Renderer* g_r = nullptr;
 float g_clip[4] = {0, 0, 1e9f, 1e9f};   // x0, y0, x1, y1
 bool g_clipOn = false;
+float g_alpha = 1, g_dx = 0, g_dy = 0;  // opacidad global y desplazamiento (transiciones de pantalla)
 
 /* ---------- fuentes ---------- */
 struct Glyph { float u0 = 0, v0 = 0, u1 = 0, v1 = 0, w = 0, h = 0, xoff = 0, yoff = 0, adv = 0; bool has = false; };
@@ -67,7 +68,7 @@ inline void flush() { if (g_n && g_r) g_r->hudRaw(&g_buf[0].x, g_n); g_n = 0; }
 struct Flusher { ~Flusher() { flush(); } };
 inline void put(float x, float y, Color c, float u = -1, float v = 0) {
   if (g_n >= 2048) flush();
-  g_buf[g_n++] = V{x, y, u, v, c.r, c.g, c.b, c.a};
+  g_buf[g_n++] = V{x + g_dx, y + g_dy, u, v, c.r, c.g, c.b, c.a * g_alpha};
 }
 inline void tri3(float x0, float y0, Color c0, float x1, float y1, Color c1, float x2, float y2, Color c2) {
   if (g_n + 3 > 2048) flush();
@@ -213,7 +214,9 @@ bool init(Renderer& r) {
   return g_fontsOk && !g_icons.empty();
 }
 
-void begin(Renderer& r) { flush(); g_r = &r; g_clipOn = false; }
+void begin(Renderer& r) { flush(); g_r = &r; g_clipOn = false; g_alpha = 1; g_dx = g_dy = 0; }
+void setAlpha(float a) { flush(); g_alpha = a; }
+void setOffset(float dx, float dy) { flush(); g_dx = dx; g_dy = dy; }
 bool fontsReady() { return g_fontsOk; }
 
 void clip(float x, float y, float w, float h) { g_clip[0] = x; g_clip[1] = y; g_clip[2] = x + w; g_clip[3] = y + h; g_clipOn = true; }
@@ -276,6 +279,31 @@ float text(Font f, float px, float x, float baseline, const char* s, Color c, fl
     total = pen - x - spacing;
   }
   return total;
+}
+
+float textUp(Font f, float px, float bx, float by, const char* s, Color c, float spacing) {
+  Flusher f_;
+  const FontData& fd = g_font[f];
+  if (!fd.ok || !s || !g_r) return 0;
+  const float k = px / g_base;
+  float pen = 0;
+  int prev = 0;
+  for (const char* p = s; *p;) {
+    const int cp = nextCp(p);
+    const Glyph* g = glyphOf(fd, cp);
+    if (!g) g = glyphOf(fd, '?');
+    if (!g) continue;
+    if (prev) pen += kernOf(fd, prev, cp) * k;
+    if (g->has) {  // el texto lee de abajo arriba (girado -90 grados): x del glifo -> -y de pantalla, y del glifo -> x de pantalla
+      const float gx0 = pen + g->xoff * k, gx1 = gx0 + g->w * k, gy0 = g->yoff * k, gy1 = gy0 + g->h * k;
+      const float u0 = g->u0, u1 = g->u1, v0 = g->v0 + 4.0f, v1 = g->v1 + 4.0f;
+      put(bx + gy0, by - gx0, c, u0, v0); put(bx + gy0, by - gx1, c, u1, v0); put(bx + gy1, by - gx0, c, u0, v1);
+      put(bx + gy0, by - gx1, c, u1, v0); put(bx + gy1, by - gx1, c, u1, v1); put(bx + gy1, by - gx0, c, u0, v1);
+    }
+    pen += g->adv * k + spacing;
+    prev = cp;
+  }
+  return pen - spacing;
 }
 
 float textIn(Font f, float px, float x, float w, float cy, const char* s, Color c, Align al, float spacing, bool fit, float shadow) {

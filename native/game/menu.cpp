@@ -131,12 +131,12 @@ void Game::layoutUi() {
       const char* ml = set_.map == "random" ? "ALEATORIO" : "";
       for (const MapEntry& m : kMaps) if (set_.map == m.id) ml = m.label;
       std::snprintf(mapLbl, sizeof mapLbl, "%s", ml);
-      row(0, "JUGAR PRÁCTICA", Play, true);
-      row(1, "MULTIJUGADOR", OpenMulti);
-      row(2, "MAPA", PickMap, false, mapLbl);
-      row(3, "ARMADURA", OpenCustom);
-      row(4, "ARMERO", OpenArmory);
-      row(5, "AJUSTES", OpenSettings);
+      row(0, "JUGAR PRÁCTICA", Play, menuSel_ == 0);
+      row(1, "MULTIJUGADOR", OpenMulti, menuSel_ == 1);
+      row(2, "MAPA", PickMap, menuSel_ == 2, mapLbl);
+      row(3, "ARMADURA", OpenCustom, menuSel_ == 3);
+      row(4, "ARMERO", OpenArmory, menuSel_ == 4);
+      row(5, "AJUSTES", OpenSettings, menuSel_ == 5);
       break;
     }
     case Screen::Maps:
@@ -196,15 +196,17 @@ void Game::uiAction(int id) {
 namespace {
 using namespace ui;
 /// Pinta un botón según su tipo (estilo de la web: filas del menú, cajas de opciones, pestañas, tarjetas del Armero).
-void paintBtn(const Game::UiBtn& b, float k, float s) {
+void paintBtn(const Game::UiBtn& b, float k, float s, float an, float flash) {
   const Color sel = alpha(col::white, 0.2f);
   switch (b.kind) {
     case Game::KRow: {
-      if (b.sel) fillH(box(b.x, b.y, b.w, b.h), alpha(col::white, 0.27f), alpha(col::white, 0.06f));
+      // `an` (0..1) = barra de selección con la transición de color de .12 s del CSS; `flash` = destello al pulsar
+      const float a = std::max(an, 0.0f);
+      if (a > 0.01f || flash > 0.01f) fillH(box(b.x, b.y, b.w, b.h), alpha(col::white, 0.27f * a + 0.2f * flash), alpha(col::white, 0.06f * a + 0.05f * flash));
       const float cy = b.y + b.h * 0.5f;
-      textIn(b.sel ? Semi : Reg, 25 * k, b.x + 22 * k, b.w * 0.6f, cy, b.label, b.sel ? col::ink : alpha(col::dim, 0.92f), Left, 5.2f * k, false);
+      textIn(a > 0.5f ? Semi : Reg, 25 * k, b.x + 22 * k, b.w * 0.6f, cy, b.label, mix(ui::hex(0xaebdc8), col::ink, a), Left, 5.2f * k, false);
       if (b.sub[0]) textIn(Reg, 25 * k, b.x + 326 * k, b.w - 340 * k, cy, b.sub, col::ink, Left, 3.5f * k, true);
-      if (b.sel) textIn(Bold, 26 * k, b.x + b.w - 70 * k, 50 * k, cy, "›", col::ink, Right, 0, false);
+      if (a > 0.01f) textIn(Bold, 26 * k, b.x + b.w - 70 * k - (1 - a) * 10 * k, 50 * k, cy, "›", alpha(col::ink, a), Right, 0, false);
       break;
     }
     case Game::KText:
@@ -251,9 +253,10 @@ void paintBtn(const Game::UiBtn& b, float k, float s) {
     case Game::KOpt: {
       fill(box(b.x, b.y, b.w, b.h), alpha(col::white, b.sel ? 0.14f : 0.085f));
       if (b.sel) fill(box(b.x, b.y, 2.4f * s, b.h), col::hl);
-      const float u = b.h / 35.0f;
-      textIn(Semi, 9.0f * u * s, b.x + 11 * s, b.w - 16 * s, b.y + b.h * 0.33f, b.label, col::ink2, Left, 1.5f * s * u, true);
-      textIn(Reg, 7.4f * u * s, b.x + 11 * s, b.w - 16 * s, b.y + b.h * 0.74f, b.sub, col::mut, Left, 0, true);
+      const bool two = b.h >= 30 * s;  // con poco alto solo cabe el nombre (la descripción se solapaba con él)
+      const float u = std::min(1.0f, b.h / 35.0f);
+      textIn(Semi, 9.0f * u * s, b.x + 11 * s, b.w - 16 * s, b.y + b.h * (two ? 0.33f : 0.5f), b.label, col::ink2, Left, 1.5f * s * u, true);
+      if (two) textIn(Reg, 7.4f * u * s, b.x + 11 * s, b.w - 16 * s, b.y + b.h * 0.74f, b.sub, col::mut, Left, 0, true);
       break;
     }
     default: break;
@@ -268,12 +271,47 @@ void Game::drawUi() {
   layoutUi();
   ui::begin(r);
   const bool results = screen_ == Screen::Results, showcase = screen_ == Screen::Customize || screen_ == Screen::Armory;
-  if (!showcase) {
-    // velo oscuro a la izquierda (listas) o total (resultados / pausa)
-    const float a = results ? 0.84f : (screen_ == Screen::Paused ? 0.7f : 0.62f);
-    ui::fillH(ui::box(0, 0, W, H), ui::alpha(ui::hex(0x070b10), a), ui::alpha(ui::hex(0x070b10), results ? a : 0.12f));
-    ui::rectV(0, 0, W, 70 * k, ui::hex(0x04070b, 0.55f), ui::hex(0x04070b, 0));
+  // transición de pantalla: el velo y el contenido entran en 0,25 s (como `#ui::before{transition:opacity .25s}`) y el contenido se desliza un poco
+  if (screen_ != lastScr_) { lastScr_ = screen_; scrT0_ = menuT_; }
+  const float dtU = std::max(0.0f, std::min(0.1f, menuT_ - lastDrawT_));
+  lastDrawT_ = menuT_;
+  const float tt = std::max(0.0f, std::min(1.0f, (menuT_ - scrT0_) / 0.25f)), fade = tt * tt * (3.0f - 2.0f * tt);
+  if (screen_ == Screen::Customize) {  // body[data-screen=customize] #ui::before: el mismo velo, girado (el panel está a la derecha)
+    ui::setAlpha(fade);
+    struct St { float p; unsigned c; float a; };
+    const St st[4] = {{0.0f, 0x071019, 0.93f}, {0.34f, 0x0a1824, 0.70f}, {0.66f, 0x0c1e2c, 0.20f}, {1.0f, 0x0c1e2c, 0.04f}};
+    for (int i = 0; i < 3; ++i) {
+      const float x0 = W * (1.0f - st[i + 1].p), x1 = W * (1.0f - st[i].p);
+      ui::fillH(ui::box(x0, 0, x1 - x0 + 1, H), ui::hex(st[i + 1].c, st[i + 1].a), ui::hex(st[i].c, st[i].a));
+    }
+    ui::rect(0, 0, W, H, ui::hex(0x0e2232, 0.28f));
+    const float vx = W * 0.16f, vy = H * 0.24f;
+    const ui::Color d = ui::hex(0x02060a, 0.5f), z = ui::hex(0x02060a, 0);
+    ui::rectV(0, 0, W, vy, d, z); ui::rectV(0, H - vy, W, vy, z, d);
+    ui::fillH(ui::box(0, 0, vx, H), d, z); ui::fillH(ui::box(W - vx, 0, vx, H), z, d);
   }
+  if (!showcase) {
+    ui::setAlpha(fade);
+    if (menuOrbit()) {
+      // #ui::before de style.css: degradado frío de izquierda a derecha, capa azul acero y viñeta
+      struct St { float p; unsigned c; float a; };
+      const St st[4] = {{0.0f, 0x071019, 0.93f}, {0.32f, 0x0a1824, 0.74f}, {0.62f, 0x0c1e2c, 0.26f}, {1.0f, 0x0c1e2c, 0.06f}};
+      for (int i = 0; i < 3; ++i) ui::fillH(ui::box(W * st[i].p, 0, W * (st[i + 1].p - st[i].p) + 1, H), ui::hex(st[i].c, st[i].a), ui::hex(st[i + 1].c, st[i + 1].a));
+      ui::rect(0, 0, W, H, ui::hex(0x0e2232, 0.28f));
+      const float vx = W * 0.16f, vy = H * 0.24f;
+      const ui::Color d = ui::hex(0x02060a, 0.5f), z = ui::hex(0x02060a, 0);
+      ui::rectV(0, 0, W, vy, d, z); ui::rectV(0, H - vy, W, vy, z, d);
+      ui::fillH(ui::box(0, 0, vx, H), d, z); ui::fillH(ui::box(W - vx, 0, vx, H), z, d);
+      const float vp = 34 * s, vlen = ui::textWidth(ui::Semi, vp, "MENÚ PRINCIPAL", 0.14f * vp);
+      ui::textUp(ui::Semi, vp, 10 * s + vp * 0.84f, H * 0.5f + vlen * 0.5f, "MENÚ PRINCIPAL", ui::hex(0xbed4e2, 0.13f), 0.14f * vp);
+    } else {
+      // velo oscuro a la izquierda (listas) o total (resultados / pausa)
+      const float a = results ? 0.84f : (screen_ == Screen::Paused ? 0.7f : 0.62f);
+      ui::fillH(ui::box(0, 0, W, H), ui::alpha(ui::hex(0x070b10), a), ui::alpha(ui::hex(0x070b10), results ? a : 0.12f));
+      ui::rectV(0, 0, W, 70 * k, ui::hex(0x04070b, 0.55f), ui::hex(0x04070b, 0));
+    }
+  }
+  ui::setAlpha(fade); ui::setOffset(-(1.0f - fade) * 22 * k, 0);
   if (screen_ == Screen::Multi) drawMulti();
   const char* title = "MENÚ PRINCIPAL";
   switch (screen_) {
@@ -356,8 +394,19 @@ void Game::drawUi() {
     (void)x0;
   }
   if (showcase) drawCustom();
-  for (int i = 0; i < uiN_; ++i) paintBtn(ui_[i], k, s);
+  int ri = 0;
+  for (int i = 0; i < uiN_; ++i) {
+    const UiBtn& b = ui_[i];
+    float an = b.sel ? 1.0f : 0.0f, fl = 0;
+    if (b.kind == KRow && ri < 8) {
+      rowAnim_[ri] += ((b.sel ? 1.0f : 0.0f) - rowAnim_[ri]) * std::min(1.0f, dtU / 0.12f);
+      an = rowAnim_[ri++];
+    }
+    if (b.id == pressId_ && menuT_ - pressT_ < 0.18f) fl = 1.0f - (menuT_ - pressT_) / 0.18f;
+    paintBtn(b, k, s, an, fl);
+  }
   ui::unclip();
+  ui::setAlpha(1); ui::setOffset(0, 0);
 }
 
 }  // namespace av

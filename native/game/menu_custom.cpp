@@ -310,13 +310,15 @@ void Game::drawPreview3D(const CameraView& cam) {
   if (!soldierOk_ || prevGpu_ < 0) return;
   rebuildBotModels();
   const Vec3 rgt = normalize(cross(f, Vec3{0, 1, 0}));
-  const float side = screen_ == Screen::Menu ? 1.25f : -1.25f;
-  const Vec3 pos = cam.eye + f * (screen_ == Screen::Menu ? 3.4f : 3.0f) + rgt * side + Vec3{0, -1.15f, 0};
+  const bool orbit = sceneOrbit();
+  const float side = -1.25f;
+  // menú principal: el soldado posa en el `showcase` del mapa y mira a +z de Babylon (la cámara es la que gira, como en la web)
+  const Vec3 pos = orbit ? map_.showcase : cam.eye + f * 3.0f + rgt * side + Vec3{0, -1.15f, 0};
   const WeaponDef* wd = pw_.find("rifle");
   const WeaponModel* wm = wmodel(wd);
   SoldierPose sp;
   const float dt = 1.0f / 60.0f;
-  animateSoldier(prevRig_, soldier_, wm, "rifle", dt, pos, cam.yaw + 3.14159f + menuT_ * 0.7f, sp, sout_);
+  animateSoldier(prevRig_, soldier_, wm, "rifle", dt, pos, orbit ? 0.0f : cam.yaw + 3.14159f + menuT_ * 0.7f, sp, sout_);
   ModelPal pal[8];
   fillPal(pal, lo_);
   r.drawModel(prevGpu_, sout_.bones, SoldierModel::kJoints, pal, 8, {0, 0, 0}, 0);

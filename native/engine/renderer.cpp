@@ -314,7 +314,7 @@ void main() {
     vec3 c = t4.rgb * smoothstep(0.4, 0.9, t4.a);
     float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
     float sat = (mx - mn) / max(mx, 1e-3);
-    float k = smoothstep(0.72, 0.98, mx) * smoothstep(0.55, 0.85, sat);  // solo lo muy brillante y de color (neón), no el cielo ni la niebla
+    float k = smoothstep(0.72, 0.98, mx) * smoothstep(0.55, 0.85, sat) * (c.b >= c.r ? 1.0 : 0.3);  // neón cian/azul a tope; cálidos (franjas, lava) muy poco  // solo lo muy brillante y de color (neón), no el cielo ni la niebla
     oCol = vec4(c * k, 1.0);
     return;
   }

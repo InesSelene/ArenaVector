@@ -317,6 +317,17 @@ class Game {
   UiBtn ui_[48];
   int uiN_ = 0;
   float menuT_ = 0;
+  Screen lastScr_ = Screen::Playing;      // transiciones de pantalla (fundido del velo y deslizamiento del contenido)
+  Ambience menuAmb_;                      // ambiente fijo de día para el fondo del menú (la web no oscurece el mapa del menú)
+  std::string menuAmbMap_;
+  float scrT0_ = -10, pressT_ = -10;
+  int pressId_ = -1, menuSel_ = 0;
+  float lastDrawT_ = 0;
+  float rowAnim_[8] = {1, 0, 0, 0, 0, 0, 0, 0};   // intensidad (0..1) de la barra de cada fila del menú: se acerca a la elegida en ~0,12 s como el `transition` del CSS
+  float camR_ = 4.2f, camY_ = 0.9f, camX_ = 2.2f, camT_ = 0;   // órbita suavizada (radio, altura del objetivo, desplazamiento lateral)
+  bool sceneOrbit() const { return menuOrbit() || screen_ == Screen::Customize; }
+  bool menuOrbit() const { return screen_ == Screen::Menu || screen_ == Screen::Maps || (screen_ == Screen::Settings && settingsBack_ == Screen::Menu); }
+  void menuCamera(CameraView& cam);   // órbita del menú web (ArcRotateCamera alrededor del soldado)
   struct ResultRow { const char* name = ""; int kills = 0, deaths = 0; bool me = false; };
   ResultRow res_[kMaxActors];
   int resN_ = 0, resWinner_ = 0, pendingWinner_ = -1;

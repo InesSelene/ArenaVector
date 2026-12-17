@@ -32,6 +32,9 @@ bool init(Renderer& r);
 /// Fija el renderizador al que dibujan las demás funciones (cada fotograma) y limpia el recorte.
 void begin(Renderer& r);
 bool fontsReady();
+/// Opacidad global y desplazamiento de todo lo que se dibuje a continuación (fundidos y deslizamientos de pantalla). `begin` los restablece.
+void setAlpha(float a);
+void setOffset(float dx, float dy);
 
 // ---------- recorte (solo cuadros y texto; las formas redondeadas se descartan si quedan fuera) ----------
 void clip(float x, float y, float w, float h);
@@ -49,6 +52,8 @@ float text(Font f, float px, float x, float baseline, const char* s, Color c, fl
 /// Texto dentro de [x, x+w] con las mayúsculas centradas verticalmente en cy. fit: encoge el tamaño si no cabe.
 float textIn(Font f, float px, float x, float w, float cy, const char* s, Color c, Align al = Left, float spacing = 0, bool fit = true, float shadow = 0);
 /// Mayúsculas (ASCII y acentos latinos de UTF-8) en un búfer rotatorio.
+/// Texto girado -90 grados (lee de abajo arriba): `bx` = x de la línea base, `by` = y donde empieza. Como writing-mode vertical + rotate(180deg) del CSS.
+float textUp(Font f, float px, float bx, float by, const char* s, Color c, float spacing = 0);
 const char* upper(const char* s);
 
 // ---------- formas ----------

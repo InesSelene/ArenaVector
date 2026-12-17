@@ -518,13 +518,18 @@ void Game::update(float dt, InputState& in) {
     amb_.update(dt > 0.1f ? 0.1f : dt);
     const bool live = nrole_ != NetRole::Off && nStarted_ && (screen_ == Screen::Paused || screen_ == Screen::Results || (screen_ == Screen::Settings && settingsBack_ == Screen::Paused));
     if (live) simIdle(dt); else time_ += dt > 0.1f ? 0.1f : dt;
-    if (screen_ == Screen::Menu || screen_ == Screen::Maps || screen_ == Screen::Settings || screen_ == Screen::Customize || screen_ == Screen::Armory) player_.yaw += dt * 0.12f;
+    if (screen_ == Screen::Customize || screen_ == Screen::Armory) player_.yaw += dt * 0.12f;
     layoutUi();
     if (in.backPress) { if (!handleBack()) quit_ = true; }
     else if (in.uiTap) {
       for (int i = 0; i < uiN_; ++i) {
         const UiBtn& b = ui_[i];
-        if (in.uiX >= b.x && in.uiX <= b.x + b.w && in.uiY >= b.y && in.uiY <= b.y + b.h) { uiAction(b.id); break; }
+        if (in.uiX >= b.x && in.uiX <= b.x + b.w && in.uiY >= b.y && in.uiY <= b.y + b.h) {
+          if (b.kind == KRow && screen_ == Screen::Menu) menuSel_ = i;  // como `onpointerdown: mFocus(i)` de la web: la selección salta a la fila pulsada
+          pressId_ = b.id; pressT_ = menuT_;
+          uiAction(b.id);
+          break;
+        }
       }
     }
     in.uiTap = in.backPress = false;
@@ -578,15 +583,47 @@ static void drawDummy(Renderer& r, const Dummy& m) {
   r.objPrism(mul(M, makeTRS({0, 0.02f, 0}, 1.5708f, 0, 0, 1)), 0.45f, 0.02f, 10, {0.15f, 0.17f, 0.2f}, 0);
 }
 
+/// Cámara del menú principal: la misma órbita que `camFor('main')` de menu.js (ArcRotateCamera alpha = pi/2 + 0,5 + 0,25 t, beta 1,38, radio 4,2, fov 0,8,
+/// objetivo sobre el soldado) con el desplazamiento de pantalla que lo deja a la derecha. Las cuentas se hacen en el sistema de Babylon y se pasan al nativo (z invertida).
+void Game::menuCamera(CameraView& cam) {
+  const Vec3 sc = map_.showcase;
+  const float aspect = (float)renderer_.width() / (float)std::max(1, renderer_.height());
+  const bool touch = aspect > 2.0f;
+  float tr = 4.2f, ty = 0.9f, tx = touch ? 2.2f : 1.3f, alpha = 1.5708f + 0.5f + 0.25f * menuT_;
+  if (screen_ == Screen::Customize) {
+    // customize.js: focus(vista) con radio/altura de VIEWS (cabeza 1,6/1,62; torso 2,1/1,2; piernas 2,3/0,45; entero 4,3/0,9) y el soldado a la izquierda del panel
+    static const int kView[8] = {0, 1, 1, 1, 2, 1, 3, 3};  // casco, pecho, hombros, rodillas, mochila, emblema, colores -> cabeza/torso/piernas/entero
+    static const float kR[4] = {1.6f, 2.1f, 2.3f, 4.3f}, kY[4] = {1.62f, 1.2f, 0.45f, 0.9f};
+    const int v = kView[std::max(0, std::min(7, custCat_))];
+    tr = kR[v]; ty = kY[v]; tx = (touch ? -1.5f : -1.0f) * (tr / 4.3f);
+    alpha = 1.5708f - 0.45f + std::sin(menuT_ * 0.35f) * 0.25f;
+  }
+  const float dt = std::max(0.0f, std::min(0.1f, menuT_ - camT_));
+  camT_ = menuT_;
+  const float e = screen_ == Screen::Customize ? 1.0f - std::exp(-dt * 11.0f) : 1.0f;  // transición suave entre vistas (f = 0,18 por fotograma en la web)
+  if (screen_ == Screen::Customize) { camR_ += (tr - camR_) * e; camY_ += (ty - camY_) * e; camX_ += (tx - camX_) * e; }
+  else { camR_ = tr; camY_ = ty; camX_ = tx; }
+  const float beta = 1.38f, R = camR_;
+  const Vec3 t{sc.x, sc.y + camY_, sc.z};
+  const Vec3 eye0{t.x + R * std::cos(alpha) * std::sin(beta), t.y + R * std::cos(beta), t.z - R * std::sin(alpha) * std::sin(beta)};
+  const Vec3 f = normalize(t - eye0);
+  cam.yaw = std::atan2(-f.x, -f.z); cam.pitch = std::asin(clampf(f.y, -1, 1)); cam.fovY = 0.8f;
+  cam.eye = eye0 - normalize(cross(f, Vec3{0, 1, 0})) * camX_;
+}
+
 void Game::render(const InputState& in) {
   if (!glReady_) return;
   CameraView cam;
   cam.eye = eye();
   cam.yaw = player_.yaw + wpn_.viewYaw(); cam.pitch = player_.pitch + wpn_.viewPitch();
-  const bool showcase = screen_ == Screen::Customize || screen_ == Screen::Armory || screen_ == Screen::Menu;
-  if (showcase) { cam.yaw = player_.yaw; cam.pitch = 0; cam.eye.y = player_.pos.y + params_.eye; }
+  const bool showcase = screen_ == Screen::Customize || screen_ == Screen::Armory || sceneOrbit();
   cam.fovY = fov_;
-  renderer_.setLook(amb_.look());
+  if (showcase) { cam.yaw = player_.yaw; cam.pitch = 0; cam.eye.y = player_.pos.y + params_.eye; }
+  if (sceneOrbit()) menuCamera(cam);
+  if (sceneOrbit()) {
+    if (menuAmbMap_ != map_.id) { menuAmb_.init(map_, 0.0f, 1u); menuAmb_.forceWeather("clear"); menuAmb_.update(0.0f); menuAmbMap_ = map_.id; }
+    renderer_.setLook(menuAmb_.look());
+  } else renderer_.setLook(amb_.look());
   const bool shop = screen_ == Screen::Armory && shop_.gpu >= 0;
   renderer_.setMapVisible(!shop);
   if (shop) {
@@ -653,7 +690,7 @@ void Game::render(const InputState& in) {
   if (showcase) drawPreview3D(cam);
   drawGrenades(cam.eye, fwd);
   fx_.draw(renderer_, cam.eye);
-  weather_.draw(renderer_, cam.eye, time_, amb_.fx(), amb_.fxIntensity(), Weather::countFor(renderer_.quality()));
+  if (!sceneOrbit()) weather_.draw(renderer_, cam.eye, time_, amb_.fx(), amb_.fxIntensity(), Weather::countFor(renderer_.quality()));
   renderer_.flushWorld();
 
   if (screen_ != Screen::Playing) { drawUi(); renderer_.endFrame(); return; }

@@ -98,6 +98,12 @@ Límites conocidos: no se sincronizan las armas del suelo (`pk`/`drop`/`pick`/`g
 - `NODE_PATH=/opt/node22/lib/node_modules npm run export:data` regenera iconos, siluetas y taller. Comparativas web/nativo: `python3 tools/sidebyside.py web.png nativo.png salida.png`; referencias web con `tools/webref.mjs`.
 - Peso añadido a los assets: fuentes ~415 KB, taller ~500 KB, iconos +16 KB (el APK los comprime).
 
+## Hecho (N7: calidad de imagen y menu como la web)
+
+- **Imagen** (`engine/renderer.*`): MSAA 4x en Media/Alta (FBO multimuestra + `glBlitFramebuffer`, si el equipo no lo admite se reintenta sin el); resplandor de emisivos en Alta (paso de brillo a 1/4, desenfoque separable de 9 toques, suma aditiva; el cielo se excluye con alfa 0); especular del sol por material (`spec` de `mats`, potencia 48); sombra dinamica de soldados en Alta (mapa de profundidad de 1024 con los modelos del fotograma anterior); anisotropico 4x/8x; texto SDF con supermuestreo de 4 toques cuando la letra es pequena. La web no aplica mapeo de tonos ni gamma, el nativo tampoco.
+- **Menu**: camara y escena de `camFor('main')` (`Game::menuCamera`), soldado en `ENV.showcase` (`MapData::showcase`), velo e indicaciones de `#ui::before`, texto vertical (`ui::textUp`), fundido/deslizamiento de pantalla (`ui::setAlpha/setOffset`) y barra de seleccion animada. Personalizar usa la misma camara con las vistas de `customize.js`.
+- Referencias web: `tools/webref2.mjs` (Playwright + Vite). Comparativas y diferencias: ver `igual2/diferencias.md` en la carpeta de salida.
+
 ## Siguientes pasos
 
 - Sombras de objetos dinamicos, sonido, sincronizar armas del suelo y ambiente en red.

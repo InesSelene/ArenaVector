@@ -89,6 +89,7 @@ struct MapData {
   std::string skyFile;                 // data/maps/<id>_sky.png (vacío = sin cielo)
   float skyRotY = 0;
   MapAmb amb;
+  Vec3 showcase{0, 3.6f, 0};          // dónde posa el soldado del menú (mundo nativo)
   float killY = -1e9f;                 // abismo (lava): por debajo se muere
   std::vector<std::pair<Vec3, Vec3>> links;  // saltos de un solo sentido (LINKS)
 };

@@ -23,7 +23,7 @@ const shot = async (n) => { await sleep(1800); await page.screenshot({ path: `${
 await shot('menu');
 await page.evaluate(() => __av.game.openCustomize()); await sleep(1200); await shot('personalizar');
 await page.evaluate(() => __av.game.backToMain()); await sleep(500);
-await page.evaluate(() => __av.game.openArmory && __av.game.openArmory()); await sleep(3000); await shot('armero');
+await page.evaluate(() => __av.game.openArmory && __av.game.openArmory()); await sleep(1500); await page.evaluate(() => { try { __av.game.armory.pick('rifle'); } catch (e) { console.error('pick', e.message); } }); await sleep(2500); await shot('armero');
 await page.evaluate(() => __av.UI.show('main'));
 await page.evaluate(() => __av.start('practice', 'kepler')); await sleep(5000);
 await page.evaluate(() => { __av.forceActive(true); __av.game.map.ambience.sync({ p: 0, s: 1, t: 0 }); }); await shot('hud_dia');
