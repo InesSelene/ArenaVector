@@ -1582,6 +1582,141 @@
    "tex": "crate",
    "u": 1,
    "v": 1
+  },
+  "dDark": {
+   "base": [
+    0.1059,
+    0.1216,
+    0.1412
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.3
+  },
+  "dGlow#7ee8ff": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    0.4941,
+    0.9098,
+    1
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "dPipe": {
+   "base": [
+    0.4902,
+    0.5216,
+    0.5569
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.7
+  },
+  "dPanel": {
+   "base": [
+    0.298,
+    0.3255,
+    0.3608
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.45
+  },
+  "dScrM#7ee8ff": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "dVentM": {
+   "base": [
+    1,
+    1,
+    1
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.2
+  },
+  "dSignMGLC-1#7ee8ff": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "dCrate": {
+   "base": [
+    0.4196,
+    0.3529,
+    0.2627
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.12
+  },
+  "dDrum": {
+   "base": [
+    0.5412,
+    0.2314,
+    0.1725
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.4
   }
  }
 }
