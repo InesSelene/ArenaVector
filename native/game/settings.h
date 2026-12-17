@@ -1,0 +1,23 @@
+// Ajustes del jugador (calidad, sensibilidad, límite de FPS, mapa elegido) guardados en un archivo de texto pequeño «clave=valor».
+// La ruta la decide la plataforma (SDL_GetPrefPath en PC, internalDataPath en Android); aquí no se toca el sistema de archivos salvo por esa ruta.
+#pragma once
+#include <string>
+
+namespace av {
+
+struct Settings {
+  int quality = 1;        // 0 baja, 1 media, 2 alta
+  float sens = 1.0f;      // multiplicador de la sensibilidad base (0.4 .. 2.5)
+  int fpsCap = 60;        // 30, 60 o 0 (= máximo, sin sincronía vertical)
+  std::string map = "kepler";  // id del mapa o "random"
+  bool operator==(const Settings& o) const { return quality == o.quality && sens == o.sens && fpsCap == o.fpsCap && map == o.map; }
+};
+
+/// Lee `path` sobre `s` (los valores ausentes o inválidos se dejan como están). false si no existe el archivo.
+bool loadSettings(const std::string& path, Settings& s);
+/// Escribe `s` en `path`. false si no se pudo.
+bool saveSettings(const std::string& path, const Settings& s);
+/// Ajusta a valores válidos (rangos y valores permitidos).
+void clampSettings(Settings& s);
+
+}  // namespace av

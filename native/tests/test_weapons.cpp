@@ -248,6 +248,8 @@ int main(int argc, char** argv) {
   // --- juego completo sin GL: disparar a un muñeco, matarlo; recoger un arma ---
   {
     Game g;
+    g.setBots(0);
+    g.setDummies(true);
     CHECK(g.loadData("kepler", err), "%s", err.c_str());
     CHECK(!g.dummies().empty(), "sin muñecos");
     // busca un muñeco y una posición a 8 m con línea de tiro directa
@@ -259,7 +261,7 @@ int main(int argc, char** argv) {
         const Vec3 p{m.pos.x + 8.0f * std::cos(a * kDeg), m.pos.y, m.pos.z + 8.0f * std::sin(a * kDeg)};
         const Vec3 e{p.x, p.y + 1.62f, p.z};
         const Vec3 d = normalize(m.bodyCenter() - e);
-        const RayResult r = g.castRay(e, d, 30);
+        const RayResult r = g.castRay(e, d, 30, Game::kPlayerId);
         // y que haya suelo bajo los pies
         float fd;
         Vec3 fn;
@@ -275,7 +277,7 @@ int main(int argc, char** argv) {
       const Vec3 dir = normalize(dm.bodyCenter() - g.eye());
       const float yaw = std::atan2(-dir.x, -dir.z), pitch = std::asin(dir.y);
       g.placeAt({g.player().pos.x, g.player().pos.y, -g.player().pos.z}, yaw / kDeg, pitch / kDeg);
-      CHECK(g.castRay(g.eye(), g.aimDir(), 100).kind == RayResult::Dummy, "la mira no da al muñeco");
+      CHECK(g.castRay(g.eye(), g.aimDir(), 100, Game::kPlayerId).kind == RayResult::Dummy, "la mira no da al muñeco");
       in.ads = true;
       for (int i = 0; i < 30; ++i) g.update(kDt, in);  // apuntar: menos dispersión
       in.fire = true;

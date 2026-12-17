@@ -35,7 +35,11 @@ static bool resolve(PlayerState& s, const ControllerParams& p, const CollisionWo
 void controllerStep(PlayerState& s, const ControllerParams& p, const CollisionWorld& w, float dt, float fwd, float right, bool jump) {
   float sy = std::sin(s.yaw), cy = std::cos(s.yaw);
   Vec3 f{-sy, 0, -cy}, r{cy, 0, -sy};
-  Vec3 wish = f * fwd + r * right;
+  controllerStepWish(s, p, w, dt, f * fwd + r * right, jump);
+}
+
+void controllerStepWish(PlayerState& s, const ControllerParams& p, const CollisionWorld& w, float dt, const Vec3& wishIn, bool jump) {
+  Vec3 wish = wishIn;
   float wl = length(wish);
   if (wl > 1) wish = wish * (1.0f / wl);
   Vec3 target = wish * p.speed;

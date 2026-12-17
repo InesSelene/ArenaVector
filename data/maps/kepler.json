@@ -972,5 +972,207 @@
     "#7f8a96"
    ]
   ]
+ },
+ "sky": {
+  "file": "maps/kepler_sky.png",
+  "rotY": 2.3
+ },
+ "AMB": {
+  "daySeconds": 300,
+  "weatherSeconds": 70,
+  "weights": {
+   "clear": 0.52,
+   "fog": 0.25,
+   "rain": 0.24
+  },
+  "weathers": {
+   "clear": {
+    "label": "Despejado"
+   },
+   "fog": {
+    "label": "Niebla",
+    "fog": 3,
+    "gray": 0.5,
+    "k": 0.9
+   },
+   "rain": {
+    "label": "Lluvia",
+    "fog": 1.8,
+    "gray": 0.6,
+    "k": 0.75,
+    "fx": "rain"
+   },
+   "snow": {
+    "label": "Nieve",
+    "fog": 1.6,
+    "gray": 0.35,
+    "k": 0.95,
+    "fx": "snow"
+   },
+   "ash": {
+    "label": "Ceniza",
+    "fog": 2,
+    "gray": 0.2,
+    "k": 0.8,
+    "fx": "ash",
+    "tint": [
+     1,
+     0.7,
+     0.55
+    ]
+   }
+  }
+ },
+ "mats": {
+  "mFloor": {
+   "base": [
+    1,
+    1,
+    1
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.12,
+   "tex": "floor",
+   "u": 24,
+   "v": 24
+  },
+  "mCore": {
+   "base": [
+    0.0392,
+    0.2,
+    0.251
+   ],
+   "emit": [
+    0.2118,
+    0.8392,
+    1
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.3
+  },
+  "mPad": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    0.3608,
+    1,
+    0.6157
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "mWall": {
+   "base": [
+    1,
+    1,
+    1
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.25,
+   "tex": "wall",
+   "u": 1,
+   "v": 1
+  },
+  "mMetal": {
+   "base": [
+    1,
+    1,
+    1
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.5,
+   "tex": "metal",
+   "u": 1,
+   "v": 1
+  },
+  "mLight": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    0.2784,
+    0.902,
+    1
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "mTrim": {
+   "base": [
+    1,
+    1,
+    1
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.2,
+   "tex": "trim",
+   "u": 1,
+   "v": 1
+  },
+  "mWarm": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    1,
+    0.6902,
+    0.3216
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "mCrate": {
+   "base": [
+    1,
+    1,
+    1
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.15,
+   "tex": "crate",
+   "u": 1,
+   "v": 1
+  }
  }
 }

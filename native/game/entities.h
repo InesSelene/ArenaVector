@@ -59,4 +59,13 @@ struct Projectile {
   bool on = false;
 };
 
+/// Granada en vuelo (port de grenade.js / Game.js: tickGrenades). Gravedad 19, mecha 1,8 s, rebota contra el mapa.
+struct Grenade {
+  Vec3 pos, vel, w;     // w: velocidad angular (solo visual)
+  Vec3 rot;             // ángulos acumulados
+  float t = 1.8f, ph = 0, bt = 0;
+  int owner = 0;
+  bool on = false, ground = false;
+};
+
 }  // namespace av

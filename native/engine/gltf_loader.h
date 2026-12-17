@@ -25,6 +25,7 @@ struct GltfPrim {
   bool hidden = false;          // hid_: colisión invisible, no se dibuja
   std::vector<float> pos;       // 3 por vértice, mundo
   std::vector<float> nrm;       // 3 por vértice, mundo
+  std::vector<float> uv;        // 2 por vértice (convención glTF: v hacia abajo); vacío si no hay
   std::vector<uint32_t> idx;    // triángulos
 };
 

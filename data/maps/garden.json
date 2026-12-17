@@ -1365,5 +1365,282 @@
     "#f0f0f0"
    ]
   ]
+ },
+ "sky": {
+  "file": "maps/garden_sky.png",
+  "rotY": 0.2
+ },
+ "AMB": {
+  "daySeconds": 300,
+  "weatherSeconds": 70,
+  "weights": {
+   "clear": 0.52,
+   "fog": 0.25,
+   "rain": 0.24
+  },
+  "weathers": {
+   "clear": {
+    "label": "Despejado"
+   },
+   "fog": {
+    "label": "Niebla",
+    "fog": 3,
+    "gray": 0.5,
+    "k": 0.9
+   },
+   "rain": {
+    "label": "Lluvia",
+    "fog": 1.8,
+    "gray": 0.6,
+    "k": 0.75,
+    "fx": "rain"
+   },
+   "snow": {
+    "label": "Nieve",
+    "fog": 1.6,
+    "gray": 0.35,
+    "k": 0.95,
+    "fx": "snow"
+   },
+   "ash": {
+    "label": "Ceniza",
+    "fog": 2,
+    "gray": 0.2,
+    "k": 0.8,
+    "fx": "ash",
+    "tint": [
+     1,
+     0.7,
+     0.55
+    ]
+   }
+  }
+ },
+ "mats": {
+  "jFloor": {
+   "base": [
+    0.8745,
+    0.9098,
+    0.8471
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.3,
+   "tex": "floor",
+   "u": 24,
+   "v": 24
+  },
+  "jPad": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    0.3608,
+    1,
+    0.6157
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "jWall": {
+   "base": [
+    0.9333,
+    0.9569,
+    0.9333
+   ],
+   "emit": [
+    0.3373,
+    0.3922,
+    0.3373
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.3,
+   "tex": "wall",
+   "u": 1,
+   "v": 1
+  },
+  "jRib": {
+   "base": [
+    0.9529,
+    0.9725,
+    0.9529
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.5
+  },
+  "jGlow": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    0.6157,
+    1,
+    0.6902
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "jGlass": {
+   "base": [
+    0.749,
+    0.9098,
+    0.8471
+   ],
+   "emit": [
+    0.6588,
+    0.8784,
+    0.7843
+   ],
+   "alpha": 0.1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "jMetal": {
+   "base": [
+    0.9137,
+    0.9412,
+    0.9176
+   ],
+   "emit": [
+    0.3608,
+    0.4078,
+    0.3686
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.5,
+   "tex": "metal",
+   "u": 1,
+   "v": 1
+  },
+  "jTrim": {
+   "base": [
+    0.5608,
+    0.8784,
+    0.6275
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.2,
+   "tex": "trim",
+   "u": 1,
+   "v": 1
+  },
+  "jPlanter": {
+   "base": [
+    0.8118,
+    0.851,
+    0.8196
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.2,
+   "tex": "crate",
+   "u": 1,
+   "v": 1
+  },
+  "jLeaf2": {
+   "base": [
+    0.4784,
+    0.7961,
+    0.3098
+   ],
+   "emit": [
+    0.102,
+    0.2275,
+    0.0471
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.12
+  },
+  "jLeaf": {
+   "base": [
+    0.2471,
+    0.6157,
+    0.2902
+   ],
+   "emit": [
+    0.0471,
+    0.1647,
+    0.0627
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.12
+  },
+  "jWater": {
+   "base": [
+    0.1647,
+    0.5608,
+    0.7216
+   ],
+   "emit": [
+    0.0588,
+    0.2902,
+    0.4
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.9
+  },
+  "jBark": {
+   "base": [
+    0.4784,
+    0.3529,
+    0.2353
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.1
+  },
+  "jLamp": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    1,
+    0.949,
+    0.7686
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  }
  }
 }

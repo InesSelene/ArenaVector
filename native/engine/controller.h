@@ -23,4 +23,7 @@ struct PlayerState {
 /// Un paso fijo. moveFwd/moveRight en -1..1 (ya con zona muerta); jump = pulsado.
 void controllerStep(PlayerState& s, const ControllerParams& p, const CollisionWorld& world, float dt, float moveFwd, float moveRight, bool jump);
 
+/// Igual, con la dirección deseada ya en el mundo (módulo <= 1): la usan los bots.
+void controllerStepWish(PlayerState& s, const ControllerParams& p, const CollisionWorld& world, float dt, const Vec3& wish, bool jump);
+
 }  // namespace av
