@@ -6,6 +6,12 @@
 #include <cstring>
 
 #include "gl_api.h"
+#include "assets.h"
+
+#define STBI_ONLY_PNG
+#define STBI_NO_STDIO
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
 
 #ifdef ARENA_ANDROID
 #include <android/log.h>
@@ -37,33 +43,89 @@ namespace av {
 #define SHADER_HEAD "#version 330 core\n"
 #endif
 
+// Sombra del sol (mapa estático): común a la escena y a los objetos. 0 = apagada, 1 = una muestra con filtrado bilineal del hardware, 2 = 4 muestras (Alta).
+#define SHADOW_FN "uniform sampler2DShadow uShTex;\nuniform vec2 uShCfg;\n" \
+  "float shadowAt(vec3 s) {\n" \
+  "  if (uShCfg.x < 0.5 || s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z > 1.0) return 1.0;\n" \
+  "  float z = s.z - 0.0012;\n" \
+  "  if (uShCfg.x < 1.5) return texture(uShTex, vec3(s.xy, z));\n" \
+  "  vec2 o = vec2(0.75 * uShCfg.y);\n" \
+  "  return 0.25 * (texture(uShTex, vec3(s.xy + vec2(-o.x, -o.y), z)) + texture(uShTex, vec3(s.xy + vec2(o.x, -o.y), z)) +\n" \
+  "                 texture(uShTex, vec3(s.xy + vec2(-o.x, o.y), z)) + texture(uShTex, vec3(s.xy + vec2(o.x, o.y), z)));\n" \
+  "}\n"
+
 static const char* kSceneVS = SHADER_HEAD R"(
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec4 aNrm;
-uniform mat4 uVP;
-uniform vec3 uHemiS, uHemiG, uSunDir, uSunCol;
-out vec3 vLit;
+layout(location=2) in vec2 aUV;
+uniform mat4 uVP, uShVP;
+uniform vec3 uHemiS, uHemiG, uSunDir;
+uniform vec2 uUVs;
+out vec3 vHemi;
+out float vNdl;
 out vec3 vPos;
+out vec2 vUV;
+out vec3 vSh;
 void main() {
   vec3 n = normalize(aNrm.xyz);
-  vec3 hemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
-  vLit = hemi + uSunCol * max(dot(n, -uSunDir), 0.0);
+  vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
+  vNdl = max(dot(n, -uSunDir), 0.0);
   vPos = aPos;
+  vUV = aUV * uUVs;
+  vSh = (uShVP * vec4(aPos + n * 0.07, 1.0)).xyz * 0.5 + 0.5;
   gl_Position = uVP * vec4(aPos, 1.0);
 }
 )";
 
-static const char* kSceneFS = SHADER_HEAD R"(
-in vec3 vLit;
+static const char* kSceneFS = SHADER_HEAD SHADOW_FN R"(
+in vec3 vHemi;
+in float vNdl;
 in vec3 vPos;
-uniform vec3 uEye, uFogCol, uBase, uEmit;
+in vec2 vUV;
+in vec3 vSh;
+uniform sampler2D uTex;
+uniform vec3 uEye, uFogCol, uBase, uEmit, uSunCol;
 uniform float uFogDen, uAlpha;
 out vec4 oCol;
 void main() {
   float d = length(vPos - uEye);
   float f = exp(-d * d * uFogDen * uFogDen);  // niebla EXP2 como Babylon
-  vec3 c = uBase * vLit + uEmit;
+  float sh = vNdl > 0.0 ? shadowAt(vSh) : 1.0;
+  vec3 lit = vHemi + uSunCol * (vNdl * sh);
+  vec3 c = (uBase * lit + uEmit) * texture(uTex, vUV).rgb;
   oCol = vec4(mix(uFogCol, c, f), uAlpha);
+}
+)";
+
+static const char* kShadowVS = SHADER_HEAD R"(
+layout(location=0) in vec3 aPos;
+uniform mat4 uSdVP;
+void main() { gl_Position = uSdVP * vec4(aPos, 1.0); }
+)";
+static const char* kShadowFS = SHADER_HEAD R"(
+out vec4 oCol;
+void main() { oCol = vec4(1.0); }
+)";
+
+static const char* kSkyVS = SHADER_HEAD R"(
+out vec2 vP;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vP = p * 2.0 - 1.0;
+  gl_Position = vec4(vP, 1.0, 1.0);  // profundidad 1: solo donde no hay geometría
+}
+)";
+static const char* kSkyFS = SHADER_HEAD R"(
+in vec2 vP;
+uniform sampler2D uTex;
+uniform vec3 uR, uU, uF, uTint;
+uniform float uRot;
+out vec4 oCol;
+void main() {
+  vec3 d = normalize(uF + uR * vP.x + uU * vP.y);
+  float t = acos(clamp(d.y, -1.0, 1.0)) * 0.31830989;
+  float u = (atan(d.z, d.x) - uRot) * 0.15915494;  // equirrectangular como la esfera de Babylon (z de Babylon = -z nativa)
+  oCol = vec4(texture(uTex, vec2(u, 1.0 - t)).rgb * uTint, 1.0);
 }
 )";
 
@@ -71,33 +133,43 @@ static const char* kObjVS = SHADER_HEAD R"(
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec4 aNrm;
 layout(location=2) in vec4 aCol;
-uniform mat4 uVP;
-uniform vec3 uHemiS, uHemiG, uSunDir, uSunCol;
-out vec3 vLit;
+uniform mat4 uVP, uShVP;
+uniform vec3 uHemiS, uHemiG;
+out vec3 vHemi;
+out float vNdl;
 out vec3 vPos;
 out vec3 vCol;
+out vec3 vSh;
+out float vEm;
+uniform vec3 uSunDir;
 void main() {
   vec3 n = normalize(aNrm.xyz);
-  vec3 hemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
-  vec3 lit = hemi + uSunCol * max(dot(n, -uSunDir), 0.0);
-  vLit = mix(lit, vec3(1.0), aNrm.w);
+  vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
+  vNdl = max(dot(n, -uSunDir), 0.0);
+  vEm = aNrm.w;
   vCol = aCol.rgb;
   vPos = aPos;
+  vSh = (uShVP * vec4(aPos + n * 0.07, 1.0)).xyz * 0.5 + 0.5;
   gl_Position = uVP * vec4(aPos, 1.0);
 }
 )";
 
-static const char* kObjFS = SHADER_HEAD R"(
-in vec3 vLit;
+static const char* kObjFS = SHADER_HEAD SHADOW_FN R"(
+in vec3 vHemi;
+in float vNdl;
 in vec3 vPos;
 in vec3 vCol;
-uniform vec3 uEye, uFogCol;
+in vec3 vSh;
+in float vEm;
+uniform vec3 uEye, uFogCol, uSunCol;
 uniform float uFogDen;
 out vec4 oCol;
 void main() {
   float d = length(vPos - uEye);
   float f = exp(-d * d * uFogDen * uFogDen);
-  oCol = vec4(mix(uFogCol, vCol * vLit, f), 1.0);
+  float sh = (vNdl > 0.0 && vEm < 0.5) ? shadowAt(vSh) : 1.0;
+  vec3 lit = mix(vHemi + uSunCol * (vNdl * sh), vec3(1.0), vEm);
+  oCol = vec4(mix(uFogCol, vCol * lit, f), 1.0);
 }
 )";
 
@@ -180,11 +252,17 @@ bool Renderer::init() {
   progBlit_ = program(kBlitVS, kBlitFS);
   progObj_ = program(kObjVS, kObjFS);
   progFx_ = program(kFxVS, kFxFS);
-  if (!progScene_ || !progHud_ || !progBlit_ || !progObj_ || !progFx_) return false;
+  progSky_ = program(kSkyVS, kSkyFS);
+  progShadow_ = program(kShadowVS, kShadowFS);
+  if (!progScene_ || !progHud_ || !progBlit_ || !progObj_ || !progFx_ || !progSky_ || !progShadow_) return false;
   auto U = [](unsigned p, const char* n) { return glGetUniformLocation(p, n); };
   uVP_ = U(progScene_, "uVP"); uEye_ = U(progScene_, "uEye"); uHemiS_ = U(progScene_, "uHemiS"); uHemiG_ = U(progScene_, "uHemiG");
   uSunDir_ = U(progScene_, "uSunDir"); uSunCol_ = U(progScene_, "uSunCol"); uFogCol_ = U(progScene_, "uFogCol"); uFogDen_ = U(progScene_, "uFogDen");
   uBase_ = U(progScene_, "uBase"); uEmit_ = U(progScene_, "uEmit"); uAlpha_ = U(progScene_, "uAlpha");
+  uTex_ = U(progScene_, "uTex"); uUVs_ = U(progScene_, "uUVs"); uShVP_ = U(progScene_, "uShVP"); uShOn_ = U(progScene_, "uShCfg"); uShTex_ = U(progScene_, "uShTex");
+  uoShVP_ = U(progObj_, "uShVP"); uoShOn_ = U(progObj_, "uShCfg"); uoShTex_ = U(progObj_, "uShTex");
+  uSkyTex_ = U(progSky_, "uTex"); uSkyR_ = U(progSky_, "uR"); uSkyU_ = U(progSky_, "uU"); uSkyF_ = U(progSky_, "uF"); uSkyTint_ = U(progSky_, "uTint"); uSkyRot_ = U(progSky_, "uRot");
+  uSdVP_ = U(progShadow_, "uSdVP");
   uHudScr_ = U(progHud_, "uScr"); uBlitTex_ = U(progBlit_, "uTex");
   uoVP_ = U(progObj_, "uVP"); uoEye_ = U(progObj_, "uEye"); uoHemiS_ = U(progObj_, "uHemiS"); uoHemiG_ = U(progObj_, "uHemiG");
   uoSunDir_ = U(progObj_, "uSunDir"); uoSunCol_ = U(progObj_, "uSunCol"); uoFogCol_ = U(progObj_, "uFogCol"); uoFogDen_ = U(progObj_, "uFogDen");
@@ -214,6 +292,14 @@ bool Renderer::init() {
   glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
   glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(2 * sizeof(float)));
   glGenVertexArrays(1, &blitVao_);
+  {  // textura blanca de 1x1 para los materiales sin textura
+    const uint8_t white[4] = {255, 255, 255, 255};
+    glGenTextures(1, &whiteTex_);
+    glBindTexture(GL_TEXTURE_2D, whiteTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  }
   inited_ = true;
   return true;
 }
@@ -262,17 +348,72 @@ void Renderer::setQuality(Quality q) {
   if (inited_ && w_ > 0) createTargets();
 }
 
-void Renderer::uploadMap(const GltfScene& scene, const MapEnv& env) {
+unsigned Renderer::loadTexture(const std::string& rel, bool repeat) {
+  std::vector<uint8_t> file;
+  if (!assetRead(rel, file)) { LOGE("Falta la textura %s", rel.c_str()); return 0; }
+  int w = 0, h = 0, n = 0;
+  uint8_t* px = stbi_load_from_memory(file.data(), (int)file.size(), &w, &h, &n, 4);
+  if (!px) { LOGE("Textura no válida: %s", rel.c_str()); return 0; }
+  unsigned t = 0;
+  glGenTextures(1, &t);
+  glBindTexture(GL_TEXTURE_2D, t);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  stbi_image_free(px);
+  if (repeat) glGenerateMipmap(GL_TEXTURE_2D);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, repeat ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+  return t;
+}
+
+void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
   for (auto& b : batches_) { glDeleteBuffers(1, &b.vbo); glDeleteBuffers(1, &b.ibo); glDeleteVertexArrays(1, &b.vao); }
   batches_.clear();
-  mats_ = scene.materials;
-  env_ = env;
-  for (int m = 0; m < (int)mats_.size(); ++m) {
+  for (unsigned t : texIds_) glDeleteTextures(1, &t);
+  texIds_.clear();
+  if (skyTex_) { glDeleteTextures(1, &skyTex_); skyTex_ = 0; }
+  look_.env = map.env;
+  // --- materiales: tabla del JSON (valores del juego web) o, si falta, los del .glb ---
+  rmats_.clear();
+  std::map<std::string, int> texIndex;
+  for (const GltfMaterial& gm : scene.materials) {
+    RMat r;
+    auto it = map.mats.find(gm.name);
+    if (it != map.mats.end()) {
+      const MapMat& m = it->second;
+      r.base = m.base; r.emit = m.emit; r.alpha = m.alpha; r.unlit = m.unlit; r.u = m.uScale; r.v = m.vScale;
+      for (int k = 0; k < 3; ++k) r.pulse[k] = m.pulse[k];
+      if (!m.tex.empty()) {
+        auto ti = texIndex.find(m.tex);
+        if (ti == texIndex.end()) {
+          unsigned t = loadTexture("textures/" + m.tex + ".png", true);
+          if (t) { texIds_.push_back(t); ti = texIndex.emplace(m.tex, (int)texIds_.size() - 1).first; }
+        }
+        if (ti != texIndex.end()) r.tex = ti->second;
+      }
+    } else {
+      r.base = {gm.base[0], gm.base[1], gm.base[2]}; r.emit = {gm.emissive[0], gm.emissive[1], gm.emissive[2]}; r.alpha = gm.alpha;
+    }
+    r.blend = r.alpha < 0.999f || gm.blend;
+    r.doubleSided = gm.doubleSided;
+    rmats_.push_back(r);
+  }
+  hasSky_ = false;
+  if (!map.skyFile.empty()) {
+    skyTex_ = loadTexture(map.skyFile, false);
+    hasSky_ = skyTex_ != 0;
+    skyRot_ = map.skyRotY;
+  }
+  // --- geometría por material: 24 bytes por vértice (pos 3f, normal 3b + 1, uv 2f) ---
+  bmin_ = {1e9f, 1e9f, 1e9f}; bmax_ = {-1e9f, -1e9f, -1e9f};
+  for (int m = 0; m < (int)rmats_.size(); ++m) {
     size_t nv = 0, ni = 0;
     for (auto& p : scene.prims) if (p.material == m && !p.hidden) { nv += p.pos.size() / 3; ni += p.idx.size(); }
     if (!ni) continue;
     const bool idx32 = nv > 65535;
-    std::vector<uint8_t> vb(nv * 16);
+    std::vector<uint8_t> vb(nv * 24);
     std::vector<uint8_t> ib(ni * (idx32 ? 4 : 2));
     size_t vo = 0, io = 0, base = 0;
     for (auto& p : scene.prims) {
@@ -280,10 +421,14 @@ void Renderer::uploadMap(const GltfScene& scene, const MapEnv& env) {
       if (p.material != m) continue;
       const size_t n = p.pos.size() / 3;
       for (size_t v = 0; v < n; ++v) {
-        uint8_t* d = &vb[(vo + v) * 16];
+        uint8_t* d = &vb[(vo + v) * 24];
         std::memcpy(d, &p.pos[v * 3], 12);
         for (int c = 0; c < 3; ++c) d[12 + c] = (uint8_t)(int8_t)std::lround(clampf(p.nrm[v * 3 + c], -1, 1) * 127.0f);
         d[15] = 0;
+        const float uv[2] = {p.uv.empty() ? 0.0f : p.uv[v * 2], p.uv.empty() ? 0.0f : p.uv[v * 2 + 1]};
+        std::memcpy(d + 16, uv, 8);
+        bmin_ = {std::min(bmin_.x, p.pos[v * 3]), std::min(bmin_.y, p.pos[v * 3 + 1]), std::min(bmin_.z, p.pos[v * 3 + 2])};
+        bmax_ = {std::max(bmax_.x, p.pos[v * 3]), std::max(bmax_.y, p.pos[v * 3 + 1]), std::max(bmax_.z, p.pos[v * 3 + 2])};
       }
       for (uint32_t k : p.idx) {
         uint32_t id = (uint32_t)base + k;
@@ -300,25 +445,126 @@ void Renderer::uploadMap(const GltfScene& scene, const MapEnv& env) {
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)vb.size(), vb.data(), GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b.ibo);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)ib.size(), ib.data(), GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 16, (void*)0);
-    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, 16, (void*)12);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 24, (void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, 24, (void*)12);
+    glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 24, (void*)16);
     batches_.push_back(b);
   }
   glBindVertexArray(0);
   mapReady_ = true;
+  shadowDirty_ = true;
+}
+
+/// Mapa de sombras del sol: proyección ortográfica que encaja la caja del mapa. Se dibuja una sola vez (la dirección del sol no cambia).
+void Renderer::buildShadow() {
+  shadowDirty_ = false;
+  if (shadowTex_) { glDeleteTextures(1, &shadowTex_); shadowTex_ = 0; }
+  if (shadowFbo_) { glDeleteFramebuffers(1, &shadowFbo_); shadowFbo_ = 0; }
+  shadowSize_ = shadowSizeOf(quality_);
+  if (!shadowSize_ || !mapReady_ || batches_.empty()) { shadowSize_ = 0; return; }
+  const Vec3 f = normalize(look_.env.sunDir);
+  const Vec3 up = std::fabs(f.y) > 0.99f ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+  const Vec3 r = normalize(cross(f, up)), u = cross(r, f);
+  float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+  for (int i = 0; i < 8; ++i) {
+    const Vec3 p{(i & 1) ? bmax_.x : bmin_.x, (i & 2) ? bmax_.y : bmin_.y, (i & 4) ? bmax_.z : bmin_.z};
+    const float x = dot(r, p), y = dot(u, p), z = -dot(f, p);
+    x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); z0 = std::min(z0, z); z1 = std::max(z1, z);
+  }
+  const float nearP = -z1 - 2.0f, farP = -z0 + 2.0f;
+  Mat4 view = Mat4::identity();
+  view.m[0] = r.x; view.m[4] = r.y; view.m[8] = r.z;
+  view.m[1] = u.x; view.m[5] = u.y; view.m[9] = u.z;
+  view.m[2] = -f.x; view.m[6] = -f.y; view.m[10] = -f.z;
+  Mat4 pr{};
+  pr.m[0] = 2.0f / (x1 - x0); pr.m[5] = 2.0f / (y1 - y0); pr.m[10] = -2.0f / (farP - nearP);
+  pr.m[12] = -(x1 + x0) / (x1 - x0); pr.m[13] = -(y1 + y0) / (y1 - y0); pr.m[14] = -(farP + nearP) / (farP - nearP); pr.m[15] = 1;
+  shadowVP_ = mul(pr, view);
+  glGenTextures(1, &shadowTex_);
+  glBindTexture(GL_TEXTURE_2D, shadowTex_);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadowSize_, shadowSize_, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+  glGenFramebuffers(1, &shadowFbo_);
+  glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowTex_, 0);
+  const GLenum none = GL_NONE;
+  glDrawBuffers(1, &none);
+  glReadBuffer(GL_NONE);
+  if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    LOGE("FBO de sombras incompleto: sin sombras");
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &shadowFbo_); glDeleteTextures(1, &shadowTex_);
+    shadowFbo_ = shadowTex_ = 0; shadowSize_ = 0;
+    return;
+  }
+  glViewport(0, 0, shadowSize_, shadowSize_);
+  glDisable(GL_BLEND);
+  glEnable(GL_DEPTH_TEST);
+  glDepthMask(GL_TRUE);
+  glDisable(GL_CULL_FACE);
+  glEnable(GL_POLYGON_OFFSET_FILL);
+  glPolygonOffset(2.0f, 4.0f);
+  glClear(GL_DEPTH_BUFFER_BIT);
+  glUseProgram(progShadow_);
+  glUniformMatrix4fv(uSdVP_, 1, GL_FALSE, shadowVP_.m);
+  for (const Batch& b : batches_) {
+    if (rmats_[b.material].blend) continue;  // el cristal no proyecta sombra
+    glBindVertexArray(b.vao);
+    glDrawElements(GL_TRIANGLES, b.count, b.idx32 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, nullptr);
+  }
+  glDisable(GL_POLYGON_OFFSET_FILL);
+  glEnable(GL_CULL_FACE);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 void Renderer::drawBatches(bool blendPass) {
+  glActiveTexture(GL_TEXTURE0);
+  int lastTex = -2;
   for (const Batch& b : batches_) {
-    const GltfMaterial& m = mats_[b.material];
+    const RMat& m = rmats_[b.material];
     if (m.blend != blendPass) continue;
-    glUniform3f(uBase_, m.base[0], m.base[1], m.base[2]);
-    glUniform3f(uEmit_, m.emissive[0], m.emissive[1], m.emissive[2]);
+    Vec3 em = m.emit;
+    if (!m.unlit) em = {em.x * look_.emitTint.x, em.y * look_.emitTint.y, em.z * look_.emitTint.z};
+    if (m.pulse[2] > 0) { const float k = m.pulse[0] + m.pulse[1] * std::sin(timeSeconds * 1000.0f / m.pulse[2]); em = em * k; }
+    glUniform3f(uBase_, m.base.x, m.base.y, m.base.z);
+    glUniform3f(uEmit_, em.x, em.y, em.z);
     glUniform1f(uAlpha_, m.alpha);
+    if (m.tex != lastTex) {
+      glBindTexture(GL_TEXTURE_2D, m.tex >= 0 ? texIds_[(size_t)m.tex] : whiteTex_);
+      glUniform2f(uUVs_, m.tex >= 0 ? m.u : 1.0f, m.tex >= 0 ? m.v : 1.0f);
+      lastTex = m.tex;
+    } else glUniform2f(uUVs_, m.tex >= 0 ? m.u : 1.0f, m.tex >= 0 ? m.v : 1.0f);
     if (m.doubleSided) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
     glBindVertexArray(b.vao);
     glDrawElements(GL_TRIANGLES, b.count, b.idx32 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, nullptr);
   }
+}
+
+void Renderer::drawSky(const CameraView& cam, float aspect) {
+  if (!hasSky_) return;
+  const Vec3 f = forwardFromAngles(cam.yaw, cam.pitch), r = normalize(cross(f, Vec3{0, 1, 0})), u = cross(r, f);
+  const float th = std::tan(cam.fovY * 0.5f);
+  glUseProgram(progSky_);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, skyTex_);
+  glUniform1i(uSkyTex_, 0);
+  glUniform3f(uSkyF_, f.x, f.y, f.z);
+  glUniform3f(uSkyR_, r.x * th * aspect, r.y * th * aspect, r.z * th * aspect);
+  glUniform3f(uSkyU_, u.x * th, u.y * th, u.z * th);
+  glUniform3f(uSkyTint_, look_.skyTint.x, look_.skyTint.y, look_.skyTint.z);
+  glUniform1f(uSkyRot_, skyRot_);
+  glDepthMask(GL_FALSE);
+  glDepthFunc(GL_LEQUAL);
+  glDisable(GL_CULL_FACE);
+  glBindVertexArray(blitVao_);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  glDepthFunc(GL_LESS);
+  glDepthMask(GL_TRUE);
 }
 
 void Renderer::beginFrame(const CameraView& cam) {
@@ -328,6 +574,8 @@ void Renderer::beginFrame(const CameraView& cam) {
     camR_ = normalize(cross(f, Vec3{0, 1, 0}));
     camU_ = cross(camR_, f);
   }
+  if (shadowDirty_) buildShadow();
+  const MapEnv& env = look_.env;
   glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
   glViewport(0, 0, rw_, rh_);
   glDisable(GL_BLEND);
@@ -335,7 +583,7 @@ void Renderer::beginFrame(const CameraView& cam) {
   glDepthMask(GL_TRUE);
   glFrontFace(GL_CCW);
   glCullFace(GL_BACK);
-  glClearColor(env_.clear.x, env_.clear.y, env_.clear.z, 1);
+  glClearColor(env.clear.x, env.clear.y, env.clear.z, 1);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   if (!mapReady_) return;
   eye_ = cam.eye;
@@ -344,17 +592,28 @@ void Renderer::beginFrame(const CameraView& cam) {
   glUseProgram(progScene_);
   worldVP_ = vp_;
   glUniformMatrix4fv(uVP_, 1, GL_FALSE, vp_.m);
+  glUniformMatrix4fv(uShVP_, 1, GL_FALSE, shadowVP_.m);
   glUniform3f(uEye_, eye_.x, eye_.y, eye_.z);
-  glUniform3f(uHemiS_, env_.hemiSky.x, env_.hemiSky.y, env_.hemiSky.z);
-  glUniform3f(uHemiG_, env_.hemiGround.x, env_.hemiGround.y, env_.hemiGround.z);
-  glUniform3f(uSunDir_, env_.sunDir.x, env_.sunDir.y, env_.sunDir.z);
-  glUniform3f(uSunCol_, env_.sunColor.x, env_.sunColor.y, env_.sunColor.z);
-  glUniform3f(uFogCol_, env_.fog.x, env_.fog.y, env_.fog.z);
-  glUniform1f(uFogDen_, env_.density);
+  glUniform3f(uHemiS_, env.hemiSky.x, env.hemiSky.y, env.hemiSky.z);
+  glUniform3f(uHemiG_, env.hemiGround.x, env.hemiGround.y, env.hemiGround.z);
+  glUniform3f(uSunDir_, env.sunDir.x, env.sunDir.y, env.sunDir.z);
+  glUniform3f(uSunCol_, env.sunColor.x, env.sunColor.y, env.sunColor.z);
+  glUniform3f(uFogCol_, env.fog.x, env.fog.y, env.fog.z);
+  glUniform1f(uFogDen_, env.density);
+  glUniform1i(uTex_, 0);
+  glUniform1i(uShTex_, 1);
+  glUniform2f(uShOn_, shadowSize_ ? (quality_ == Quality::Alta ? 2.0f : 1.0f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
+  if (!shadowSize_) {  // sin sombras: whiteTex_ no tiene comparación; el shader no la usa (uShCfg.x = 0)
+  }
+  glActiveTexture(GL_TEXTURE0);
   drawBatches(false);
+  drawSky(cam, aspect);
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   glDepthMask(GL_FALSE);
+  glUseProgram(progScene_);
   drawBatches(true);
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
@@ -456,9 +715,16 @@ void Renderer::fxVertex(bool additive, const Vec3& p, float r, float g, float b,
   else if (fxAN_ < kMaxFxVerts) fxA_[fxAN_++] = v;
 }
 
-void Renderer::setObjUniforms(const Mat4& vp, float fogDen) {
+void Renderer::setObjUniforms(const Mat4& vp, float fogDen, bool shadows) {
+  const MapEnv& env_ = look_.env;
   glUseProgram(progObj_);
   glUniformMatrix4fv(uoVP_, 1, GL_FALSE, vp.m);
+  glUniformMatrix4fv(uoShVP_, 1, GL_FALSE, shadowVP_.m);
+  glUniform1i(uoShTex_, 1);
+  glUniform2f(uoShOn_, shadows && shadowSize_ ? (quality_ == Quality::Alta ? 2.0f : 1.0f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
+  glActiveTexture(GL_TEXTURE0);
   glUniform3f(uoEye_, eye_.x, eye_.y, eye_.z);
   glUniform3f(uoHemiS_, env_.hemiSky.x, env_.hemiSky.y, env_.hemiSky.z);
   glUniform3f(uoHemiG_, env_.hemiGround.x, env_.hemiGround.y, env_.hemiGround.z);
@@ -468,13 +734,13 @@ void Renderer::setObjUniforms(const Mat4& vp, float fogDen) {
   glUniform1f(uoFogDen_, fogDen);
 }
 
-void Renderer::drawDyn(const Mat4& vp, float fogDen) {
+void Renderer::drawDyn(const Mat4& vp, float fogDen, bool shadows) {
   glEnable(GL_DEPTH_TEST);
   glDepthMask(GL_TRUE);
   glDisable(GL_BLEND);
   glEnable(GL_CULL_FACE);
   if (objN_) {
-    setObjUniforms(vp, fogDen);
+    setObjUniforms(vp, fogDen, shadows);
     glBindVertexArray(objVao_);
     glBindBuffer(GL_ARRAY_BUFFER, objVbo_);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(objN_ * sizeof(ObjVert)), obj_, GL_STREAM_DRAW);
@@ -506,7 +772,7 @@ void Renderer::drawDyn(const Mat4& vp, float fogDen) {
 
 void Renderer::flushWorld() {
   if (!mapReady_) { objN_ = fxAN_ = fxBN_ = 0; return; }
-  drawDyn(worldVP_, env_.density);
+  drawDyn(worldVP_, look_.env.density, true);
 }
 
 void Renderer::beginViewmodel(const CameraView& cam, float fovY, float zn, float zf) {
@@ -518,7 +784,7 @@ void Renderer::beginViewmodel(const CameraView& cam, float fovY, float zn, float
 
 void Renderer::flushViewmodel() {
   if (!mapReady_) { objN_ = fxAN_ = fxBN_ = 0; return; }
-  drawDyn(vp_, 0.0f);
+  drawDyn(vp_, 0.0f, false);
 }
 
 bool Renderer::project(const Vec3& p, float& sx, float& sy) const {
@@ -572,6 +838,15 @@ void Renderer::destroy() {
   if (objVao_) glDeleteVertexArrays(1, &objVao_);
   if (fxVbo_) glDeleteBuffers(1, &fxVbo_);
   if (fxVao_) glDeleteVertexArrays(1, &fxVao_);
+  for (unsigned t : texIds_) glDeleteTextures(1, &t);
+  texIds_.clear();
+  if (skyTex_) glDeleteTextures(1, &skyTex_);
+  if (whiteTex_) glDeleteTextures(1, &whiteTex_);
+  if (shadowTex_) glDeleteTextures(1, &shadowTex_);
+  if (shadowFbo_) glDeleteFramebuffers(1, &shadowFbo_);
+  if (progSky_) glDeleteProgram(progSky_);
+  if (progShadow_) glDeleteProgram(progShadow_);
+  skyTex_ = whiteTex_ = shadowTex_ = shadowFbo_ = progSky_ = progShadow_ = 0;
   if (progObj_) glDeleteProgram(progObj_);
   if (progFx_) glDeleteProgram(progFx_);
   objVbo_ = objVao_ = fxVbo_ = fxVao_ = progObj_ = progFx_ = 0;

@@ -55,7 +55,7 @@ void Game::setupObjects() {
 bool Game::initGL(int w, int h) {
   if (!renderer_.init()) return false;
   renderer_.resize(w, h);
-  renderer_.uploadMap(scene_, map_.env);
+  renderer_.uploadMap(scene_, map_);
   glReady_ = true;
   return true;
 }

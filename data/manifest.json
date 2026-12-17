@@ -1,6 +1,6 @@
 {
- "dataVersion": 1,
- "protocol": 1,
+ "dataVersion": 2,
+ "protocol": 2,
  "generator": "tools/export-data.mjs",
  "maps": [
   "kepler",
@@ -10,36 +10,80 @@
  ],
  "files": [
   {
+   "path": "maps/foundry_sky.png",
+   "bytes": 159288
+  },
+  {
    "path": "maps/foundry.glb",
-   "bytes": 385804
+   "bytes": 398244
   },
   {
    "path": "maps/foundry.json",
-   "bytes": 7892
+   "bytes": 10106
+  },
+  {
+   "path": "maps/garden_sky.png",
+   "bytes": 185530
   },
   {
    "path": "maps/garden.glb",
-   "bytes": 715760
+   "bytes": 724852
   },
   {
    "path": "maps/garden.json",
-   "bytes": 9527
+   "bytes": 12764
+  },
+  {
+   "path": "maps/glacier_sky.png",
+   "bytes": 191149
   },
   {
    "path": "maps/glacier.glb",
-   "bytes": 827588
+   "bytes": 844500
   },
   {
    "path": "maps/glacier.json",
-   "bytes": 9342
+   "bytes": 12324
+  },
+  {
+   "path": "maps/kepler_sky.png",
+   "bytes": 112358
   },
   {
    "path": "maps/kepler.glb",
-   "bytes": 410340
+   "bytes": 425816
   },
   {
    "path": "maps/kepler.json",
-   "bytes": 6559
+   "bytes": 8840
+  },
+  {
+   "path": "textures/armor.png",
+   "bytes": 20258
+  },
+  {
+   "path": "textures/crate.png",
+   "bytes": 21307
+  },
+  {
+   "path": "textures/floor.png",
+   "bytes": 32822
+  },
+  {
+   "path": "textures/metal.png",
+   "bytes": 39653
+  },
+  {
+   "path": "textures/suit.png",
+   "bytes": 12642
+  },
+  {
+   "path": "textures/trim.png",
+   "bytes": 27600
+  },
+  {
+   "path": "textures/wall.png",
+   "bytes": 14024
   },
   {
    "path": "weapons.json",

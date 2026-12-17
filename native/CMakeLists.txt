@@ -48,6 +48,7 @@ target_link_libraries(arena_core PUBLIC nlohmann_json::nlohmann_json)
 # --- Render (GLES 3.0 / GL 3.3 core) ---
 add_library(arena_render STATIC engine/renderer.cpp)
 target_link_libraries(arena_render PUBLIC arena_core)
+target_include_directories(arena_render SYSTEM PRIVATE ${stb_SOURCE_DIR}) # stb_image (texturas PNG y cielo)
 if(NOT ANDROID)
   find_package(OpenGL REQUIRED)
   find_package(SDL2 REQUIRED)

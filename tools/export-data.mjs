@@ -16,7 +16,7 @@ let chromium;
 for (const m of ['playwright', 'playwright-core', '@playwright/test']) { try { ({ chromium } = require(m)); break; } catch (e) { /* siguiente */ } }
 if (!chromium) { console.error('No se encuentra Playwright. Instálalo (npm i -D playwright) o define NODE_PATH.'); process.exit(1); }
 
-const DATA_VERSION = 1;
+const DATA_VERSION = 2; // 2: materiales en el JSON del mapa (mats), texturas PNG, cielo, AMB
 const pretty = (o) => JSON.stringify(o, null, 1) + '\n';
 
 const server = await createServer({ root, configFile: false, logLevel: 'error', server: { port: 5199, strictPort: false, host: '127.0.0.1' }, optimizeDeps: { include: ['babylonjs', 'babylonjs-serializers'] } });
@@ -41,6 +41,10 @@ try {
   let page = await open();
   put('weapons.json', pretty(await page.evaluate(() => window.AVEXPORT.weapons())));
   const ids = await page.evaluate(() => window.AVEXPORT.ids());
+  rmSync(path.join(out, 'textures'), { recursive: true, force: true });
+  mkdirSync(path.join(out, 'textures'), { recursive: true });
+  const texs = await page.evaluate(() => window.AVEXPORT.textures());
+  for (const k of Object.keys(texs).sort()) put(`textures/${k}.png`, Buffer.from(texs[k], 'base64'));
   await page.close();
   for (const id of ids) {
     // una página nueva por mapa: la caché de materiales del juego (mat()) es global y mezclaría mapas
@@ -48,6 +52,7 @@ try {
     const r = await page.evaluate((i) => window.AVEXPORT.map(i), id);
     put(`maps/${id}.json`, pretty(r.json));
     put(`maps/${id}.glb`, Buffer.from(r.glb, 'base64'));
+    if (r.sky) put(`maps/${id}_sky.png`, Buffer.from(r.sky, 'base64'));
     console.log(`mapa ${id}: ${r.meshes} mallas, glb ${(Buffer.from(r.glb, 'base64').length / 1024).toFixed(0)} KB`);
     await page.close();
   }

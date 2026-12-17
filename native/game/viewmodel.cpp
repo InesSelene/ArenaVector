@@ -173,7 +173,6 @@ void drawWeaponModel(Renderer& r, const WeaponDef& def, const Mat4& base, float 
   }
   // alza y punto de mira sencillos (guía de apuntado)
   {
-    const Vec3 dk = colorOf(DK, def);
     const float sy = md.sightY, rz = md.sightZ, fz = md.frontZ;
     if (!def.scope) {
       for (int s = -1; s <= 1; s += 2) r.objBox(mul(base, makeTRS({s * 0.017f, sy - 0.016f, -rz}, 0, 0, 0)), {0.006f, 0.016f, 0.012f}, colorOf(LT, def), 0);

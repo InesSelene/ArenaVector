@@ -10,6 +10,7 @@ import { WEAPONS, RC_PAT, START } from '../../client/src/game/weapons.js';
 import { MAPS, MAP_IDS, loadMap } from '../../client/src/game/maps/index.js';
 import { buildWeapon } from '../../client/src/game/weapons.js';
 import { mat } from '../../client/src/engine/Geometry.js';
+import { WEATHERS, DAY_SECONDS, ambAt } from '../../client/src/game/maps/ambience.js';
 
 /** Copia profunda a JSON puro; falla si hay funciones u otros valores no serializables (la lógica no se puede portar a ciegas). */
 function plain(v, path) {
@@ -24,16 +25,6 @@ function plain(v, path) {
 
 const b64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
 
-/** Color medio de una textura dinámica (canvas 2D): sustituye a la textura en el .glb (el nativo aún no usa texturas). */
-function avgColor(tex) {
-  try {
-    const g = tex.getContext(), s = tex.getSize(), d = g.getImageData(0, 0, s.width, s.height).data;
-    let r = 0, gg = 0, b = 0, n = 0;
-    for (let i = 0; i < d.length; i += 16) { r += d[i]; gg += d[i + 1]; b += d[i + 2]; n++; }
-    return new B.Color3(r / n / 255, gg / n / 255, b / n / 255);
-  } catch (e) { return null; }
-}
-
 let HID = null;
 /** Material mínimo para las piezas de colisión sin material (el exportador las omite si no tienen). */
 const hidMat = (scene) => HID && HID.getScene() === scene ? HID : (HID = new B.StandardMaterial('hidCol', scene));
@@ -43,21 +34,45 @@ function setup() {
   if (boot) return boot;
   const renderer = new Renderer(document.getElementById('c'), { quality: 'bajo' });
   initGeometry(renderer.scene, renderer.shadows, false);
-  const TX = createTextures(renderer.scene, { size: 64, bump: false });
+  // texturas de 256 px (se exportan a data/textures/); Math.random sembrado para que la exportación sea reproducible
+  const rnd0 = Math.random; let seed = 12345;
+  Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const TX = createTextures(renderer.scene, { size: 256, bump: false });
+  Math.random = rnd0;
   return (boot = { renderer, TX });
 }
 
+/** Clima por mapa: frecuencias con que ambience.js elige cada tipo (se muestrea ambAt con muchas semillas; MAP_WX no se exporta). */
+function weatherWeights(id) {
+  const n = {};
+  for (let s = 1; s <= 3000; s++) { const w = ambAt(id, { p: 0, s: s * 2654435761 >>> 0, t: 0 }, 30 + (s % 7) * 70).w; n[w] = (n[w] || 0) + 1; }
+  const out = {}; for (const k in n) out[k] = Math.round(n[k] / 30) / 100;
+  return out;
+}
+const rgb = (c) => [+c.r.toFixed(4), +c.g.toFixed(4), +c.b.toFixed(4)];
+
 window.AVEXPORT = {
   ids: () => MAP_IDS.slice(),
+  /** Texturas procedurales compartidas (PNG base64) */
+  textures() {
+    const { TX } = setup(), out = {};
+    for (const k of Object.keys(TX)) { const t = TX[k].t; out[k] = t.getContext().canvas.toDataURL('image/png').split(',')[1]; }
+    return out;
+  },
   weapons() { return plain({ version: 1, WEAPONS, RC_PAT, START }, 'weapons'); },
   async map(id) {
     const { renderer, TX } = setup(), { scene } = renderer;
-    const m = loadMap(id, scene, renderer, TX), def = m.def;
+    const m = loadMap(id, scene, renderer, TX, { p: 0, s: 0, t: 0 }), def = m.def;
+    const skyMesh = scene.meshes.find((x) => x.name === 'sky'), skyM = skyMesh && skyMesh.material;
+    const skyTex = skyM && (skyM.diffuseTexture || skyM.emissiveTexture);
+    const skyPng = skyTex ? skyTex.getContext().canvas.toDataURL('image/png').split(',')[1] : null;
     // --- JSON de datos ---
     const data = { id: def.id, name: def.name, desc: def.desc, size: def.size, ENV: def.ENV, SPAWNS: def.SPAWNS, PICKS: def.PICKS, PADS: def.PADS, WAYPOINTS: def.WAYPOINTS };
     if (def.LINKS) data.LINKS = def.LINKS;
     if (typeof def.navNodes === 'function') data.navNodes = def.navNodes();
     data.PREVIEW = def.PREVIEW;
+    if (skyTex) data.sky = { file: `maps/${id}_sky.png`, rotY: +skyMesh.rotation.y.toFixed(4) };
+    data.AMB = { daySeconds: DAY_SECONDS, weatherSeconds: 70, weights: weatherWeights(id), weathers: WEATHERS };
     const json = plain(data, id);
     // --- geometría ---
     const keep = [];
@@ -79,16 +94,23 @@ window.AVEXPORT = {
       mesh.isVisible = true; // el exportador de Babylon omite mallas invisibles
       if (mesh.material !== HID) mats.add(mesh.material);
     }
+    // Tabla de materiales (valores tal cual los ve Babylon, en gamma): el .glb solo aporta geometría, normales y UV.
+    const texKey = new Map(Object.keys(TX).map((k) => [TX[k].t, k]));
+    const tbl = {};
     for (const mt of mats) {
-      if (mt.diffuseTexture) { const c = avgColor(mt.diffuseTexture); if (c) mt.diffuseColor = c.multiply(mt.diffuseColor); mt.diffuseTexture = null; }
-      mt.bumpTexture = null; mt.emissiveTexture = null;
-      if (mt.name.startsWith('mCore') || mt.disableLighting) { /* emisivos: se conserva emissiveColor */ }
+      const e0 = mt._amb0 || mt.emissiveColor, d = mt.diffuseColor;
+      const e = { base: rgb(d), emit: rgb(e0), alpha: +(mt.alpha ?? 1).toFixed(3), unlit: !!mt.disableLighting, spec: +(mt.specularColor ? mt.specularColor.r : 0).toFixed(3) };
+      if (mt.diffuseTexture && texKey.has(mt.diffuseTexture)) { e.tex = texKey.get(mt.diffuseTexture); e.u = mt.diffuseTexture.uScale; e.v = mt.diffuseTexture.vScale; }
+      if (mt.name === 'fLava') e.pulse = [0.82, 0.12, 500]; // «la lava respira» (foundry.js: tick)
+      tbl[mt.name] = e;
+      mt.diffuseTexture = null; mt.bumpTexture = null; mt.emissiveTexture = null;
     }
+    json.mats = plain(tbl, id + ".mats");
     const keepSet = new Set(keep);
-    const data2 = await B.GLTF2Export.GLBAsync(scene, 'map', { shouldExportNode: (n) => (n instanceof B.AbstractMesh ? keepSet.has(n) : n.getClassName() === 'TransformNode'), exportUnusedUVs: false });
+    const data2 = await B.GLTF2Export.GLBAsync(scene, 'map', { shouldExportNode: (n) => (n instanceof B.AbstractMesh ? keepSet.has(n) : n.getClassName() === 'TransformNode'), exportUnusedUVs: true });
     const file = Object.keys(data2.files).find((k) => k.endsWith('.glb'));
     const glb = await b64(data2.files[file]);
-    return { json, glb, meshes: keep.length };
+    return { json, glb, sky: skyPng, meshes: keep.length };
   },
 };
 
@@ -143,5 +165,20 @@ window.AVEXPORT.weaponGlb = async function (key, cfg) {
   const file = Object.keys(out.files).find((k) => k.endsWith('.glb'));
   const buf = new Uint8Array(await out.files[file].arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
   return btoa(bin);
+};
+/** Captura de referencia de la versión web (para comparar con --shot del nativo). Cámara en coordenadas de Babylon; yaw/pitch en grados como `--yaw/--pitch` del nativo.
+ *  amb = {p: fase del día 0..1, s: semilla del clima, t: segundos}. 1280x720, tamaño CSS fijo. */
+window.AVEXPORT.shot = async function (id, pos, yawDeg, pitchDeg, amb, w = 1280, h = 720) {
+  const { renderer, TX } = setup(), { scene, engine } = renderer;
+  const c = renderer.canvas; c.style.width = w + 'px'; c.style.height = h + 'px'; engine.setSize(w, h); engine.setHardwareScalingLevel(1);
+  const m = loadMap(id, scene, renderer, TX, amb || { p: 0, s: 1, t: 0 });
+  // ambience.js pasa la textura del cielo a diffuseTexture con disableLighting (sale negro en headless): para la referencia se vuelve a emisiva (sin tinte)
+  { const sk = scene.getMeshByName('sky'), sm = sk && sk.material; if (sm && sm.diffuseTexture) { sm.emissiveTexture = sm.diffuseTexture; sm.diffuseTexture = null; sm.emissiveColor = B.Color3.Black(); } }
+  const cam = new B.FreeCamera('shotcam', new B.Vector3(pos[0], pos[1], pos[2]), scene);
+  cam.rotation.y = -yawDeg * Math.PI / 180; cam.rotation.x = -pitchDeg * Math.PI / 180; cam.fov = 72 * Math.PI / 180; cam.minZ = 0.08; cam.maxZ = 600;
+  scene.activeCamera = cam; scene.autoClear = true;
+  await new Promise((r) => scene.executeWhenReady(r));
+  for (let i = 0; i < 12; i++) { scene.render(); await new Promise((r) => setTimeout(r, 50)); }
+  const url = c.toDataURL('image/png'); cam.dispose(); m.dispose(); return url;
 };
 window.AVEXPORT_READY = true;
