@@ -4,7 +4,7 @@
 namespace av {
 
 /// Botones táctiles del lado derecho (posición y radio en píxeles de pantalla).
-enum TouchBtn { BtnFire = 0, BtnAds, BtnReload, BtnSwitch, BtnPickup, BtnJump, BtnGrenade, BtnMelee, BtnCrouch, BtnPause, BtnCount };
+enum TouchBtn { BtnFire = 0, BtnAds, BtnReload, BtnSwitch, BtnPickup, BtnJump, BtnGrenade, BtnMelee, BtnCrouch, BtnPause, BtnBoard, BtnCount };
 /// x, y = centro; r = radio (los botones son círculos; PAUSA se dibuja como cuadrado redondeado del mismo radio). on = interruptor activo (MIRA, AGACHAR).
 struct TouchButton { float x = 0, y = 0, r = 0; bool down = false, visible = true, on = false; };
 
@@ -30,6 +30,7 @@ struct InputState {
   bool fire = false;    // mantenido
   bool crouch = false;  // agachado (mantenido en PC con C; interruptor en táctil)
   bool ads = false;     // mantenido (apuntar)
+  bool board = false;   // mantenido: marcador (Tab en PC, botón MARCADOR en táctil)
   // Flancos: la plataforma los pone a true al pulsar; el juego los consume (los pone a false) en update().
   bool firePress = false, reloadPress = false, switchPress = false, pickupPress = false, grenadePress = false, meleePress = false;
   // Menús: toque/clic en píxeles de pantalla (uiTap = flanco, lo consume el juego) y botón atrás/Esc.

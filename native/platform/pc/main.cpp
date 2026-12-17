@@ -207,6 +207,7 @@ int main(int argc, char** argv) {
     in.moveY = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
     in.jump = keys[SDL_SCANCODE_SPACE];
     if (!touchArg) in.crouch = keys[SDL_SCANCODE_C] || keys[SDL_SCANCODE_LCTRL];
+    if (!touchArg) in.board = keys[SDL_SCANCODE_TAB];
     if (shot) {  // guion de captura
       in.fire = frame >= fireFrom && frame < fireFrames;
       in.ads = adsArg;

@@ -23,6 +23,12 @@ set(JSON_Install OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(cgltf nlohmann_json)
 FetchContent_MakeAvailable(stb) # stb_easy_font.h (texto del HUD) en todas las plataformas; stb_image_write (captura PNG) solo en PC
 
+# --- Herramienta de fuentes (solo escritorio, no se compila por defecto): cmake --build build-native --target fontbake
+if(NOT ANDROID)
+  add_executable(fontbake EXCLUDE_FROM_ALL ../tools/fontbake/fontbake.cpp)
+  target_include_directories(fontbake SYSTEM PRIVATE ${stb_SOURCE_DIR})
+endif()
+
 # --- Opciones de compilación: pequeño y rápido en móvil ---
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -ffunction-sections -fdata-sections)
 if(ANDROID)
@@ -52,7 +58,7 @@ target_include_directories(arena_net PUBLIC net)
 target_link_libraries(arena_net PUBLIC nlohmann_json::nlohmann_json)
 
 # --- Render (GLES 3.0 / GL 3.3 core) ---
-add_library(arena_render STATIC engine/renderer.cpp)
+add_library(arena_render STATIC engine/renderer.cpp engine/ui.cpp)
 target_link_libraries(arena_render PUBLIC arena_core)
 target_include_directories(arena_render SYSTEM PRIVATE ${stb_SOURCE_DIR}) # stb_image (texturas PNG y cielo)
 if(NOT ANDROID)

@@ -9,14 +9,16 @@ const CELL = 128, COLS = 4;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 
-export async function buildIcons(browser, outDir) {
+/** weaponIcons: { clave: PNG base64 256x128 } de AVEXPORT.weaponIcons(); se añaden bajo los iconos SVG como `w_<clave>` (celdas de 256x128, 2 por fila). */
+export async function buildIcons(browser, outDir, weaponIcons = {}) {
   const dir = path.join(root, 'client/public/icons');
   const names = readdirSync(dir).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4)).sort();
   const svgs = Object.fromEntries(names.map((n) => [n, readFileSync(path.join(dir, n + '.svg'), 'utf8')]));
-  const rows = Math.ceil(names.length / COLS), W = COLS * CELL, H = rows * CELL;
+  const wkeys = Object.keys(weaponIcons).sort();
+  const rows = Math.ceil(names.length / COLS), W = COLS * CELL, wy0 = rows * CELL, H = wy0 + Math.ceil(wkeys.length / 2) * CELL;
   const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
   await page.setContent('<canvas id="c"></canvas>');
-  const b64 = await page.evaluate(async ({ names, svgs, CELL, COLS, W, H }) => {
+  const b64 = await page.evaluate(async ({ names, svgs, CELL, COLS, W, H, wkeys, weaponIcons, wy0 }) => {
     const c = document.getElementById('c'); c.width = W; c.height = H;
     const g = c.getContext('2d');
     for (let i = 0; i < names.length; i++) {
@@ -25,13 +27,23 @@ export async function buildIcons(browser, outDir) {
       await img.decode();
       g.drawImage(img, (i % COLS) * CELL, Math.floor(i / COLS) * CELL, CELL, CELL);
     }
+    for (let i = 0; i < wkeys.length; i++) {
+      const img = new Image();
+      img.src = 'data:image/png;base64,' + weaponIcons[wkeys[i]];
+      await img.decode();
+      g.drawImage(img, (i % 2) * 2 * CELL, wy0 + Math.floor(i / 2) * CELL, 2 * CELL, CELL);
+    }
     return c.toDataURL('image/png').split(',')[1];
-  }, { names, svgs, CELL, COLS, W, H });
+  }, { names, svgs, CELL, COLS, W, H, wkeys, weaponIcons, wy0 });
   await page.close();
   const icons = {};
   names.forEach((n, i) => {
     const x = (i % COLS) * CELL, y = Math.floor(i / COLS) * CELL;
     icons[n] = { x, y, w: CELL, h: CELL, u0: x / W, v0: y / H, u1: (x + CELL) / W, v1: (y + CELL) / H };
+  });
+  wkeys.forEach((k, i) => {
+    const x = (i % 2) * 2 * CELL, y = wy0 + Math.floor(i / 2) * CELL;
+    icons['w_' + k] = { x, y, w: 2 * CELL, h: CELL, u0: x / W, v0: y / H, u1: (x + 2 * CELL) / W, v1: (y + CELL) / H };
   });
   mkdirSync(path.join(outDir, 'ui'), { recursive: true });
   writeFileSync(path.join(outDir, 'ui/icons.png'), Buffer.from(b64, 'base64'));
@@ -39,11 +51,3 @@ export async function buildIcons(browser, outDir) {
   return ['ui/icons.png', 'ui/icons.json'];
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const require = createRequire(import.meta.url);
-  let chromium;
-  for (const m of ['playwright', 'playwright-core', '@playwright/test']) { try { ({ chromium } = require(m)); break; } catch (e) { /* siguiente */ } }
-  const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  console.log(await buildIcons(browser, path.join(root, 'data')));
-  await browser.close();
-}

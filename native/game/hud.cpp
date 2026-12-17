@@ -6,67 +6,25 @@
 #include <cstring>
 
 #include "assets.h"
-#include "nlohmann/json.hpp"
 #include "rules.h"
-#include "stb_easy_font.h"
+#include "ui.h"
 
 namespace av {
 
-namespace {
-struct IconUv { char name[16] = ""; float u0 = 0, v0 = 0, u1 = 0, v1 = 0; };
-IconUv g_icons[16];
-int g_nIcons = 0;
-}  // namespace
-
-bool hudLoadIcons(Renderer& r) {
-  g_nIcons = 0;
-  std::string txt;
-  if (!assetReadText("ui/icons.json", txt)) return false;
-  const nlohmann::json j = nlohmann::json::parse(txt, nullptr, false);
-  if (j.is_discarded() || !j.contains("icons")) return false;
-  for (auto it = j["icons"].begin(); it != j["icons"].end() && g_nIcons < 16; ++it) {
-    IconUv& e = g_icons[g_nIcons++];
-    std::snprintf(e.name, sizeof e.name, "%s", it.key().c_str());
-    // se encoge medio texel para que el filtrado lineal no mezcle el icono vecino
-    const float W = j.value("width", 512.0f), H = j.value("height", 384.0f);
-    e.u0 = it.value().value("u0", 0.0f) + 0.5f / W; e.v0 = it.value().value("v0", 0.0f) + 0.5f / H;
-    e.u1 = it.value().value("u1", 0.0f) - 0.5f / W; e.v1 = it.value().value("v1", 0.0f) - 0.5f / H;
-  }
-  return r.loadHudAtlas("ui/icons.png");
-}
+bool hudLoadIcons(Renderer& r) { return ui::init(r); }
 
 bool hudIcon(Renderer& r, const char* name, float cx, float cy, float size, float cr, float cg, float cb, float ca) {
-  for (int i = 0; i < g_nIcons; ++i)
-    if (std::strcmp(g_icons[i].name, name) == 0) {
-      const IconUv& e = g_icons[i];
-      r.hudSprite(cx - size * 0.5f, cy - size * 0.5f, size, size, e.u0, e.v0, e.u1, e.v1, cr, cg, cb, ca);
-      return true;
-    }
-  return false;
+  ui::begin(r);
+  return ui::iconCentered(name, cx, cy, size, {cr, cg, cb, ca});
 }
 
-static char g_textBuf[16384];  // búfer de stb_easy_font (4 vértices de 16 bytes por cuadro): sin asignaciones por fotograma
-
-float hudTextWidth(const char* s, float scale) { return (float)stb_easy_font_width(const_cast<char*>(s)) * scale; }
+// Compatibilidad con el texto de mapa de bits anterior: `scale` * 10 = tamaño de fuente en píxeles; `y` = borde superior de las mayúsculas.
+float hudTextWidth(const char* s, float scale) { return ui::textWidth(ui::Semi, scale * 10.0f, s, scale * 0.6f); }
 
 float hudText(Renderer& r, float x, float y, float scale, const char* s, float cr, float cg, float cb, float ca, bool shadow) {
-  struct V { float x, y, z; unsigned char c[4]; };
-  const int quads = stb_easy_font_print(0, 0, const_cast<char*>(s), nullptr, g_textBuf, (int)sizeof g_textBuf);
-  const V* v = reinterpret_cast<const V*>(g_textBuf);
-  if (shadow) {
-    const float o = std::max(1.0f, scale * 0.6f);
-    for (int q = 0; q < quads; ++q) {
-      const V& a = v[q * 4];
-      const V& c = v[q * 4 + 2];
-      r.hudRect(x + a.x * scale + o, y + a.y * scale + o, (c.x - a.x) * scale, (c.y - a.y) * scale, 0, 0, 0, ca * 0.75f);
-    }
-  }
-  for (int q = 0; q < quads; ++q) {
-    const V& a = v[q * 4];
-    const V& c = v[q * 4 + 2];
-    r.hudRect(x + a.x * scale, y + a.y * scale, (c.x - a.x) * scale, (c.y - a.y) * scale, cr, cg, cb, ca);
-  }
-  return hudTextWidth(s, scale);
+  ui::begin(r);
+  const float px = scale * 10.0f;
+  return ui::text(ui::Semi, px, x, y + ui::capHeight(ui::Semi, px), s, {cr, cg, cb, ca}, scale * 0.6f, shadow ? 1.0f : 0.0f);
 }
 
 void hudTextCentered(Renderer& r, float cx, float y, float scale, const char* s, float cr, float cg, float cb, float ca) {
@@ -108,40 +66,330 @@ void reticle(Renderer& r, const std::string& style, float gap, float k, float cx
   }
 }
 
-void bar(Renderer& r, float x, float y, float w, float h, float f, float cr, float cg, float cb) {
-  r.hudRect(x - 2, y - 2, w + 4, h + 4, 0, 0, 0, 0.55f);
-  r.hudRect(x, y, w * clampf(f, 0, 1), h, cr, cg, cb, 0.95f);
+using namespace ui;
+
+constexpr float kTan20 = 0.36397f;
+
+struct Metrics { float W, H, s, em, sl, sr, st, sb; };
+
+Metrics metricsOf(Renderer& r, const Insets& ins) {
+  Metrics m;
+  m.W = (float)r.width(); m.H = (float)r.height();
+  m.s = m.H / 400.0f;                    // 1 px CSS de un móvil apaisado (la web tiene ~400 px de alto)
+  m.em = 12.5f * m.s;
+  m.sl = std::max(12.0f * m.s, ins.l); m.sr = std::max(12.0f * m.s, ins.r);
+  m.st = std::max(8.0f * m.s, ins.t); m.sb = std::max(8.0f * m.s, ins.b);
+  return m;
 }
 
-// Botón táctil con el aspecto neón de la web: disco azul oscuro, aro cian con resplandor e icono blanco relleno.
-void button(Renderer& r, const TouchButton& b, const char* icon, float cr, float cg, float cb, float iconScale, bool square = false) {
-  if (!b.visible || b.r <= 0) return;
-  const bool lit = b.down || b.on;
-  const float R = b.r, bw = std::max(2.0f, R * 0.07f);
-  if (square) {  // PAUSA: cuadrado redondeado (aprox. con un cuadrado y esquinas recortadas)
-    r.hudRect(b.x - R - bw * 1.5f, b.y - R - bw * 1.5f, 2 * R + 3 * bw, 2 * R + 3 * bw, cr, cg, cb, 0.12f);
-    r.hudRect(b.x - R, b.y - R, 2 * R, 2 * R, cr, cg, cb, 0.75f);
-    r.hudRect(b.x - R + bw, b.y - R + bw, 2 * R - 2 * bw, 2 * R - 2 * bw, lit ? 0.12f : 0.03f, lit ? 0.4f : 0.08f, lit ? 0.55f : 0.14f, 0.82f);
-  } else {
-    r.hudRing(b.x, b.y, R, R + bw * 2.2f, 32, 0, 6.2832f, cr, cg, cb, 0.14f);          // resplandor exterior
-    r.hudRing(b.x, b.y, 0, R, 32, 0, 6.2832f, lit ? 0.12f : 0.03f, lit ? 0.42f : 0.09f, lit ? 0.6f : 0.16f, lit ? 0.9f : 0.78f);  // fondo
-    r.hudRing(b.x, b.y, R * 0.62f, R * 0.92f, 32, 0, 6.2832f, cr, cg, cb, 0.1f);       // brillo interior
-    r.hudRing(b.x, b.y, R - bw, R, 32, 0, 6.2832f, cr, cg, cb, lit ? 1.0f : 0.78f);     // aro
+/// Barra de carga/recarga bajo la mira (#rbar): fondo negro, borde blanco tenue, relleno cian (calor: degradado azul-naranja).
+void rbar(const Metrics& m, float f, bool hot) {
+  const float w = 8 * m.em, h = 0.45f * m.em, x = m.W * 0.5f - w * 0.5f, y = m.H * 0.5f + 30 * m.s;
+  const Shape sh = box(x, y, w, h, h * 0.55f);
+  fill(sh, hex(0x000000, 0.5f));
+  const float iw = (w - 2 * m.s) * clampf(f, 0, 1);
+  if (iw > 0.5f) {
+    if (hot) { fillH(box(x + m.s, y + m.s, iw, h - 2 * m.s, 0), hex(0x7aa8ff), mix(hex(0x7aa8ff), hex(0xff7a4a), clampf(f, 0, 1))); }
+    else fill(box(x + m.s, y + m.s, iw, h - 2 * m.s, 0), col::acc);
   }
-  const float is = R * 2.0f * iconScale;
-  hudIcon(r, icon, b.x + 1, b.y + 2, is, 0, 0, 0, 0.55f);   // sombra del icono
-  hudIcon(r, icon, b.x, b.y, is, 1, 1, 1, lit ? 1.0f : 0.95f);
+  stroke(sh, std::max(1.0f, m.s * 0.8f), hex(0xffffff, 0.35f));
+}
+
+void centerText(const Metrics& m, Font f, float cssPx, float cy, const char* s, Color c, float spacingEm = 0) {
+  const float px = cssPx * m.s;
+  textIn(f, px, m.W * 0.5f - 400 * m.s, 800 * m.s, cy, s, c, Center, spacingEm * px, true, 1.0f);
+}
+
+// ---------- panel de arma (#wpn) ----------
+void weaponPanel(const Metrics& m, const HudState& h, const WeaponState& w) {
+  const float s = m.s;
+  const WeaponSlot& sl = w.cur();
+  const WeaponDef& d = *sl.def;
+  const float x = m.sl, y = m.st, pw = 156.25f * s, ph = 109.1f * s;
+  Shape sh = box(x, y, pw, ph, 4.4f * s);
+  sh.cut[1] = 0.08f * pw; sh.cutV[1] = 0.18f * ph;
+  glassPanel(sh, s, 3 * s, 0);
+  const float ix = x + 7.9f * s, iw = 140.5f * s;
+  // fila superior: icono del arma + nombre
+  char key[32];
+  std::snprintf(key, sizeof key, "w_%s", d.key.c_str());
+  icon(key, ix, y + 6 * s, 40 * s, 20 * s, col::white);
+  const char* name = upper(d.name.c_str());
+  text(RegI, 9 * s, x + 55.4f * s, baseline(RegI, 9 * s, y + 9.5f * s, 13 * s), name, hex(0x8fe9ff), 0.9f * s);
+  // munición
+  const float aTop = y + 29.5f * s, amPx = 28.75f * s;
+  const float bl = baseline(BoldI, amPx, aTop, amPx);
+  char b[40];
+  if (d.hasHeat) {
+    const float hp = clampf(sl.heat, 0, 1);
+    text(BoldI, amPx * 0.62f, ix, baseline(BoldI, amPx * 0.62f, aTop, amPx), "CALOR", col::white, 0, 1.0f);
+    std::snprintf(b, sizeof b, "%d%%", (int)std::lround(hp * 100));
+    const float cw = textWidth(BoldI, amPx * 0.62f, "CALOR");
+    text(RegI, 13.75f * s, ix + cw + 5 * s, baseline(RegI, 13.75f * s, aTop + 11 * s, 19.9f * s), b, hex(0xcfdbe3), 0, 1.0f);
+    const float by = y + 62.7f * s + 8.75f * s;
+    fill(box(ix, by, iw, 6.25f * s), hex(0xffffff, 0.18f));
+    fill(box(ix, by, iw * hp, 6.25f * s), hp > 0.7f ? col::bad : col::white);
+  } else {
+    std::snprintf(b, sizeof b, "%d", w.reloading() ? 0 : sl.ammo);
+    const Color ac = (sl.ammo <= 0 && !w.reloading()) ? col::bad : col::white;
+    if (w.reloading()) text(BoldI, amPx, ix, bl, "···", ac, 0, 1.0f);
+    else text(BoldI, amPx, ix, bl, b, ac, 0, 1.0f);
+    const float aw = textWidth(BoldI, amPx, w.reloading() ? "···" : b);
+    std::snprintf(b, sizeof b, "/ %d", sl.reserve);
+    text(RegI, 13.75f * s, ix + aw + 5 * s, bl, b, hex(0xcfdbe3), 0, 1.0f);
+    // marcas de bala (canvas de 180x28 estirado al ancho del panel)
+    const int mag = std::max(1, d.mag), grp = std::max(1, (mag + 59) / 60), n = (mag + grp - 1) / grp, on = (sl.ammo + grp - 1) / grp;
+    const int rows = (n + 29) / 30, per = std::min(n, 30);
+    const float cw = 180.0f / (float)per, rh = 28.0f / (float)std::max(2, rows);
+    const float tx = iw / 180.0f, ty = 21.3f * s / 28.0f, y0 = y + 62.7f * s;
+    const Color lit = (float)sl.ammo / (float)mag < 0.25f ? hex(0xff6a5a) : hex(0xf2fbff), off = hex(0xffffff, 0.16f);
+    for (int i = 0; i < n; ++i) {
+      const int r_ = i / 30, c_ = i % 30;
+      const float cx = (float)c_ * cw + cw * 0.5f, hw = std::min(4.0f, std::max(1.0f, cw * 0.25f)), ww = std::min(8.0f, std::max(2.0f, cw * 0.5f));
+      rect(ix + (cx - hw) * tx, y0 + ((float)r_ * rh + 1) * ty, ww * tx, (rh - 3) * ty, i < on ? lit : off);
+    }
+  }
+  // fila inferior: arma secundaria y granadas
+  const float ry = y + 86.2f * s;
+  const WeaponSlot& o = w.other();
+  if (o.def) {
+    std::snprintf(key, sizeof key, "w_%s", o.def->key.c_str());
+    icon(key, ix, ry + 2.5f * s, 25 * s, 12.5f * s, hex(0xffffff, 0.8f));
+    if (o.def->hasHeat) std::snprintf(b, sizeof b, "calor");
+    else std::snprintf(b, sizeof b, "%d / %d", o.ammo, o.reserve);
+    text(RegI, 10 * s, ix + 28.5f * s, baseline(RegI, 10 * s, ry + 1.5f * s, 14.5f * s), b, hex(0x9fb0bb), 0, 1.0f);
+  }
+  // granadas: dos hexágonos (apagados los que faltan) y ×n
+  const float gx = ix + iw - 46.2f * s;
+  for (int i = 0; i < 2; ++i) {
+    const float hx = gx + (float)i * 15.6f * s, hy = ry + 2.8f * s, hs = 11.9f * s;
+    const bool onG = i < h.grenades;
+    const Color c = onG ? col::warm : hex(0xffffff, 0.2f);
+    const float pts[12] = {hx + hs * 0.5f, hy, hx + hs, hy + hs * 0.25f, hx + hs, hy + hs * 0.75f, hx + hs * 0.5f, hy + hs, hx, hy + hs * 0.75f, hx, hy + hs * 0.25f};
+    if (onG) ring(hx + hs * 0.5f, hy + hs * 0.5f, hs * 0.45f, hs * 0.95f, alpha(col::warm, 0.35f), alpha(col::warm, 0));
+    poly(pts, 6, c);
+  }
+  std::snprintf(b, sizeof b, "\xC3\x97%d", h.grenades);
+  text(BoldI, 10.6f * s, gx + 31.2f * s, baseline(BoldI, 10.6f * s, ry + 1 * s, 15.4f * s), b, col::warm, 0, 1.0f);
+}
+
+// ---------- escudo y vida (#vitals) ----------
+void vitals(const Metrics& m, const HudState& h) {
+  const float s = m.s, em = m.em, W = 187.5f * s, x0 = m.W * 0.5f - W * 0.5f, y0 = m.st;
+  // latido
+  {
+    const float hx = x0, hy = y0 + (14.5f * s - 13.75f * s) * 0.5f, k = 23.75f * s / 40.0f;
+    const float P[7][2] = {{0, 10}, {10, 10}, {13, 3}, {18, 17}, {22, 6}, {25, 10}, {40, 10}};
+    for (int i = 0; i < 6; ++i) {
+      line(hx + P[i][0] * k, hy + (P[i][1] - 3) * k * 1.0f + 0.0f, hx + P[i + 1][0] * k, hy + (P[i + 1][1] - 3) * k, 2.0f * k, alpha(col::neon, 0.35f));
+      line(hx + P[i][0] * k, hy + (P[i][1] - 3) * k, hx + P[i + 1][0] * k, hy + (P[i + 1][1] - 3) * k, 1.1f * k, col::neon);
+    }
+  }
+  const float sx = x0 + 31.25f * s, sw = 127.8f * s, sh_ = 14.4f * s;
+  Shape hexS = box(sx, y0 + 0.1f * s, sw, sh_);
+  for (int i = 0; i < 4; ++i) { hexS.cut[i] = 0.025f * sw; hexS.cutV[i] = sh_ * 0.5f; }
+  glow(hexS, 0.35f * em, alpha(col::acc, 0.28f));
+  fill(hexS, hex(0x061424, 0.85f));
+  stroke(hexS, 1.5f * s, col::neon2);
+  const float f = clampf(h.sh / kShieldMax, 0, 1);
+  const bool low = h.sh < 30;
+  const float blink = low ? (std::fmod(h.time, 0.5f) < 0.25f ? 1.0f : 0.35f) : 1.0f;
+  const float bx = sx + 0.55f * em, by = y0 + 0.1f * s + 0.16f * em, bw = sw - 1.1f * em, bh = sh_ - 0.32f * em;
+  if (f > 0) {
+    const Color c0 = low ? hex(0xffc0b8) : hex(0xbff6ff), c1 = low ? hex(0xff4a3d) : hex(0x29c8ff), c2 = low ? hex(0xb91c1c) : hex(0x0b7fd0);
+    rectV(bx, by, bw * f, bh * 0.5f, alpha(c0, blink), alpha(c1, blink));
+    rectV(bx, by + bh * 0.5f, bw * f, bh * 0.5f, alpha(c1, blink), alpha(c2, blink));
+  }
+  for (int i = 1; i <= 10; ++i) rect(sx + sw * (float)i / 10.0f - s, y0 + 0.1f * s, s, sh_, hex(0x020a0e, 0.65f));
+  char b[16];
+  std::snprintf(b, sizeof b, "%d", (int)std::ceil(clampf(h.sh, 0, 100)));
+  const float nx = sx + sw + 7.5f * s;
+  text(BoldI, 10 * s, nx + 21 * s - textWidth(BoldI, 10 * s, b), baseline(BoldI, 10 * s, y0, 14.5f * s), b, hex(0xcfeff7), 0, 1.0f);
+  // vida: 8 marcas inclinadas
+  const int pn = std::max(0, (int)std::ceil(h.hp / (100.0f / 8.0f)));
+  const bool lowHp = h.hp < 35;
+  const float pw = 20.15f * s, pitch = 23.9f * s, py = y0 + 18.3f * s, ph = 5.3f * s;
+  for (int i = 0; i < 8; ++i) {
+    Shape p = box(x0 + (float)i * pitch, py, pw, ph);
+    p.skew = kTan20;
+    if (i < pn) {
+      const Color c = lowHp ? hex(0xff4646) : col::white;
+      glow(p, 0.4f * em, alpha(c, lowHp ? 0.6f : 0.4f));
+      fill(p, c);
+    } else fill(p, hex(0xffffff, 0.17f));
+  }
+}
+
+// ---------- marcador (#topc) ----------
+void topPanel(const Metrics& m, const HudState& h) {
+  const float s = m.s, pad = 0.6f * m.em, y = m.st, hgt = 28 * s;
+  char tm[16], a[16], l[16];
+  std::snprintf(tm, sizeof tm, "%d:%02d", std::max(0, h.timeSec) / 60, std::max(0, h.timeSec) % 60);
+  std::snprintf(a, sizeof a, "%d", h.myKills);
+  std::snprintf(l, sizeof l, "%d", h.leadKills);
+  const float fpx = 11.875f * s, npx = 1.15f * fpx, tpx = 15 * s, gap = 10 * s, g2 = 0.3f * fpx;
+  const char* lead = "L\xC3\x8D" "DER";
+  const float w1 = textWidth(BoldI, tpx, tm), wl1 = textWidth(RegI, fpx, "T\xC3\x9A", 0.08f * fpx) + 0.08f * fpx, wn1 = textWidth(BoldI, npx, a);
+  const float wl2 = textWidth(RegI, fpx, lead, 0.08f * fpx) + 0.08f * fpx, wn2 = textWidth(BoldI, npx, l);
+  const float total = pad + w1 + gap + wl1 + g2 + wn1 + gap + wl2 + g2 + wn2 + pad + 3 * s;
+  const float x = m.W - m.sr - 108 * s - total;
+  Shape sh = box(x, y, total, hgt, 4.4f * s);
+  sh.cut[0] = 0.04f * total; sh.cutV[0] = 0.3f * hgt;
+  glassPanel(sh, s, 0, 3 * s);
+  float cx = x + pad;
+  const float cy = y + hgt * 0.5f;
+  text(BoldI, tpx, cx, cy + capHeight(BoldI, tpx) * 0.5f, tm, col::warm, 0, 1.0f); cx += w1 + gap;
+  text(RegI, fpx, cx, cy + capHeight(RegI, fpx) * 0.5f, "T\xC3\x9A", hex(0xcfdbe3), 0.08f * fpx, 1.0f); cx += wl1 + g2;
+  text(BoldI, npx, cx, cy + capHeight(BoldI, npx) * 0.5f, a, col::white, 0, 1.0f); cx += wn1 + gap;
+  text(RegI, fpx, cx, cy + capHeight(RegI, fpx) * 0.5f, lead, hex(0xcfdbe3), 0.08f * fpx, 1.0f); cx += wl2 + g2;
+  text(BoldI, npx, cx, cy + capHeight(BoldI, npx) * 0.5f, l, col::white, 0, 1.0f);
+}
+
+// ---------- rastreador de movimiento (#radar) ----------
+void radar(const Metrics& m, const HudState& h) {
+  const float s = m.s, S = 75.0f * s / 160.0f, cx = m.sl + 37.5f * s, cy = m.st + 118.75f * s + 37.5f * s;
+  const float R = 25.0f, rr = 70.0f;
+  glow(box(cx - 77 * S, cy - 77 * S, 154 * S, 154 * S, 77 * S), 7 * S, alpha(col::neon, 0.3f));
+  disc(cx, cy, 77 * S, hex(0x060e14, 0.66f), hex(0x060e14, 0.66f));
+  // cuña de visión (±0,62 rad respecto a delante)
+  {
+    const float a0 = -1.5708f - 0.62f, a1 = -1.5708f + 0.62f;
+    for (int i = 0; i < 8; ++i) {
+      const float p = a0 + (a1 - a0) * (float)i / 8.0f, q = a0 + (a1 - a0) * (float)(i + 1) / 8.0f;
+      tri(cx, cy, cx + std::cos(p) * 77 * S, cy + std::sin(p) * 77 * S, cx + std::cos(q) * 77 * S, cy + std::sin(q) * 77 * S, hex(0x47e6ff, 0.13f));
+    }
+  }
+  const float lw = std::max(1.0f, s * 0.7f);
+  ring(cx, cy, 77 * S - 1.5f * S, 77 * S, hex(0x47e6ff, 0.55f), hex(0x47e6ff, 0.55f));
+  for (float r_ : {26.0f, 51.0f}) ring(cx, cy, r_ * S - 0.5f * S, r_ * S + 0.5f * S, hex(0x47e6ff, 0.2f), hex(0x47e6ff, 0.2f));
+  line(cx, cy - 76 * S, cx, cy + 76 * S, lw, hex(0x47e6ff, 0.2f));
+  line(cx - 76 * S, cy, cx + 76 * S, cy, lw, hex(0x47e6ff, 0.2f));
+  const float t = std::fmod(h.time, 1.5f) / 1.5f;
+  ring(cx, cy, (6 + t * 70) * S - S, (6 + t * 70) * S + S, hex(0x47e6ff, 0.55f * (1 - t)), hex(0x47e6ff, 0.55f * (1 - t)));
+  for (int i = 0; i < h.nBlips; ++i) {
+    const float bx = h.blips[i].x, by = h.blips[i].y;
+    if (std::sqrt(bx * bx + by * by) > R) continue;
+    const float f = rr / R, X = cx + bx * f * S, Y = cy - by * f * S, rad = (h.blips[i].fire ? 6.0f : 4.0f) * S;
+    ring(X, Y, rad, rad + (h.blips[i].fire ? 8 : 3) * S, hex(0xff4a4a, 0.5f), hex(0xff4a4a, 0));
+    disc(X, Y, rad, hex(0xff4a4a), hex(0xff4a4a));
+    if (h.blips[i].fire) ring(X, Y, 9 * S - S * 0.6f, 9 * S + S * 0.6f, hex(0xff7878, 0.8f), hex(0xff7878, 0.8f));
+  }
+  tri(cx, cy - 8 * S, cx + 6 * S, cy + 6 * S, cx, cy + 3 * S, col::acc);
+  tri(cx, cy - 8 * S, cx, cy + 3 * S, cx - 6 * S, cy + 6 * S, col::acc);
+  textIn(Semi, 11 * S, cx - 30 * S, 60 * S, cy + 70 * S, "25 m", hex(0xbeebf5, 0.75f), Center);
+}
+
+// ---------- capa táctil ----------
+void chevron(float cx, float cy, float k, int dir) {
+  // flechas del joystick (svg 100x100: trazos de 14 unidades de largo en cada lado)
+  const float P[4][3][2] = {{{43, 12}, {50, 5}, {57, 12}}, {{43, 88}, {50, 95}, {57, 88}}, {{12, 43}, {5, 50}, {12, 57}}, {{88, 43}, {95, 50}, {88, 57}}};
+  for (int i = 0; i < 2; ++i) {
+    const float x0 = cx + (P[dir][i][0] - 50) * k, y0 = cy + (P[dir][i][1] - 50) * k, x1 = cx + (P[dir][i + 1][0] - 50) * k, y1 = cy + (P[dir][i + 1][1] - 50) * k;
+    line(x0, y0, x1, y1, 4.4f * k, hex(0xe8fbff));
+  }
+  disc(cx + (P[dir][1][0] - 50) * k, cy + (P[dir][1][1] - 50) * k, 2.2f * k, hex(0xe8fbff), hex(0xe8fbff));
+  disc(cx + (P[dir][0][0] - 50) * k, cy + (P[dir][0][1] - 50) * k, 2.2f * k, hex(0xe8fbff), hex(0xe8fbff));
+  disc(cx + (P[dir][2][0] - 50) * k, cy + (P[dir][2][1] - 50) * k, 2.2f * k, hex(0xe8fbff), hex(0xe8fbff));
+}
+
+void joystick(const Metrics& m, const TouchHud& t) {
+  const float s = m.s;
+  const bool act = t.joyActive;
+  const float bx = act ? t.joyBaseX : t.hintX, by = act ? t.joyBaseY : t.hintY, R = act ? 65.0f * s : 59.0f * s;
+  ring(bx, by, R, R + 12 * s, hex(0x3fe0ff, 0.3f), hex(0x3fe0ff, 0));
+  disc(bx, by, R, hex(0x1e466e, 0.5f), hex(0x06101e, 0.5f), 1.0f);
+  ring(bx, by, R - 12 * s, R, hex(0x3fe0ff, 0), hex(0x3fe0ff, 0.2f));
+  ring(bx, by, R - 2 * s, R, hex(0x3fe0ff, act ? 0.75f : 0.6f), hex(0x3fe0ff, act ? 0.75f : 0.6f));
+  const float k = R * 2.0f / 100.0f * 0.87f;
+  for (int d = 0; d < 4; ++d) chevron(bx, by, k, d);
+  if (act) {
+    const float kr = 28 * s;
+    ring(t.joyKnobX, t.joyKnobY, kr, kr + 10 * s, hex(0x3fe0ff, 0.55f), hex(0x3fe0ff, 0));
+    disc(t.joyKnobX, t.joyKnobY, kr, hex(0x96e1ff, 0.85f), hex(0x2878b4, 0.8f), 1.0f, -0.1f);
+  }
+}
+
+void touchButton(const Metrics& m, const TouchButton& b, const char* icn, bool fire, bool square, bool warmTint, float iconFrac) {
+  if (!b.visible || b.r <= 0) return;
+  const float s = m.s, lit = b.down || b.on;
+  const Color rimC = warmTint ? col::warm : col::neon;
+  if (square) {
+    Shape sh = box(b.x - b.r, b.y - b.r, 2 * b.r, 2 * b.r, 6.25f * s);
+    glow(sh, 10 * s, alpha(rimC, 0.4f));
+    fill(sh, lit ? hex(0x3fe0ff, 0.55f) : hex(0x1e466e, 0.75f), lit ? hex(0x0a2846, 0.8f) : hex(0x06101e, 0.78f));
+    glowIn(sh, 10 * s, alpha(rimC, 0.25f));
+    stroke(sh, 2 * s, hex(0x3fe0ff, 0.75f));
+  } else {
+    const float R = b.r;
+    ring(b.x, b.y, R, R + (fire ? 22 : 10) * s, alpha(rimC, fire ? 0.5f : 0.42f), alpha(rimC, 0));
+    if (fire) ring(b.x, b.y, R, R + 6 * s, hex(0x3fe0ff, 0.12f), hex(0x3fe0ff, 0.12f));
+    if (lit) disc(b.x, b.y, R, hex(0x3fe0ff, 0.55f), hex(0x0a2846, 0.8f), 1.0f);
+    else disc(b.x, b.y, R, fire ? hex(0x1e5082, 0.8f) : hex(0x1e466e, 0.75f), fire ? hex(0x06101e, 0.85f) : hex(0x06101e, 0.78f), fire ? 0.68f : 0.7f, -0.2f);
+    ring(b.x, b.y, R - (fire ? 14 : 10) * s, R, alpha(rimC, 0), alpha(rimC, fire ? 0.3f : 0.28f));
+    const float bw = (fire ? 3.0f : 2.0f) * s;
+    ring(b.x, b.y, R - bw, R, alpha(warmTint ? col::warm : hex(0x3fe0ff), fire || lit ? 1.0f : 0.78f), alpha(warmTint ? col::warm : hex(0x3fe0ff), fire || lit ? 1.0f : 0.78f));
+  }
+  const float is = (square ? 2 * b.r : 2 * b.r) * iconFrac;
+  iconCentered(icn, b.x + 0.6f * s, b.y + 1.0f * s, is, hex(0x000000, 0.55f));
+  iconCentered(icn, b.x, b.y, is, col::white);
+}
+
+void touchLayer(const Metrics& m, const InputState& in) {
+  const TouchHud& t = in.touch;
+  if (!t.enabled) return;
+  joystick(m, t);
+  touchButton(m, t.btn[BtnFire], "fire", true, false, false, 0.62f);
+  touchButton(m, t.btn[BtnJump], "jump", false, false, false, 0.68f);
+  touchButton(m, t.btn[BtnReload], "reload", false, false, false, 0.68f);
+  touchButton(m, t.btn[BtnAds], "aim", false, false, false, 0.68f);
+  touchButton(m, t.btn[BtnSwitch], "swap", false, false, false, 0.68f);
+  touchButton(m, t.btn[BtnGrenade], "grenade", false, false, false, 0.68f);
+  touchButton(m, t.btn[BtnMelee], "melee", false, false, false, 0.68f);
+  touchButton(m, t.btn[BtnCrouch], "crouch", false, false, false, 0.68f);
+  touchButton(m, t.btn[BtnPickup], "use", false, false, true, 0.68f);
+  touchButton(m, t.btn[BtnBoard], "board", false, true, false, 0.58f);
+  touchButton(m, t.btn[BtnPause], "pause", false, true, false, 0.58f);
+}
+
+// marco de visor (esquinas), #visor: 2,6 em a 5 px con borde de 2 px al 30 % efectivo
+void visorCorners(const Metrics& m) {
+  const float s = m.s, L = 2.6f * m.em, e = 2 * s, o = 5 * s;
+  const Color c = hex(0x47e6ff, 0.3f);
+  rect(o, o, L, e, c); rect(o, o, e, L, c);
+  rect(m.W - o - L, o, L, e, c); rect(m.W - o - e, o, e, L, c);
+  rect(o, m.H - o - e, L, e, c); rect(o, m.H - o - L, e, L, c);
+  rect(m.W - o - L, m.H - o - e, L, e, c); rect(m.W - o - e, m.H - o - L, e, L, c);
+}
+
+// marcador completo (#board): panel de acero con tabla
+void board(const Metrics& m, const HudState& h) {
+  const float s = m.s, w = 330 * s, rowH = 20 * s, hh = (46 + (float)h.nScores * 20) * s;
+  const float x = m.W * 0.5f - w * 0.5f, y = m.H * 0.5f - hh * 0.5f;
+  steelPanel(x, y, w, hh, s);
+  const float px = 11 * s;
+  textIn(Semi, 10 * s, x + px, w * 0.5f, y + 16 * s, "JUGADOR", col::dim, Left, 0.8f * s);
+  textIn(Semi, 10 * s, x + w - 120 * s, 50 * s, y + 16 * s, "BAJAS", col::dim, Right, 0.8f * s);
+  for (int i = 0; i < h.nScores; ++i) {
+    const float ry = y + 30 * s + (float)i * rowH;
+    if (h.scoreMe[i]) fill(box(x + 6 * s, ry, w - 12 * s, rowH), hex(0x47e6ff, 0.12f));
+    char b[40];
+    std::snprintf(b, sizeof b, "%s%s", h.scoreName[i], h.scoreMe[i] ? " (t\xC3\xBA)" : "");
+    textIn(Reg, 12 * s, x + px, w * 0.6f, ry + rowH * 0.5f, b, col::ink, Left);
+    std::snprintf(b, sizeof b, "%d", h.scoreKills[i]);
+    textIn(Semi, 12 * s, x + w - 120 * s, 50 * s, ry + rowH * 0.5f, b, col::ink, Right);
+  }
 }
 
 }  // namespace
 
 void drawHud(Renderer& r, const HudState& h, const InputState& in) {
-  const float W = (float)r.width(), H = (float)r.height(), cx = W * 0.5f, cy = H * 0.5f;
-  const float k = std::max(1.0f, H / 720.0f);
+  ui::begin(r);
+  const Metrics m = metricsOf(r, h.ins);
+  const float W = m.W, H = m.H, cx = W * 0.5f, cy = H * 0.5f, s = m.s, k = s;
   const WeaponState& w = *h.wpn;
-  const WeaponSlot& s = w.cur();
-  if (!s.def) return;
-  const WeaponDef& d = *s.def;
+  const WeaponSlot& sl = w.cur();
+  if (!sl.def) return;
+  const WeaponDef& d = *sl.def;
   const Vec3 wc = d.rgb();
   const float ads = w.ads();
 
@@ -153,7 +401,7 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
       const float r0 = H * (0.42f + 0.09f * (float)i);
       r.hudRing(cx, cy, r0, far, 40, 0, 6.2832f, 0, 0.12f, 0.03f, 0.1f * a);
     }
-    hudTextCentered(r, cx, 62 * k, 2.2f * k, "VISION NOCTURNA", 0.6f, 1.0f, 0.67f, 0.75f * a);
+    textIn(Bold, 9.4f * s, cx - 200 * s, 400 * s, m.st + 4.2f * m.em + 6 * s, "VISI\xC3\x93N NOCTURNA", hex(0x96ffaa, 0.75f * a), Center, 2.8f * s);
   }
 
   // ocular de la mira (ACOG/telescopio): el círculo coincide con el aro 3D de la óptica (como scopeOverlay.js)
@@ -187,134 +435,82 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
   if (h.hitT > 0 || h.killT > 0) {
     const bool kill = h.killT > 0;
     const float t = kill ? h.killT / 0.45f : h.hitT / 0.13f, in_ = (kill ? 9.0f : 6.0f) * k, out = (kill ? 22.0f : 14.0f) * k, a = clampf(t * 1.5f, 0, 1);
-    const float cr = kill || h.hitHead ? 1.0f : 1.0f, cg = kill || h.hitHead ? 0.25f : 1.0f, cb = kill || h.hitHead ? 0.25f : 1.0f;
+    const float cr = 1.0f, cg = kill || h.hitHead ? 0.25f : 1.0f, cb = kill || h.hitHead ? 0.25f : 1.0f;
     for (int sx = -1; sx <= 1; sx += 2)
       for (int sy = -1; sy <= 1; sy += 2) r.hudLine(cx + sx * in_, cy + sy * in_, cx + sx * out, cy + sy * out, 3.0f * k, cr, cg, cb, a);
   }
 
-  // barras bajo la mira: carga del riel, recarga, calor
-  const float by = cy + 70 * k;
+  // avisos y barra bajo la mira: carga del riel, recarga, calor
+  const Color warm = col::warm;
   if (w.reloading()) {
-    bar(r, cx - 60 * k, by, 120 * k, 7 * k, w.reloadProgress(), 1, 1, 1);
-    hudTextCentered(r, cx, by + 12 * k, 2 * k, d.hasHeat ? "VENTILANDO" : "RECARGANDO", 1, 1, 1, 0.9f);
+    rbar(m, w.reloadProgress(), d.hasHeat);
+    centerText(m, Semi, 15.6f, cy - 34 * s - 8 * s, d.hasHeat ? "VENTILANDO" : "RECARGANDO", warm, 0.12f);
   } else if (d.charge > 0 && w.chargeFrac() > 0) {
-    bar(r, cx - 60 * k, by, 120 * k, 7 * k, w.chargeFrac(), wc.x, wc.y, wc.z);
-  } else if (w.overheated()) {
-    hudTextCentered(r, cx, by, 2.4f * k, "SOBRECALENTADO", 1, 0.3f, 0.2f, 1);
-  } else if (!d.hasHeat && s.ammo <= 0) {
-    hudTextCentered(r, cx, by, 2.4f * k, s.reserve > 0 ? "PULSA R" : "SIN MUNICION", 1, 0.8f, 0.2f, 1);
+    rbar(m, w.chargeFrac(), false);
+  } else if (d.hasHeat && sl.heat > 0.02f) {
+    rbar(m, sl.heat, true);
+  }
+  if (!w.reloading()) {
+    if (w.overheated()) centerText(m, Semi, 15.6f, cy - 34 * s - 8 * s, "SOBRECALENTADO", col::bad, 0.12f);
+    else if (!d.hasHeat && sl.ammo <= 0) centerText(m, Semi, 15.6f, cy - 34 * s - 8 * s, sl.reserve > 0 ? "PULSA R" : "SIN MUNICI\xC3\x93N", sl.reserve > 0 ? warm : col::bad, 0.12f);
   }
 
-  // panel de arma y munición
-  {
-    const float px = h.touch ? cx - 150 * k : W - 300 * k, py = H - 152 * k;
-    char buf[48];
-    hudText(r, px, py, 3 * k, d.shortName.c_str(), wc.x, wc.y, wc.z, 1);
-    if (d.hasHeat) {
-      hudText(r, px, py + 32 * k, 2.2f * k, "CALOR", 0.8f, 0.85f, 0.9f, 1);
-      bar(r, px, py + 58 * k, 200 * k, 12 * k, s.heat, s.heat > 0.7f ? 1.0f : wc.x, s.heat > 0.7f ? 0.3f : wc.y, s.heat > 0.7f ? 0.2f : wc.z);
-    } else {
-      std::snprintf(buf, sizeof buf, "%d", s.ammo);
-      const float aw = hudText(r, px, py + 28 * k, 5 * k, buf, s.ammo <= 0 ? 1.0f : 1.0f, s.ammo <= 0 ? 0.3f : 1.0f, s.ammo <= 0 ? 0.3f : 1.0f, 1);
-      std::snprintf(buf, sizeof buf, "/ %d", s.reserve);
-      hudText(r, px + aw + 8 * k, py + 48 * k, 2.6f * k, buf, 0.75f, 0.8f, 0.85f, 1);
-    }
-    if (h.grenades > 0) {  // granadas: tantos puntos como quedan, en el color de la mecha
-      for (int i = 0; i < h.grenades && i < 4; ++i) r.hudRect(px + (float)i * 18 * k, py + 118 * k, 12 * k, 12 * k, 1.0f, 0.5f, 0.17f, 0.95f);
-      hudText(r, px + (float)std::min(h.grenades, 4) * 18 * k + 6 * k, py + 116 * k, 2.0f * k, h.touch ? "GRANADA" : "G GRANADA", 0.75f, 0.8f, 0.85f, 1);
-    }
-    const WeaponSlot& o = w.other();
-    if (o.def) {
-      if (o.def->hasHeat) std::snprintf(buf, sizeof buf, "%s  CALOR %d%%", o.def->shortName.c_str(), (int)std::lround(o.heat * 100));
-      else std::snprintf(buf, sizeof buf, "%s  %d / %d", o.def->shortName.c_str(), o.ammo, o.reserve);
-      hudText(r, px, py + 92 * k, 2.0f * k, buf, 0.6f, 0.65f, 0.7f, 1);
-    }
-  }
-  // vida y escudo (abajo a la izquierda; con táctil, sobre el joystick queda libre)
-  {
-    const float bx = std::max(18 * k, h.ins.l), bw = 220 * k, bh = 11 * k;
-    const float y1 = H - 62 * k - (h.touch ? 150 * k : 0), y2 = y1 + 24 * k;
-    const bool lowHp = h.hp < 35;
-    bar(r, bx, y1, bw, bh, h.sh / kShieldMax, 0.3f, 0.75f, 1.0f);
-    bar(r, bx, y2, bw, bh, h.hp / kHealthMax, lowHp ? 1.0f : 0.35f, lowHp ? 0.25f : 0.95f, lowHp ? 0.2f : 0.4f);
-    char b[16];
-    std::snprintf(b, sizeof b, "%d", (int)std::lround(h.sh));
-    hudText(r, bx + bw + 10 * k, y1 - 3 * k, 2.2f * k, b, 0.55f, 0.85f, 1.0f, 0.95f);
-    std::snprintf(b, sizeof b, "%d", (int)std::lround(h.hp));
-    hudText(r, bx + bw + 10 * k, y2 - 3 * k, 2.2f * k, b, lowHp ? 1.0f : 0.6f, lowHp ? 0.35f : 1.0f, lowHp ? 0.3f : 0.6f, 0.95f);
-  }
   // destello rojo al recibir daño y viñeta con la vida baja
   if (h.hurt > 0.01f || h.hp < 35) {
     const float a = std::max(h.hurt * 0.5f, h.hp < 35 && !h.dead ? (35 - h.hp) / 35.0f * 0.3f : 0.0f), far = std::sqrt(W * W + H * H) * 0.5f + 4;
     for (int i = 0; i < 4; ++i) r.hudRing(cx, cy, H * (0.38f + 0.12f * (float)i), far, 40, 0, 6.2832f, 0.8f, 0.05f, 0.05f, a * 0.5f);
   }
   // indicadores de dirección del daño: cuñas rojas alrededor de la mira
-  for (const HudState::Ind& d : h.ind) {
-    if (d.a <= 0.01f) continue;
-    const float R0 = 110 * k, R1 = R0 + 34 * k, aa = d.ang;
+  for (const HudState::Ind& di : h.ind) {
+    if (di.a <= 0.01f) continue;
+    const float R0 = 110 * k, R1 = R0 + 34 * k, aa = di.ang;
     const float sx = std::sin(aa), sy = -std::cos(aa), px = -sy, py = sx;  // radial y tangente (pantalla)
-    r.hudTri(cx + sx * R1, cy + sy * R1, cx + sx * R0 + px * 16 * k, cy + sy * R0 + py * 16 * k, cx + sx * R0 - px * 16 * k, cy + sy * R0 - py * 16 * k, 1.0f, 0.15f, 0.1f, clampf(d.a, 0, 1) * 0.9f);
+    r.hudTri(cx + sx * R1, cy + sy * R1, cx + sx * R0 + px * 16 * k, cy + sy * R0 + py * 16 * k, cx + sx * R0 - px * 16 * k, cy + sy * R0 - py * 16 * k, 1.0f, 0.15f, 0.1f, clampf(di.a, 0, 1) * 0.9f);
   }
-  // arriba a la derecha: marcador y últimas bajas
+
+  visorCorners(m);
+  weaponPanel(m, h, w);
+  vitals(m, h);
+  topPanel(m, h);
+  radar(m, h);
+
+  // últimas bajas (#feed): bajo los botones de la esquina, alineado a la derecha
   {
-    // con táctil el marcador baja bajo el botón de pausa (como la web en pantallas poco anchas)
-    const float rx = std::max(16 * k, h.ins.r);
-    float y = std::max(14 * k, h.ins.t) + (h.touch ? 52 * (H / 400.0f) : 0.0f);
-    for (int i = 0; i < h.nScores; ++i) {
-      char b[40];
-      std::snprintf(b, sizeof b, "%s %d", h.scoreName[i], h.scoreKills[i]);
-      const float w = hudTextWidth(b, 2.0f * k);
-      hudText(r, W - rx - w, y, 2.0f * k, b, h.scoreMe[i] ? 0.5f : 0.85f, h.scoreMe[i] ? 0.9f : 0.85f, h.scoreMe[i] ? 1.0f : 0.85f, 0.95f);
-      y += 22 * k;
-    }
-    y += 10 * k;
+    float y = m.st + 50 * s;
+    const float fpx = 10.625f * s;
     for (int i = 0; i < 4; ++i) {
       if (!h.feed[i] || h.feedA[i] <= 0.01f) continue;
-      const float w = hudTextWidth(h.feed[i], 1.8f * k);
-      hudText(r, W - rx - w, y, 1.8f * k, h.feed[i], 1.0f, 0.8f, 0.5f, clampf(h.feedA[i], 0, 1));
-      y += 20 * k;
+      const float a = clampf(h.feedA[i], 0, 1), tw = textWidth(Reg, fpx, h.feed[i]), bw = tw + 1.2f * fpx, bh = 1.3f * fpx + 0.3f * fpx;
+      const float x = W - m.sr - bw;
+      fill(box(x, y, bw, bh, 0.3f * fpx), hex(0x000000, 0.52f * a));
+      text(Reg, fpx, x + 0.6f * fpx, baseline(Reg, fpx, y, bh), h.feed[i], hex(0xffcc88, a), 0, 1.0f);
+      y += bh + 2 * s;
     }
   }
+  if (h.showFps) {
+    char fb[24];
+    std::snprintf(fb, sizeof fb, "%d FPS", (int)std::lround(h.fps));
+    textIn(Reg, 9.4f * s, cx - 60 * s, 120 * s, H - m.sb - 5 * s, fb, hex(0x9fb0bb), Center);
+  }
+
   if (h.dead) {
     r.hudRect(0, 0, W, H, 0.35f, 0.0f, 0.0f, 0.4f);
-    hudTextCentered(r, cx, cy - 40 * k, 5 * k, "ELIMINADO", 1.0f, 0.3f, 0.25f, 1.0f);
+    centerText(m, Bold, 30.4f, cy - 40 * s, "ELIMINADO", hex(0xff4d40), 0.04f);
     char b[40];
     std::snprintf(b, sizeof b, "REAPARECES EN %d", (int)std::ceil(h.respawnIn));
-    hudTextCentered(r, cx, cy + 20 * k, 2.6f * k, b, 1, 1, 1, 0.95f);
+    centerText(m, Semi, 14, cy + 4 * s, b, col::white, 0.06f);
   }
-  // arriba a la izquierda: bajas y FPS
-  {
-    char buf[40];
-    std::snprintf(buf, sizeof buf, "BAJAS %d", h.kills);
-    const float lx = std::max(16 * k, h.ins.l), ty = std::max(14 * k, h.ins.t);
-    hudText(r, lx, ty, 2.4f * k, buf, 1, 1, 1, 0.95f);
-    std::snprintf(buf, sizeof buf, "FPS %d", (int)std::lround(h.fps));
-    hudText(r, lx, ty + 28 * k, 2.0f * k, buf, 0.6f, 0.9f, 0.6f, 0.8f);
+  if (h.prompt) {   // #prompt
+    const float fpx = 13.1f * s, tw = textWidth(Reg, fpx, h.prompt), bw = tw + 1.6f * fpx, bh = 1.45f * fpx + 0.5f * fpx, x = cx - bw * 0.5f, y = cy + 40 * s;
+    const Shape sh = box(x, y, bw, bh, 0.5f * fpx);
+    fill(sh, hex(0x080e14, 0.62f));
+    stroke(sh, std::max(1.0f, s * 0.8f), hex(0xffd27a, 0.5f));
+    textIn(Reg, fpx, x, bw, y + bh * 0.5f, h.prompt, hex(0xffe3a8), Center);
   }
-  if (h.prompt) hudTextCentered(r, cx, cy + 120 * k, 2.6f * k, h.prompt, 1, 1, 0.6f, 1);
-  if (h.tip && h.tipT > 0) hudTextCentered(r, cx, cy - 130 * k, 2.6f * k, h.tip, 1, 1, 1, clampf(h.tipT * 2, 0, 1));
+  if (h.tip && h.tipT > 0) centerText(m, Reg, 13.75f, cy + 78 * s, h.tip, hex(0xbff3ff, clampf(h.tipT * 2, 0, 1)));
 
-  if (in.touch.enabled) {
-    const TouchHud& t = in.touch;
-    if (!t.joyActive && t.hintR > 0) {  // ayuda: círculo de puntos donde nace el joystick
-      for (int i = 0; i < 24; ++i) r.hudRing(t.hintX, t.hintY, t.hintR - 2.0f * t.unit, t.hintR, 4, (float)i * 0.2618f, (float)i * 0.2618f + 0.12f, 1, 1, 1, 0.22f);
-    }
-    if (t.joyActive) {
-      r.hudRing(t.joyBaseX, t.joyBaseY, 0, t.joyRadius, 28, 0, 6.2832f, 1, 1, 1, 0.12f);
-      r.hudRing(t.joyKnobX, t.joyKnobY, 0, t.joyRadius * 0.4f, 20, 0, 6.2832f, 1, 1, 1, 0.4f);
-    }
-    const float nr = 0.25f, ng = 0.88f, nb = 1.0f;  // cian neón (#3fe0ff)
-    button(r, t.btn[BtnFire], "fire", 0.25f, 0.88f, 1.0f, 0.62f);
-    button(r, t.btn[BtnJump], "jump", nr, ng, nb, 0.68f);
-    button(r, t.btn[BtnReload], "reload", nr, ng, nb, 0.68f);
-    button(r, t.btn[BtnAds], "aim", nr, ng, nb, 0.68f);
-    button(r, t.btn[BtnSwitch], "swap", nr, ng, nb, 0.68f);
-    button(r, t.btn[BtnGrenade], "grenade", nr, ng, nb, 0.68f);
-    button(r, t.btn[BtnMelee], "melee", nr, ng, nb, 0.68f);
-    button(r, t.btn[BtnCrouch], "crouch", nr, ng, nb, 0.68f);
-    button(r, t.btn[BtnPickup], "use", 1.0f, 0.69f, 0.32f, 0.68f);
-    button(r, t.btn[BtnPause], "pause", nr, ng, nb, 0.58f, true);
-  }
+  touchLayer(m, in);
+  if (h.showBoard) board(m, h);
 }
 
 }  // namespace av

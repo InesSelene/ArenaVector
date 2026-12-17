@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync, rmSync, statSync, readdirSync } from 'node:fs
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildNativeSoldier } from './export/soldier-native.mjs';
-import { buildIcons } from './export/icons.mjs';
+import { buildUiAssets } from './export/ui-assets.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'data');
@@ -59,8 +59,8 @@ try {
     put(`weapons/${k}.glb`, Buffer.from(await wp.evaluate((key) => window.AVEXPORT.weaponGlb(key), k), 'base64'));
     await wp.close();
   }
-  // atlas de iconos de los botones táctiles (SVG de client/public/icons)
-  for (const rel of await buildIcons(browser, out)) files.push({ path: rel, bytes: statSync(path.join(out, rel)).size });
+  // atlas de iconos (SVG táctiles de client/public/icons + siluetas de armas) y mesa de trabajo del armero
+  for (const rel of await buildUiAssets(browser, open, out)) files.push({ path: rel, bytes: statSync(path.join(out, rel)).size });
   // soldado con esqueleto (LOD 0 y 1, todas las variantes de armadura): se recorta del modelo de la web
   put('soldier.glb', buildNativeSoldier(path.join(root, 'client/public/models/soldier.glb')));
   for (const id of ids) {

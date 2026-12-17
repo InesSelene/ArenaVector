@@ -237,8 +237,18 @@ static const char* kHudFS = SHADER_HEAD R"(
 in vec4 vCol;
 in vec2 vUV;
 uniform sampler2D uTex;
+uniform sampler2D uFont;
 out vec4 oCol;
-void main() { oCol = vUV.x < 0.0 ? vCol : vCol * texture(uTex, vUV); }
+void main() {
+  if (vUV.x < 0.0) { oCol = vCol; return; }
+  if (vUV.y >= 4.0) {  // texto: campo de distancia (borde en 0,5); el suavizado sale de la derivada, así sirve a cualquier tamaño
+    float d = texture(uFont, vec2(vUV.x, vUV.y - 4.0)).r;
+    float w = clamp(fwidth(d) * 0.7, 0.02, 0.25);
+    oCol = vec4(vCol.rgb, vCol.a * smoothstep(0.5 - w, 0.5 + w, d));
+    return;
+  }
+  oCol = vCol * texture(uTex, vUV);
+}
 )";
 
 static const char* kBlitVS = SHADER_HEAD R"(
@@ -299,7 +309,7 @@ bool Renderer::init() {
   uoShVP_ = U(progObj_, "uShVP"); uoShOn_ = U(progObj_, "uShCfg"); uoShTex_ = U(progObj_, "uShTex");
   uSkyTex_ = U(progSky_, "uTex"); uSkyR_ = U(progSky_, "uR"); uSkyU_ = U(progSky_, "uU"); uSkyF_ = U(progSky_, "uF"); uSkyTint_ = U(progSky_, "uTint"); uSkyRot_ = U(progSky_, "uRot");
   uSdVP_ = U(progShadow_, "uSdVP");
-  uHudScr_ = U(progHud_, "uScr"); uHudTex_ = U(progHud_, "uTex"); uBlitTex_ = U(progBlit_, "uTex");
+  uHudScr_ = U(progHud_, "uScr"); uHudTex_ = U(progHud_, "uTex"); uHudFont_ = U(progHud_, "uFont"); uBlitTex_ = U(progBlit_, "uTex");
   uoVP_ = U(progObj_, "uVP"); uoEye_ = U(progObj_, "uEye"); uoHemiS_ = U(progObj_, "uHemiS"); uoHemiG_ = U(progObj_, "uHemiG");
   uoSunDir_ = U(progObj_, "uSunDir"); uoSunCol_ = U(progObj_, "uSunCol"); uoFogCol_ = U(progObj_, "uFogCol"); uoFogDen_ = U(progObj_, "uFogDen");
   ufVP_ = U(progFx_, "uVP");
@@ -685,6 +695,31 @@ void Renderer::hudTri(float x0, float y0, float x1, float y1, float x2, float y2
   pushHud(v, 3);
 }
 
+void Renderer::hudRaw(const float* v, int n) {
+  if (hudCount_ + n > kMaxHudVerts) return;
+  std::memcpy(&hudVerts_[hudCount_ * 8], v, (size_t)n * 8 * sizeof(float));
+  hudCount_ += n;
+}
+
+bool Renderer::loadHudFont(const std::string& rel) {
+  if (fontTex_) { glDeleteTextures(1, &fontTex_); fontTex_ = 0; }
+  std::vector<uint8_t> file;
+  if (!assetRead(rel, file)) { LOGE("Falta la fuente %s", rel.c_str()); return false; }
+  int w = 0, h = 0, n = 0;
+  uint8_t* px = stbi_load_from_memory(file.data(), (int)file.size(), &w, &h, &n, 1);
+  if (!px) { LOGE("Atlas de fuente no válido: %s", rel.c_str()); return false; }
+  glGenTextures(1, &fontTex_);
+  glBindTexture(GL_TEXTURE_2D, fontTex_);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, px);
+  stbi_image_free(px);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  return true;
+}
+
 bool Renderer::loadHudAtlas(const std::string& rel) {
   if (hudTex_) { glDeleteTextures(1, &hudTex_); hudTex_ = 0; }
   hudTex_ = loadTexture(rel, false);
@@ -953,6 +988,10 @@ void Renderer::endFrame() {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, hudTex_ ? hudTex_ : whiteTex_);
     glUniform1i(uHudTex_, 0);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, fontTex_ ? fontTex_ : whiteTex_);
+    glUniform1i(uHudFont_, 1);
+    glActiveTexture(GL_TEXTURE0);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(hudCount_ * 8 * sizeof(float)), hudVerts_, GL_STREAM_DRAW);
     glDrawArrays(GL_TRIANGLES, 0, hudCount_);
     glDisable(GL_BLEND);
@@ -982,6 +1021,7 @@ void Renderer::destroy() {
   texIds_.clear();
   if (skyTex_) glDeleteTextures(1, &skyTex_);
   if (hudTex_) glDeleteTextures(1, &hudTex_);
+  if (fontTex_) glDeleteTextures(1, &fontTex_);
   if (whiteTex_) glDeleteTextures(1, &whiteTex_);
   if (shadowTex_) glDeleteTextures(1, &shadowTex_);
   if (shadowFbo_) glDeleteFramebuffers(1, &shadowFbo_);
@@ -998,6 +1038,7 @@ void Renderer::destroy() {
   if (progHud_) glDeleteProgram(progHud_);
   if (progBlit_) glDeleteProgram(progBlit_);
   hudVbo_ = hudVao_ = blitVao_ = progScene_ = progHud_ = progBlit_ = 0;
+  hudTex_ = fontTex_ = 0;
   mapReady_ = false;
   inited_ = false;
 }

@@ -6,10 +6,11 @@ import 'babylonjs-serializers'; // añade BABYLON.GLTF2Export (solo en esta herr
 import { Renderer } from '../../client/src/engine/Renderer.js';
 import { initGeometry } from '../../client/src/engine/Geometry.js';
 import { createTextures } from '../../client/src/engine/Textures.js';
-import { WEAPONS, RC_PAT, START } from '../../client/src/game/weapons.js';
+import { WEAPONS, RC_PAT, START, iconURL, WKEYS } from '../../client/src/game/weapons.js';
 import { MAPS, MAP_IDS, loadMap } from '../../client/src/game/maps/index.js';
 import { buildWeapon } from '../../client/src/game/weapons.js';
 import { mat } from '../../client/src/engine/Geometry.js';
+import { buildWorkshop, TY } from '../../client/src/game/armoryScene.js';
 import { COLORS, VISORS, HELMETS, CHESTS, SHOULDERS, KNEES, PACKS, EMBLEMS, FINISHES, defaultLoadout } from '../../client/src/game/soldier.js';
 import { SLOTS as ATT_SLOTS, SLOT_NAMES, CATALOG, ALLOWED, DEFAULTS } from '../../client/src/game/attachments.js';
 import { WEATHERS, DAY_SECONDS, ambAt } from '../../client/src/game/maps/ambience.js';
@@ -191,4 +192,38 @@ window.AVEXPORT.shot = async function (id, pos, yawDeg, pitchDeg, amb, w = 1280,
   for (let i = 0; i < 12; i++) { scene.render(); await new Promise((r) => setTimeout(r, 50)); }
   const url = c.toDataURL('image/png'); cam.dispose(); m.dispose(); return url;
 };
+/** Mesa de trabajo del armero (armoryScene.js) como .glb: una sola malla estática con 8 materiales (slot = tipo, ver data/README.md), con la cara superior del tapete en y = 0
+ *  y sin texturas, luces ni sombra falsa (el nativo ilumina con su hemisférica + sol). Las balas sueltas (instancias) se convierten en mallas normales. */
+window.AVEXPORT.workshopGlb = async function () {
+  const { renderer } = setup(), { scene } = renderer;
+  const ws = buildWorkshop(scene, { shadows: false });
+  const GROUPS = [/Room|Floor|Wall|Black/, /Wood/, /Felt/, /Olive|Box#4b5240|Box#3f4540/, /Tan|Box#7a|Box#6b|Box#5a/, /Brass|Copper/, /Steel|Shade/, /Bulb/];
+  const base = ['#17120f', '#4a3626', '#2a2d31', '#4b5240', '#7a6a47', '#b58a3a', '#5a6068', '#000000'];
+  const mats = base.map((c, i) => { const m = new B.StandardMaterial('ws' + i, scene); m.diffuseColor = B.Color3.FromHexString(c); m.specularColor = B.Color3.Black(); if (i === 7) m.emissiveColor = B.Color3.FromHexString('#ffd9a0'); return m; });
+  const groupOf = (name) => { const i = GROUPS.findIndex((re) => re.test(name)); return i < 0 ? 3 : i; };
+  const meshes = ws.root.getChildMeshes(false);
+  const keep = new Set();
+  for (const m of meshes.slice()) {
+    if (m.name === 'awBlob') { m.dispose(); continue; }
+    if (m.getClassName() === 'InstancedMesh') {
+      const c = m.sourceMesh.clone('awBulletC', ws.root); c.isVisible = true; c.setEnabled(true);
+      c.position.copyFrom(m.position); c.rotation.copyFrom(m.rotation); c.scaling.copyFrom(m.scaling);
+      c.material = m.sourceMesh.material; m.dispose(); keep.add(c); continue;
+    }
+    if (m.getTotalVertices && m.getTotalVertices() > 0 && m.material) keep.add(m);
+  }
+  for (const m of ws.root.getChildMeshes(false)) { if (m.name === 'awBullet') m.dispose(); }
+  for (const m of [...keep]) {
+    if (m.isDisposed()) { keep.delete(m); continue; }
+    const g = /Bullet/.test(m.name) ? 5 : groupOf(m.material.name);
+    m.material = mats[g]; m.isVisible = true; m.name = 'mesh_ws' + g;
+  }
+  ws.root.position.y = -TY; ws.root.name = 'workshop';
+  const out = await B.GLTF2Export.GLBAsync(scene, 'ws', { shouldExportNode: (n) => n === ws.root || (n instanceof B.AbstractMesh ? keep.has(n) : n.getClassName() === 'TransformNode' && n.isDescendantOf(ws.root)), exportUnusedUVs: false });
+  const file = Object.keys(out.files).find((k) => k.endsWith('.glb'));
+  const buf = new Uint8Array(await out.files[file].arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+/** Siluetas de las armas (las mismas del HUD y del armero de la web) en blanco sobre transparente, 256x128 por arma. */
+window.AVEXPORT.weaponIcons = () => { const o = {}; for (const k of WKEYS) o[k] = iconURL(k, '#ffffff', 256).split(',')[1]; return o; };
 window.AVEXPORT_READY = true;

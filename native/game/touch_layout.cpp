@@ -17,7 +17,7 @@ const char* touchIconName(int b) {
   switch (b) {
     case BtnFire: return "fire"; case BtnAds: return "aim"; case BtnReload: return "reload"; case BtnSwitch: return "swap";
     case BtnPickup: return "use"; case BtnJump: return "jump"; case BtnGrenade: return "grenade"; case BtnMelee: return "melee";
-    case BtnCrouch: return "crouch"; case BtnPause: return "pause"; default: return "";
+    case BtnCrouch: return "crouch"; case BtnPause: return "pause"; case BtnBoard: return "board"; default: return "";
   }
 }
 
@@ -36,10 +36,13 @@ void layoutTouchHud(TouchHud& t, float W, float H, const Insets& ins) {
   // pausa: cuadrado de 44 px CSS arriba a la derecha
   TouchButton& p = t.btn[BtnPause];
   p.r = 22.0f * u; p.x = W - sr - p.r; p.y = st + p.r;
+  // marcador: otro cuadrado de 44 px a 52 px del borde (#tBoard)
+  TouchButton& bd = t.btn[BtnBoard];
+  bd.r = 22.0f * u; bd.x = W - sr - 52.0f * u - bd.r; bd.y = st + bd.r;
   // joystick flotante: a la izquierda del 42 % de la pantalla (como Input.js); la ayuda es un círculo de 100 px CSS
   t.joyRadius = 55.0f * u;
   t.joyZoneX = W * 0.42f;
-  t.hintR = 50.0f * u; t.hintX = std::max(46.0f * u, sl) + t.hintR; t.hintY = H - std::max(30.0f * u, sb) - t.hintR;
+  t.hintR = 59.0f * u; t.hintX = std::max(46.0f * u, sl) + t.hintR; t.hintY = H - std::max(30.0f * u, sb) - t.hintR;
   if (!t.joyActive) { t.joyBaseX = t.joyKnobX = t.hintX; t.joyBaseY = t.joyKnobY = t.hintY; }
 }
 

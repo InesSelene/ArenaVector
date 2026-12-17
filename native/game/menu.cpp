@@ -77,6 +77,7 @@ bool Game::loadMapFor(const std::string& id) {
   if (!loadData(id, err)) { std::fprintf(stderr, "[arena] no se pudo cargar %s: %s\n", id.c_str(), err.c_str()); return false; }
   if (change && glReady_) renderer_.uploadMap(scene_, map_);
   pendingWinner_ = -1; roundOver_ = false;
+  if (nrole_ == NetRole::Off) roundT_ = 600;
   return true;
 }
 

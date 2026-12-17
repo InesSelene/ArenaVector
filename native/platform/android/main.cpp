@@ -314,6 +314,7 @@ void pressButton(int b, bool down) {
     case BtnMelee: if (down) g.in.meleePress = true; break;
     case BtnCrouch: if (down) { g.in.crouch = !g.in.crouch; t.btn[b].on = g.in.crouch; } break;  // alterna, como en la web
     case BtnPause: if (down) g.in.backPress = true; break;
+    case BtnBoard: g.in.board = down; break;
     case BtnJump: g.in.jump = down; break;
     case BtnReload: if (down) g.in.reloadPress = true; break;
     case BtnSwitch: if (down) g.in.switchPress = true; break;

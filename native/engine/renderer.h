@@ -85,6 +85,10 @@ class Renderer {
   void hudSprite(float x, float y, float w, float h, float u0, float v0, float u1, float v1, float r, float g, float b, float a);
   /// Carga el atlas de iconos (data/ui/icons.png). Hay que llamarlo tras init(); se pierde con destroy().
   bool loadHudAtlas(const std::string& rel);
+  /// Carga el atlas SDF de fuentes (data/ui/fonts.png, un canal). Tras init(); se pierde con destroy().
+  bool loadHudFont(const std::string& rel);
+  /// Vértices crudos del HUD: 8 floats cada uno (x, y, u, v, r, g, b, a). u < 0 = color liso; v >= 4 = texto SDF (UV del atlas de fuentes con v + 4).
+  void hudRaw(const float* v, int n);
   void endFrame();  // dibuja el HUD sobre la pantalla completa
 
   int width() const { return w_; }
@@ -128,16 +132,16 @@ class Renderer {
   int uTex_ = -1, uUVs_ = -1, uShVP_ = -1, uShOn_ = -1, uShTex_ = -1, uEmitT_ = -1, uSkyTex_ = -1, uSkyR_ = -1, uSkyU_ = -1, uSkyF_ = -1, uSkyTint_ = -1, uSkyRot_ = -1, uSdVP_ = -1;
   int uoShVP_ = -1, uoShOn_ = -1, uoShTex_ = -1;
   int uVP_ = -1, uEye_ = -1, uHemiS_ = -1, uHemiG_ = -1, uSunDir_ = -1, uSunCol_ = -1, uFogCol_ = -1, uFogDen_ = -1, uBase_ = -1, uEmit_ = -1, uAlpha_ = -1;
-  int uHudScr_ = -1, uHudTex_ = -1, uBlitTex_ = -1;
+  int uHudScr_ = -1, uHudTex_ = -1, uHudFont_ = -1, uBlitTex_ = -1;
   int uoVP_ = -1, uoEye_ = -1, uoHemiS_ = -1, uoHemiG_ = -1, uoSunDir_ = -1, uoSunCol_ = -1, uoFogCol_ = -1, uoFogDen_ = -1, ufVP_ = -1;
   unsigned objVao_ = 0, objVbo_ = 0, fxVao_ = 0, fxVbo_ = 0;
   unsigned fbo_ = 0, colorTex_ = 0, depthRb_ = 0;
-  unsigned hudVao_ = 0, hudVbo_ = 0, blitVao_ = 0, hudTex_ = 0;
+  unsigned hudVao_ = 0, hudVbo_ = 0, blitVao_ = 0, hudTex_ = 0, fontTex_ = 0;
   std::vector<Batch> batches_;
   Mat4 vp_{};
   Vec3 eye_;
   bool mapReady_ = false;
-  static constexpr int kMaxObjVerts = 16384, kMaxFxVerts = 12288, kMaxHudVerts = 32000;
+  static constexpr int kMaxObjVerts = 16384, kMaxFxVerts = 12288, kMaxHudVerts = 48000;
   ObjVert obj_[kMaxObjVerts];
   FxVert fxA_[kMaxFxVerts], fxB_[kMaxFxVerts];  // A: alfa normal (marcas), B: aditivo
   int objN_ = 0, fxAN_ = 0, fxBN_ = 0;

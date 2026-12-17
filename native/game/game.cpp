@@ -467,7 +467,7 @@ void Game::stepFixed(InputState& in, bool first) {
   if (nrole_ != NetRole::Client) pv_.tick(time_, kStep);  // en un cliente la vida llega por la red
   stepBots(kStep);
   if (dead) { deadT_ += kStep; if (time_ >= pv_.respawnAt && nrole_ != NetRole::Client) respawnActor(kPlayerId); }
-  if (nrole_ == NetRole::Host && nStarted_ && !roundOver_) {  // límite de tiempo de la partida (web: 600 s)
+  if (((nrole_ == NetRole::Host && nStarted_) || nrole_ == NetRole::Off) && !roundOver_ && !useDummies_) {  // límite de tiempo de la partida (web: 600 s)
     roundT_ -= kStep;
     if (roundT_ <= 0) {
       int best = 0;
@@ -679,6 +679,23 @@ void Game::render(const InputState& in) {
     hs.ind[i].ang = std::atan2(rgt, fwdc); hs.ind[i].a = h.t / 1.6f * 1.4f;
   }
   for (int i = 0; i < 4; ++i) { hs.feed[i] = feed_[i].text; hs.feedA[i] = feed_[i].t > 0 ? feed_[i].t : 0; }
+  hs.time = time_; hs.showBoard = in.board; hs.showFps = !in.touch.enabled;
+  hs.myKills = pv_.kills; hs.leadKills = pv_.kills; hs.leadMe = true;
+  hs.timeSec = (int)std::ceil(std::max(0.0f, roundT_));
+  hs.nBlips = 0;
+  {
+    const float sy = std::sin(player_.yaw), cy = std::cos(player_.yaw);
+    for (int i = 1; i < actorCount(); ++i) {
+      const Bot& b = bots_[(size_t)(i - 1)];
+      if (b.gone) continue;
+      if (b.vit.kills > hs.leadKills) { hs.leadKills = b.vit.kills; hs.leadMe = false; }
+      if (b.vit.dead || hs.nBlips >= 8) continue;
+      const Vec3 d{b.ps.pos.x - player_.pos.x, 0, b.ps.pos.z - player_.pos.z};
+      HudState::Blip& bl = hs.blips[hs.nBlips++];
+      bl.y = -sy * d.x - cy * d.z; bl.x = cy * d.x - sy * d.z;
+      bl.fire = time_ - lastShot_[i] < 0.5f;
+    }
+  }
   hs.nScores = 0;
   for (int i = 0; i < actorCount() && hs.nScores < 8; ++i) {
     if (i > 0 && bots_[(size_t)(i - 1)].gone) continue;
@@ -731,12 +748,6 @@ void Game::render(const InputState& in) {
     char b[16];
     std::snprintf(b, sizeof b, "%d", (int)std::lround(n.value));
     hudTextCentered(renderer_, sx, sy, (n.head ? 3.0f : 2.4f) * k, b, 1.0f, n.head ? 0.85f : 1.0f, n.head ? 0.2f : 1.0f, clampf((0.9f - n.t) * 3.0f, 0, 1));
-  }
-  if (nrole_ != NetRole::Off && nStarted_) {  // reloj de la partida (arriba, centro)
-    const int t = (int)std::max(0.0f, roundT_);
-    char b[16];
-    std::snprintf(b, sizeof b, "%d:%02d", t / 60, t % 60);
-    hudTextCentered(renderer_, (float)renderer_.width() * 0.5f, 12 * k + in.insets.t, 2.6f * k, b, 0.9f, 0.95f, 1.0f, 0.9f);
   }
   renderer_.endFrame();
 }
