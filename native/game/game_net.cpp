@@ -146,6 +146,8 @@ void Game::netLeave() {
   const bool was = nrole_ != NetRole::Off;
   nhost_.stop();
   ncli_.close();
+  ihost_.stop();
+  if (!keepInet_) icli_.stop();
   nrole_ = NetRole::Off; nStarted_ = false; roundOver_ = false; roundT_ = 600;
   for (size_t i = 0; i < bots_.size();) if (bots_[i].remote) bots_.erase(bots_.begin() + (long)i); else ++i;
   std::snprintf(myNid_, sizeof myNid_, "h");
@@ -191,6 +193,21 @@ void Game::netUpdate(float dt) {
   const double now = net::nowSec();
   nErrT_ = std::max(0.0f, nErrT_ - dt);
   if (ndisc_.running()) ndisc_.poll(now);
+  if (ihost_.state() != net::InetHost::Idle) ihost_.poll(now);
+  if (icli_.state() != net::InetClient::Idle) {
+    icli_.poll(now);
+    if (icli_.state() == net::InetClient::Failed) {
+      nErr_ = inetPlain(icli_.status()); nErrT_ = 6;
+      icli_.stop();
+      if (nrole_ == NetRole::Off) nMulti_ = 5;
+    } else if (icli_.state() == net::InetClient::Ready && nrole_ == NetRole::Off) {
+      std::string err;
+      keepInet_ = true;
+      const bool ok = netJoin("127.0.0.1", icli_.localPort(), err);
+      keepInet_ = false;
+      if (!ok) { icli_.stop(); nMulti_ = 5; }
+    }
+  }
   if (nrole_ == NetRole::Host) {
     nhost_.poll(now);
     net::LanHost::Event e;

@@ -18,6 +18,7 @@
 #include "fx.h"
 #include "gltf_loader.h"
 #include "hud.h"
+#include "inet.h"
 #include "nav.h"
 #include "input.h"
 #include "renderer.h"
@@ -38,6 +39,9 @@ struct RayResult {
   int actor = -1;   // combatiente alcanzado: 0 = jugador, 1.. = bots
   bool head = false;
 };
+
+/// Texto del HUD: mayúsculas sin acentos (menu_net.cpp).
+std::string inetPlain(const std::string& s);
 
 class Game {
  public:
@@ -286,6 +290,9 @@ class Game {
   // --- red (game_net.cpp) ---
   net::LanHost nhost_;
   net::LanClient ncli_;
+  net::InetHost ihost_;    // sala por Internet (código de 6 dígitos): puentea a nhost_
+  net::InetClient icli_;   // unión por código: ofrece un puerto local para ncli_
+  bool keepInet_ = false;
   net::LanDiscovery ndisc_;
   NetRole nrole_ = NetRole::Off;
   char myNid_[12] = "h";

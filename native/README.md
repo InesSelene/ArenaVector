@@ -121,7 +121,17 @@ Límites conocidos: no se sincronizan las armas del suelo (`pk`/`drop`/`pick`/`g
 
 Mismos mensajes que `Game.js`: `pk {i,on}` (armas del mapa), `drop {id,w,a,r,p}` / `dropgone {id}` (soltadas; el anfitrión las crea al morir alguien o al cambiar arma y las difunde), `pick {kind,id,cw}` (cliente -> anfitrión, que valida a menos de 3,5 m, suelta el arma cambiada a 2,4 m y responde `got {w,a,r}`), `boom {id,p,r}` (explosión de cohete: el cliente ya no explota los suyos, solo pinta el `boom`), `reload {id,d}` y `ads {id,v}` (se ven en el soldado remoto), y el ambiente (`amb: {p,s,t}` en el `welcome`, más un mensaje `amb {p,s,t0}` al empezar porque el anfitrión nativo reinicia el reloj). El `welcome` lleva ahora el estado de `pk` y `drops`. Granadas (`gr`) ya iban. Prueba `red_lan` ampliada: ambiente, recogida con `got`/`pk`/`drop`, `reload` y `ads`. Sin probar en test: `boom` (solo el camino de código) y el ambiente contra un anfitrión web real.
 
+## Hecho (N8, parte 4: Internet nativo↔nativo)
+
+Menú MULTIJUGADOR > **POR INTERNET**: **CREAR SALA** (muestra un código de 6 dígitos; la sala sigue siendo también visible por Wi-Fi) y **UNIRSE CON CODIGO** (teclado numérico). Código en `net/inet.{h,cpp}`, sin hilos (todo avanza con `poll()`), probado en `tests/test_inet.cpp` (ctest `red_internet`).
+
+- **Señalización**: cliente MQTT 3.1.1 mínimo (QoS 0) por TCP 1883 contra `broker.emqx.io` y, si falla, `broker.hivemq.com` (reserva por orden, 4-5 s por broker). Temas `arenavector/v1/room/<código>/in` (el anfitrión escucha; el cliente publica `{"t":"join","cid","ep"}`) y `.../out/<cid>` (el anfitrión responde `{"t":"ok","ep"}`).
+- **NAT**: cada par abre su socket UDP, pregunta su dirección pública a STUN (`stun.l.google.com:19302`, Binding con XOR-MAPPED-ADDRESS) y ambos se envían sondas a la dirección del otro (hole punching).
+- **Transporte**: flujo fiable y ordenado sobre el UDP (paquetes `P/D/A/F`, segmentos de 1000 B, ventana de 24, reenvío a 0,25 s, `F` al cerrar). Un puente por 127.0.0.1 enlaza ese flujo con el `LanHost` del anfitrión (una conexión por par) y con un puerto local al que se conecta el `LanClient` del cliente: el juego usa el mismo protocolo JSON de siempre sin cambios.
+- **Pruebas**: `AV_MQTT="host:puerto,..."` y `AV_STUN="host:puerto"` sustituyen a los servidores públicos. El test levanta un broker MQTT falso y un STUN falso en 127.0.0.1 (el primer broker de la lista está cerrado para probar la reserva), crea sala, une un cliente, intercambia hello/welcome y 20 mensajes de 30 KB en orden por el puente y comprueba la baja. El contenedor bloquea el STUN/MQTT públicos, así que **no se ha probado contra los servidores reales ni con NAT reales**.
+- **Fuera de alcance**: relé (TURN o servidor propio). Si el NAT es simétrico en alguno de los lados (muchas redes móviles 4G/5G con CGNAT) no hay conexión y se muestra el error. Otros límites: DNS bloqueante al empezar, dos salas con el mismo código aleatorio en el mismo broker se mezclarían (1 entre un millón), el broker público ve el código y las direcciones IP:puerto, y el tráfico del juego va sin cifrar.
+
 ## Siguientes pasos
 
-- Sombras de objetos dinamicos, sonido, sincronizar armas del suelo y ambiente en red.
-- **N5 internet nativo↔nativo**: STUN + MQTT para el emparejamiento (fuera de esta pasada; hoy solo Wi-Fi/LAN).
+- Sonido.
+- Internet con relé para NAT simétricos (hoy solo hole punching).

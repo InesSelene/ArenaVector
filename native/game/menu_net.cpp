@@ -1,6 +1,7 @@
 // Pantalla MULTIJUGADOR: CREAR PARTIDA (sala de espera del anfitrión), BUSCAR EN MI WI-FI (lista de salas por baliza UDP) y UNIRSE POR IP (teclado numérico).
-// Páginas (nMulti_): 0 principal, 1 sala del anfitrión, 2 sala del cliente (esperando), 3 búsqueda, 4 IP.
+// Páginas (nMulti_): 0 principal, 1 sala del anfitrión, 2 sala del cliente (esperando), 3 búsqueda, 4 IP, 5 POR INTERNET, 6 código de sala, 7 conectando por Internet.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 
@@ -11,7 +12,21 @@
 namespace av {
 
 namespace {
-enum Id { OpenMulti = 62, Host = 100, Search, ByIp, BotsDown = 110, BotsUp, Start, RoomBase = 120, Connect = 130, Digit = 140, Dot = 150, Del = 151, kBack = 4 };
+enum Id { OpenMulti = 62, Host = 100, Search, ByIp, Inet = 106, InetHostBtn, InetJoinBtn, BotsDown = 110, BotsUp, Start, RoomBase = 120, Connect = 130, Digit = 140, Dot = 150, Del = 151, kBack = 4 };
+}
+
+std::string inetPlain(const std::string& s) {  // texto del HUD: mayúsculas sin acentos
+  std::string o;
+  for (size_t i = 0; i < s.size(); ++i) {
+    const unsigned char c = (unsigned char)s[i];
+    if (c == 0xC3 && i + 1 < s.size()) {
+      const unsigned char d = (unsigned char)s[++i];
+      o += (d == 0xA1 || d == 0x81) ? 'A' : (d == 0xA9 || d == 0x89) ? 'E' : (d == 0xAD || d == 0x8D) ? 'I' : (d == 0xB3 || d == 0x93) ? 'O' : (d == 0xBA || d == 0x9A) ? 'U' : (d == 0xB1 || d == 0x91) ? 'N' : '?';
+    } else if (c < 0x80) {
+      o += (char)std::toupper(c);
+    }
+  }
+  return o;
 }
 
 void Game::openMulti(int page, const std::string& ip) {
@@ -38,8 +53,15 @@ void Game::layoutMulti() {
       add(cx, y0, bw, bh * 1.1f, "CREAR PARTIDA", Host, true);
       add(cx, y0 + g * 1.15f, bw, bh, "BUSCAR EN MI WI-FI", Search);
       add(cx, y0 + g * 2.15f, bw, bh, "UNIRSE POR IP", ByIp);
-      add(cx, y0 + g * 3.4f, bw * 0.7f, bh, "VOLVER", kBack);
+      add(cx, y0 + g * 3.15f, bw, bh, "POR INTERNET", Inet);
+      add(cx, y0 + g * 4.3f, bw * 0.7f, bh, "VOLVER", kBack);
       break;
+    case 5:
+      add(cx, y0, bw, bh * 1.1f, "CREAR SALA", InetHostBtn, true);
+      add(cx, y0 + g * 1.15f, bw, bh, "UNIRSE CON CODIGO", InetJoinBtn);
+      add(cx, y0 + g * 2.6f, bw * 0.7f, bh, "VOLVER", kBack);
+      break;
+    case 7: add(cx, H - 90 * k, 400 * k, bh, "CANCELAR", kBack); break;
     case 1: {
       std::snprintf(lbl[0], sizeof lbl[0], "BOTS: %d", nHostBots_);
       add(cx - 150 * k, H * 0.69f, 90 * k, bh, "-", BotsDown);
@@ -60,11 +82,15 @@ void Game::layoutMulti() {
       add(cx, H - 90 * k, 400 * k, bh, "VOLVER", kBack);
       break;
     }
-    case 4: {
+    case 4:
+    case 6: {
       static const char* const keys[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "<"};
       const int ids[12] = {Digit + 1, Digit + 2, Digit + 3, Digit + 4, Digit + 5, Digit + 6, Digit + 7, Digit + 8, Digit + 9, Dot, Digit, Del};
       const float ks = 70 * k, kg = 78 * k, ky = H * 0.40f;
-      for (int i = 0; i < 12; ++i) add(cx - kg + (float)(i % 3) * kg - 140 * k, ky + (float)(i / 3) * kg, ks, ks, keys[i], ids[i]);
+      for (int i = 0; i < 12; ++i) {
+        if (nMulti_ == 6 && ids[i] == Dot) continue;  // el código solo lleva dígitos
+        add(cx - kg + (float)(i % 3) * kg - 140 * k, ky + (float)(i / 3) * kg, ks, ks, keys[i], ids[i]);
+      }
       add(cx + 180 * k, ky + kg * 0.5f, 250 * k, bh, "CONECTAR", Connect, true);
       add(cx + 180 * k, ky + kg * 1.7f, 250 * k, bh, "VOLVER", kBack);
       break;
@@ -79,6 +105,14 @@ bool Game::multiAction(int id) {
   if (screen_ != Screen::Multi) return false;
   if (id == Host) { netHost(nHostBots_, err); return true; }
   if (id == Search) { if (netSearch(true)) nMulti_ = 3; return true; }
+  if (id == Inet) { nMulti_ = 5; return true; }
+  if (id == InetHostBtn) {
+    if (netHost(nHostBots_, err)) {
+      if (!ihost_.start(netPort(), err, set_.name)) { nErr_ = inetPlain(err); nErrT_ = 5; }
+    }
+    return true;
+  }
+  if (id == InetJoinBtn) { ipText_.clear(); nMulti_ = 6; return true; }
   if (id == ByIp) { ipText_ = set_.lastIp; nMulti_ = 4; return true; }
   if (id == BotsDown) { nHostBots_ = std::max(0, nHostBots_ - 1); return true; }
   if (id == BotsUp) { int r = 0; for (const Bot& b : bots_) r += b.remote && !b.gone; nHostBots_ = std::min(kMaxBots - r - 0, nHostBots_ + 1); nHostBots_ = std::min(nHostBots_, 6); return true; }
@@ -86,6 +120,13 @@ bool Game::multiAction(int id) {
   if (id >= RoomBase && id < RoomBase + 6) {
     const NetRoom r = netRoom(id - RoomBase);
     if (!r.ip.empty() && !netJoin(r.ip, r.port, err)) nMulti_ = 3;
+    return true;
+  }
+  if (id == Connect && nMulti_ == 6) {
+    if (ipText_.size() != 6) { nErr_ = "EL CODIGO TIENE 6 DIGITOS"; nErrT_ = 4; return true; }
+    netLeave();
+    if (icli_.start(ipText_, err)) nMulti_ = 7;
+    else { nErr_ = inetPlain(err); nErrT_ = 5; }
     return true;
   }
   if (id == Connect) {
@@ -99,6 +140,7 @@ bool Game::multiAction(int id) {
     return true;
   }
   if ((id >= Digit && id <= Digit + 9) || id == Dot) {
+    if (nMulti_ == 6) { if (id != Dot && ipText_.size() < 6) ipText_ += (char)('0' + (id - Digit)); return true; }
     if (ipText_.size() < 21) ipText_ += id == Dot ? '.' : (char)('0' + (id - Digit));
     return true;
   }
@@ -114,10 +156,40 @@ void Game::drawMulti() {
   if (nErrT_ > 0 && !nErr_.empty()) line(H * 0.22f, 2.6f, nErr_.c_str(), 1.0f, 0.55f, 0.35f);
   switch (nMulti_) {
     case 0:
-      line(H * 0.25f, 2.4f, "PARTIDA EN LA MISMA RED WI-FI", 0.75f, 0.85f, 0.95f);
+      line(H * 0.25f, 2.4f, "PARTIDA EN LA MISMA RED WI-FI O POR INTERNET", 0.75f, 0.85f, 0.95f);
+      break;
+    case 5:
+      line(H * 0.22f, 2.6f, "PARTIDA POR INTERNET", 0.75f, 0.85f, 0.95f);
+      line(H * 0.28f, 2.0f, "UNO CREA LA SALA Y COMPARTE EL CODIGO DE 6 DIGITOS", 0.55f, 0.65f, 0.75f);
+      break;
+    case 6:
+    case 7:
+      if (nMulti_ == 7) {
+        const int dots = (int)(menuT_ * 2.0f) % 4;
+        std::snprintf(b, sizeof b, "CONECTANDO%.*s", dots, "...");
+        line(H * 0.34f, 3.2f, b, 0.6f, 0.85f, 1.0f);
+        line(H * 0.42f, 2.2f, inetPlain(icli_.status()).c_str(), 0.75f, 0.85f, 0.95f);
+        break;
+      }
+      line(H * 0.20f, 2.6f, "ESCRIBE EL CODIGO DE LA SALA", 0.75f, 0.85f, 0.95f);
+      {
+        const float fw = 520 * k, fh = 70 * k, fy = H * 0.27f;
+        r.hudRect(cx - fw * 0.5f, fy, fw, fh, 0.03f, 0.06f, 0.1f, 0.95f);
+        r.hudRect(cx - fw * 0.5f, fy + fh - 3 * k, fw, 3 * k, 0.3f, 0.85f, 1.0f, 0.9f);
+        std::snprintf(b, sizeof b, "%s%s", ipText_.c_str(), ((int)(menuT_ * 2.0f) & 1) && ipText_.size() < 6 ? "_" : "");
+        hudTextCentered(r, cx, fy + fh * 0.5f - 12 * k, 4.0f * k, b, 1, 1, 1, 1);
+      }
       break;
     case 1: {
       const std::string ip = net::localIp();
+      if (ihost_.state() == net::InetHost::Ready) {
+        std::snprintf(b, sizeof b, "CODIGO POR INTERNET: %s", ihost_.code().c_str());
+        line(H * 0.145f, 3.4f, b, 1.0f, 0.9f, 0.4f);
+      } else if (ihost_.state() == net::InetHost::Working) {
+        line(H * 0.145f, 2.6f, "ABRIENDO SALA POR INTERNET...", 0.8f, 0.8f, 0.6f);
+      } else if (ihost_.state() == net::InetHost::Failed) {
+        line(H * 0.145f, 2.2f, "SIN INTERNET: SOLO WI-FI", 1.0f, 0.55f, 0.35f);
+      }
       std::snprintf(b, sizeof b, "SALA: %s", nRoom_.c_str());
       line(H * 0.22f, 2.8f, b, 0.5f, 0.95f, 1.0f);
       std::snprintf(b, sizeof b, "TU IP: %s   PUERTO %d", ip.empty() ? "(sin red)" : ip.c_str(), nhost_.port());

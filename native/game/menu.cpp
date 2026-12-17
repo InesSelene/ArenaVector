@@ -53,6 +53,7 @@ bool Game::handleBack() {
     case Screen::Armory: if (armView_ != 0) { armView_ = 0; return true; } screen_ = Screen::Menu; return true;
     case Screen::Customize: screen_ = Screen::Menu; return true;
     case Screen::Multi:
+      if (nMulti_ == 6) { nMulti_ = 5; return true; }
       if (nMulti_ != 0) { netLeave(); netSearch(false); nMulti_ = 0; return true; }  // de una subpantalla a la principal de Multijugador
       screen_ = Screen::Menu;
       return true;
