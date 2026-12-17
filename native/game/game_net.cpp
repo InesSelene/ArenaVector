@@ -44,6 +44,8 @@ std::string cleanName(const std::string& s) {
   for (unsigned char c : s) { if (o.size() >= 14) break; o += (c >= 32 && c < 127 && c != '"' && c != '\\') ? (char)c : '?'; }
   return o.empty() ? std::string("Soldado") : o;
 }
+/// Entero de 32 bits sin perder precisión (num() devuelve float: las semillas del ambiente no caben).
+uint32_t u32(const json& j, const char* k) { const json* v = field(j, k); return v && v->is_number() ? (uint32_t)v->get<double>() : 0u; }
 float angDiff(float a, float b) { return std::atan2(std::sin(a - b), std::cos(a - b)); }
 }  // namespace
 
@@ -451,12 +453,12 @@ void Game::netClientMsg(const json& j) {
     if (const json* pk = field(j, "pk"); pk && pk->is_array())
       for (size_t i = 0; i < pk->size() && i < mapPickCount_; ++i) if ((*pk)[i].is_number()) picks_[i].on = (*pk)[i].get<float>() > 0.5f;
     if (const json* dr = field(j, "drops"); dr && dr->is_array()) for (const json& d : *dr) if (d.is_object()) netPickMsg("drop", d);
-    if (const json* am = field(j, "amb"); am && am->is_object()) { nAmbOk_ = true; nAmbP_ = num(*am, "p"); nAmbS_ = (uint32_t)num(*am, "s"); nAmbT_ = num(*am, "t"); amb_.sync(nAmbP_, nAmbS_, nAmbT_); }
+    if (const json* am = field(j, "amb"); am && am->is_object()) { nAmbOk_ = true; nAmbP_ = num(*am, "p"); nAmbS_ = u32(*am, "s"); nAmbT_ = num(*am, "t"); amb_.sync(nAmbP_, nAmbS_, nAmbT_); }
     const json* st = field(j, "started");
     screen_ = Screen::Multi; nMulti_ = 2;
     if (st && st->is_boolean() && st->get<bool>()) netClientMsg(json{{"t", "begin"}});
   } else if (t == "amb") {
-    nAmbOk_ = true; nAmbP_ = num(j, "p"); nAmbS_ = (uint32_t)num(j, "s"); nAmbT_ = num(j, "t0");
+    nAmbOk_ = true; nAmbP_ = num(j, "p"); nAmbS_ = u32(j, "s"); nAmbT_ = num(j, "t0");
     amb_.sync(nAmbP_, nAmbS_, nAmbT_);
   } else if (t == "begin") {
     if (nStarted_) return;
