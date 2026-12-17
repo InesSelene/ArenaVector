@@ -40,10 +40,26 @@ export class Renderer {
       const g = (this.glow = new B.GlowLayer('glow', scene, { mainTextureSamples: this.q.glow.samples, blurKernelSize: this.q.glow.kernel, mainTextureRatio: this.q.glow.ratio }));
       g.intensity = 0.5;
     }
-    addEventListener('resize', () => { this.applyScale(); this.engine.resize(); });
+    // En Android (pantalla completa, giro a horizontal, barra de navegación, muesca) el evento resize llega a veces ANTES de
+    // que el lienzo tenga su tamaño final: la imagen quedaba dibujada con otra proporción y estirada, como si el mapa se doblara.
+    // Se vuelve a medir con ResizeObserver, en los cambios de pantalla completa/orientación y, por si acaso, cada medio segundo.
+    const fit = () => this.fit();
+    addEventListener('resize', fit); document.addEventListener('fullscreenchange', () => { fit(); setTimeout(fit, 250); setTimeout(fit, 800); });
+    try { screen.orientation.addEventListener('change', () => { setTimeout(fit, 120); setTimeout(fit, 600); }); } catch (e) { /* sin API */ }
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(canvas);
+    this.onFit = null; this._chk = 0;
+    scene.onBeforeRenderObservable.add(() => { if ((this._chk += this.engine.getDeltaTime()) > 500) { this._chk = 0; this.fit(true); } });
     // resolución automática: si el juego baja de ~50 FPS se reduce la resolución interna (y se recupera cuando sobra)
     this.auto = true; this._acc = 0; this._n = 0; this._good = 0;
     scene.onAfterRenderObservable.add(() => this.adapt(this.engine.getDeltaTime()));
+  }
+  /** Ajusta el búfer de dibujo al tamaño real del lienzo. quiet: solo si no coincide la proporción. */
+  fit(quiet) {
+    const c = this.canvas, cw = c.clientWidth, ch = c.clientHeight;
+    if (!cw || !ch) return;
+    if (quiet) { const w = this.engine.getRenderWidth(), h = this.engine.getRenderHeight(); if (Math.abs(w / h - cw / ch) < 0.01) return; }
+    this.applyScale(); this.engine.resize();
+    if (this.onFit) this.onFit(cw / ch);
   }
   /** Nivel base: el del preset, limitado por el presupuesto de píxeles. */
   applyScale() {
