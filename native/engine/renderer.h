@@ -118,7 +118,7 @@ class Renderer {
   Mat4 vp_{};
   Vec3 eye_;
   bool mapReady_ = false;
-  static constexpr int kMaxObjVerts = 16384, kMaxFxVerts = 6144, kMaxHudVerts = 12000;
+  static constexpr int kMaxObjVerts = 16384, kMaxFxVerts = 12288, kMaxHudVerts = 12000;
   ObjVert obj_[kMaxObjVerts];
   FxVert fxA_[kMaxFxVerts], fxB_[kMaxFxVerts];  // A: alfa normal (marcas), B: aditivo
   int objN_ = 0, fxAN_ = 0, fxBN_ = 0;

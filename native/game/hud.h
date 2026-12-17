@@ -18,6 +18,7 @@ struct HudState {
   const char* prompt = nullptr;   // "RECOGER ..." (ya con la tecla)
   const char* tip = nullptr; float tipT = 0;
   bool touch = false;
+  float nv = 0;             // visión nocturna 0..1 (capa verde)
 };
 
 /// Escribe texto (ASCII) con sombra. Devuelve el ancho dibujado en píxeles. `scale` = píxeles por punto de la fuente.

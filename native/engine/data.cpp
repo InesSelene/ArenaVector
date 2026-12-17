@@ -104,6 +104,8 @@ bool loadMapData(const std::string& id, MapData& out, std::string& err) {
     const json& sd = e["sun"].at("dir");
     env.sunDir = normalize(babylonToWorld(sd[0].get<float>(), sd[1].get<float>(), sd[2].get<float>()));
     env.sunColor = color3(e["sun"].at("d"), {1, 1, 1}) * si;
+    env.hemiInt = hi; env.sunInt = si;
+    env.hemiDiff = color3(e["hemi"].at("d"), {1, 1, 1}); env.hemiGnd = color3(e["hemi"].at("g"), {0.3f, 0.3f, 0.3f}); env.sunDiff = color3(e["sun"].at("d"), {1, 1, 1});
     for (auto& s : j.at("SPAWNS")) out.spawns.push_back(pos3(s));
     for (auto& p : j.at("PICKS")) out.picks.push_back({p.at("w").get<std::string>(), pos3(p.at("p"))});
     for (auto& p : j.at("PADS")) {

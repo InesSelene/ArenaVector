@@ -7,6 +7,7 @@
 #include "collision.h"
 #include "controller.h"
 #include "data.h"
+#include "ambience.h"
 #include "entities.h"
 #include "fx.h"
 #include "gltf_loader.h"
@@ -14,6 +15,7 @@
 #include "input.h"
 #include "renderer.h"
 #include "weapon.h"
+#include "weather.h"
 
 namespace av {
 
@@ -59,6 +61,9 @@ class Game {
   std::vector<Dummy>& dummiesMut() { return dummies_; }
   const std::vector<PickSpot>& picks() const { return picks_; }
   int kills() const { return kills_; }
+  /// Ciclo día/noche y clima: fase inicial (0 = mediodía, 0.5 = medianoche; negativa = al azar según el reloj) y clima fijo ("" = automático).
+  void setAmbience(float phase, const std::string& weather);
+  const Ambience& ambience() const { return amb_; }
   float lookSensitivity = 0.0022f;  // rad por píxel
 
   /// Rayo contra el mapa y los muñecos vivos.
@@ -88,6 +93,10 @@ class Game {
   WeaponState wpn_;
   WeaponEvents ev_;
   Fx fx_;
+  Ambience amb_;
+  Weather weather_;
+  float ambPhase_ = -1;
+  std::string ambWeather_;
   std::vector<Dummy> dummies_;
   std::vector<PickSpot> picks_;
   Projectile proj_[kMaxProjectiles];

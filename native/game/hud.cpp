@@ -98,6 +98,17 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
   const Vec3 wc = d.rgb();
   const float ads = w.ads();
 
+  // visión nocturna: velo verde con viñeta oscura (la luz amplificada ya viene del ambiente)
+  if (h.nv > 0.02f) {
+    const float a = clampf(h.nv, 0, 1), far = std::sqrt(W * W + H * H) * 0.5f + 4;
+    r.hudRect(0, 0, W, H, 0.24f, 1.0f, 0.43f, 0.07f * a);
+    for (int i = 0; i < 6; ++i) {  // viñeta en anillos
+      const float r0 = H * (0.42f + 0.09f * (float)i);
+      r.hudRing(cx, cy, r0, far, 40, 0, 6.2832f, 0, 0.12f, 0.03f, 0.1f * a);
+    }
+    hudTextCentered(r, cx, 62 * k, 2.2f * k, "VISION NOCTURNA", 0.6f, 1.0f, 0.67f, 0.75f * a);
+  }
+
   // mira telescópica (rifle de riel al apuntar)
   if (d.scope && ads > 0.8f) {
     const float a = clampf((ads - 0.8f) * 5, 0, 1), R = H * 0.42f, far = std::sqrt(W * W + H * H) * 0.5f + 4;

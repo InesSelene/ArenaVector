@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <chrono>
 #include <cstring>
 
 #include "viewmodel.h"
@@ -23,6 +24,7 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
   world_.build(scene_);
   wpn_.init(weapons_);
   setupObjects();
+  setAmbience(ambPhase_, ambWeather_);
   fx_.clear();
   kills_ = 0; hitT_ = killT_ = tipT_ = flashT_ = 0; fov_ = kBaseFov;
   for (auto& p : proj_) p.on = false;
@@ -30,6 +32,17 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
   std::printf("[arena] mapa %s: %zu triángulos (%zu con colisión), %zu armas, arma inicial: %s, %zu muñecos, %zu armas en el suelo\n", map_.id.c_str(), scene_.triangleCount(),
               world_.triangleCount(), weapons_.list.size(), wpn_.cur().def ? wpn_.cur().def->name.c_str() : "-", dummies_.size(), picks_.size());
   return true;
+}
+
+void Game::setAmbience(float phase, const std::string& weather) {
+  ambPhase_ = phase; ambWeather_ = weather;
+  // reloj real: la fase y la semilla del clima salen de la hora, así cada partida empieza en un momento distinto del día
+  const double now = (double)std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+  const double day = map_.amb.daySeconds > 1 ? (double)map_.amb.daySeconds : 300.0;
+  const float ph = phase >= 0 ? phase : (float)std::fmod(now / day, 1.0);
+  amb_.init(map_, ph, (uint32_t)now);
+  amb_.forceWeather(weather);
+  amb_.update(0.0f);
 }
 
 void Game::setupObjects() {
@@ -306,6 +319,7 @@ void Game::stepFixed(InputState& in, bool first) {
 void Game::update(float dt, InputState& in) {
   if (dt > 1e-4f) fps_ += (1.0f / dt - fps_) * 0.05f;
   // Vista: se aplica por fotograma (menor latencia) y se consume. Con zoom la sensibilidad baja en proporción.
+  amb_.update(dt > 0.1f ? 0.1f : dt);
   const float sens = lookSensitivity * (fov_ / kBaseFov);
   player_.yaw -= in.lookDX * sens;
   player_.pitch = clampf(player_.pitch - in.lookDY * sens, -1.5f, 1.5f);
@@ -354,6 +368,8 @@ void Game::render(const InputState& in) {
   cam.eye = eye();
   cam.yaw = player_.yaw + wpn_.viewYaw(); cam.pitch = player_.pitch + wpn_.viewPitch();
   cam.fovY = fov_;
+  renderer_.setLook(amb_.look());
+  renderer_.timeSeconds = time_;
   renderer_.beginFrame(cam);
   const Vec3 fwd = forwardFromAngles(cam.yaw, cam.pitch);
 
@@ -381,6 +397,7 @@ void Game::render(const InputState& in) {
     renderer_.objBox(makeTRS(p.pos, 0.4f, time_ * 9.0f, 0.2f, 1), {0.09f, 0.09f, 0.09f}, {1.0f, 0.55f, 0.15f}, 1.0f);
   }
   fx_.draw(renderer_, cam.eye);
+  weather_.draw(renderer_, cam.eye, time_, amb_.fx(), amb_.fxIntensity(), Weather::countFor(renderer_.quality()));
   renderer_.flushWorld();
 
   // arma en pantalla
@@ -405,6 +422,7 @@ void Game::render(const InputState& in) {
   hs.prompt = hasPrompt_ ? prompt_ : nullptr;
   hs.tip = tip_; hs.tipT = tipT_;
   hs.touch = in.touch.enabled;
+  hs.nv = amb_.nightVision();
   drawHud(renderer_, hs, in);
   // etiquetas 3D proyectadas: nombres de las armas cercanas, vida de muñecos y números de daño
   const float k = std::max(1.0f, H / 720.0f);

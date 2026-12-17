@@ -45,6 +45,9 @@ struct MapEnv {
   Vec3 hemiSky{1, 1, 1}, hemiGround{0.3f, 0.3f, 0.3f};  // ya multiplicados por la intensidad
   Vec3 sunDir{-0.5f, -1, 0.3f};                         // dirección en que viaja la luz (normalizada, mundo nativo)
   Vec3 sunColor{1, 1, 1};                               // multiplicado por la intensidad
+  // valores sin multiplicar (los usa el ciclo día/noche, como ambience.js)
+  Vec3 hemiDiff{1, 1, 1}, hemiGnd{0.3f, 0.3f, 0.3f}, sunDiff{1, 1, 1};
+  float hemiInt = 1, sunInt = 1;
 };
 
 /// Material del mapa (`mats` del JSON): colores en gamma como los ve el juego web, textura procedural compartida (data/textures/<tex>.png).
