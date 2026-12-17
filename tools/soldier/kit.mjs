@@ -260,6 +260,7 @@ export class Buf {
     for (let k = 0; k < prim.p.length; k++) {
       let p = rot([prim.p[k][0] * s[0], prim.p[k][1] * s[1], prim.p[k][2] * s[2]], r);
       let n = norm(rot([prim.n[k][0] / s[0], prim.n[k][1] / s[1], prim.n[k][2] / s[2]], r));
+      if (xf.post) { p = rot(p, xf.post); n = norm(rot(n, xf.post)); }
       p = v3.add(p, t);
       if (xf.mir) { p[0] = -p[0]; n[0] = -n[0]; }
       p = v3.add(p, base);
