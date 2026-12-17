@@ -525,10 +525,10 @@ export function drawIcon(g, key, w, h, color = '#fff') {
   g.restore();
 }
 const iconCache = {};
-export function iconURL(key, color = '#ffffff') {
-  const k = key + color;
+export function iconURL(key, color = '#ffffff', w = 160) {
+  const k = key + color + w;
   if (iconCache[k]) return iconCache[k];
-  const c = document.createElement('canvas'); c.width = 160; c.height = 80;
-  drawIcon(c.getContext('2d'), key, 160, 80, color);
+  const c = document.createElement('canvas'); c.width = w; c.height = w / 2;
+  drawIcon(c.getContext('2d'), key, w, w / 2, color);
   return (iconCache[k] = c.toDataURL());
 }

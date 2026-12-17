@@ -21,7 +21,9 @@ try {
   const shot = (n) => p.screenshot({ path: `${SHOTS}/${n}.png` });
   const wk = ['rifle', 'pistol', 'smg', 'carbine', 'shotgun', 'rail', 'launcher', 'arc'].filter((k) => !onlyW || k === onlyW);
   if (only === 'armory') {
-    await ev(() => __av.game.openArmory()); await sleep(1500); await shot('armory_a');
+    await ev(() => __av.game.openArmory()); await sleep(900); await shot('armory_home');
+    if (!process.env.NOHOME) { await ev(() => __av.game.armory.openPick('p')); await sleep(500); await shot('armory_pick'); await ev(() => __av.game.armory.setView('home')); }
+    await ev(() => __av.game.armory.openBench('p', 'rifle')); await sleep(1500); await shot('armory_a');
     if (process.env.CFG) { await ev((c) => { __av.game.armory.setCfg(JSON.parse(c)); }, process.env.CFG); await sleep(1200); await shot('armory_b'); }
     // una captura por arma (con CFG si se define y el arma lo admite)
     if (onlyW || process.env.ALL) for (const k of wk) { await ev((k) => __av.game.armory.pick(k), k); await sleep(700); if (process.env.CFG) { await ev((c) => __av.game.armory.setCfg(JSON.parse(c)), process.env.CFG); await sleep(500); } await shot(`armory_${k}`); }
