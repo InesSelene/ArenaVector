@@ -99,7 +99,7 @@ export function buildSkinned(scene, M, lo, lod, nodes, mats, parent, id) {
 }
 
 /* ---------- cinemática inversa de dos huesos: hombro -> codo -> muñeca ---------- */
-const L1 = 0.3, L2 = 0.27;
+const L1 = 0.33, L2 = 0.27;
 const _s = new V3(), _t = new V3(), _d = new V3(), _e = new V3(), _y = new V3(), _x = new V3(), _z = new V3(), _f = new V3(), _h = new V3(), _pn = new V3();
 const _m = new B.Matrix(), _inv = new B.Matrix(), _qa = new Q(), _qb = new Q(), _qc = new Q(), _qi = new Q();
 const _one = Q.Identity();
@@ -112,7 +112,7 @@ function basisFrom(y, hint, out) {
   _x.copyFrom(_h).normalize(); V3.CrossToRef(_x, _y, _z);
   return frame(_x, _y, _z, out);
 }
-const HINT_R = new V3(0.5, 1, 0), HINT_L = new V3(-0.5, 1, 0), POLE_R = new V3(0.5, -1, -0.35), POLE_L = new V3(-0.5, -1, -0.35);
+const HINT_R = new V3(0.5, 1, 0), HINT_L = new V3(-0.5, 1, 0), POLE_R = new V3(1, -0.9, -0.5), POLE_L = new V3(-1, -0.9, -0.5);
 /**
  * Resuelve un brazo. chain: {sh, ua, fa, hd} nodos; S hombro y T muñeca en el espacio del torso; side +1 derecho, -1 izquierdo.
  */
