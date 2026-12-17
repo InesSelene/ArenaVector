@@ -444,3 +444,5 @@ body.touch #vitals{max-width:28vw}
   .pcr{font-size:18px}.ptag{font-size:14px}
 }
 @media (max-height:380px){.mdesc{display:none}.shead h2{font-size:18px}}
+/* v3.4: iconos rellenos más grandes (estilo shooter móvil) */
+.tb .tbi{width:68%;height:68%}#tFire .tbi,#tFireL .tbi{width:62%;height:62%}#tBoard .tbi,#tPause .tbi{width:58%;height:58%}
