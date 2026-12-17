@@ -2,6 +2,7 @@
 // Usan el mismo WeaponState que el jugador (cadencia, recarga, ráfaga, calor) y el mismo grafo de navegación (game/nav.h).
 #pragma once
 #include "controller.h"
+#include "loadout.h"
 #include "rules.h"
 #include "vmath.h"
 #include "weapon.h"
@@ -27,10 +28,13 @@ struct Bot {
   enum State { Patrol, Chase, Combat, Cover, Dead };
   static constexpr int kPath = 64;
   const char* name = "Bot";
+  char nameBuf[16] = "";        // nombre propio (jugadores de red); si está vacío vale `name`
+  Loadout lo;                    // atuendo (aleatorio en los bots, el del jugador remoto en red)
   Vec3 color{1, 0.3f, 0.3f};
   PlayerState ps;                // pies, velocidad, yaw del cuerpo, pitch
   Vitals vit;
   WeaponState wpn;
+  bool crouch = false, remote = false;  // remote: jugador de red (sin IA; su estado llega por la red)
   State st = Patrol;
   // --- navegación ---
   int path[kPath] = {};

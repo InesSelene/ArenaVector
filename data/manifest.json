@@ -10,8 +10,12 @@
  ],
  "files": [
   {
-   "path": "maps/foundry_sky.png",
-   "bytes": 170973
+   "path": "attachments.json",
+   "bytes": 5859
+  },
+  {
+   "path": "customize.json",
+   "bytes": 1361
   },
   {
    "path": "maps/foundry.glb",
@@ -22,8 +26,8 @@
    "bytes": 10106
   },
   {
-   "path": "maps/garden_sky.png",
-   "bytes": 185099
+   "path": "maps/foundry_sky.png",
+   "bytes": 170973
   },
   {
    "path": "maps/garden.glb",
@@ -34,8 +38,8 @@
    "bytes": 12764
   },
   {
-   "path": "maps/glacier_sky.png",
-   "bytes": 191057
+   "path": "maps/garden_sky.png",
+   "bytes": 185099
   },
   {
    "path": "maps/glacier.glb",
@@ -46,8 +50,8 @@
    "bytes": 12324
   },
   {
-   "path": "maps/kepler_sky.png",
-   "bytes": 112962
+   "path": "maps/glacier_sky.png",
+   "bytes": 191057
   },
   {
    "path": "maps/kepler.glb",
@@ -56,6 +60,10 @@
   {
    "path": "maps/kepler.json",
    "bytes": 8840
+  },
+  {
+   "path": "maps/kepler_sky.png",
+   "bytes": 112962
   },
   {
    "path": "soldier.glb",
@@ -88,6 +96,14 @@
   {
    "path": "textures/wall.png",
    "bytes": 14024
+  },
+  {
+   "path": "ui/icons.json",
+   "bytes": 1633
+  },
+  {
+   "path": "ui/icons.png",
+   "bytes": 23774
   },
   {
    "path": "weapons.json",

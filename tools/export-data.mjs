@@ -43,6 +43,8 @@ try {
   let page = await open();
   const wjson = await page.evaluate(() => window.AVEXPORT.weapons());
   put('weapons.json', pretty(wjson));
+  put('customize.json', pretty(await page.evaluate(() => window.AVEXPORT.customize())));
+  put('attachments.json', pretty(await page.evaluate(() => window.AVEXPORT.attachments())));
   const ids = await page.evaluate(() => window.AVEXPORT.ids());
   rmSync(path.join(out, 'textures'), { recursive: true, force: true });
   mkdirSync(path.join(out, 'textures'), { recursive: true });

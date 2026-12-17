@@ -10,7 +10,9 @@ struct Settings {
   float sens = 1.0f;      // multiplicador de la sensibilidad base (0.4 .. 2.5)
   int fpsCap = 60;        // 30, 60 o 0 (= máximo, sin sincronía vertical)
   std::string map = "kepler";  // id del mapa o "random"
-  bool operator==(const Settings& o) const { return quality == o.quality && sens == o.sens && fpsCap == o.fpsCap && map == o.map; }
+  std::string loJson, armJson; // personalización del soldado y accesorios de armas (JSON de una línea; los interpreta Game)
+  std::string name = "Soldado"; // nombre en las partidas de red
+  bool operator==(const Settings& o) const { return quality == o.quality && sens == o.sens && fpsCap == o.fpsCap && map == o.map && loJson == o.loJson && armJson == o.armJson && name == o.name; }
 };
 
 /// Lee `path` sobre `s` (los valores ausentes o inválidos se dejan como están). false si no existe el archivo.

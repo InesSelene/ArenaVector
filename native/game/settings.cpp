@@ -13,12 +13,15 @@ void clampSettings(Settings& s) {
   if (s.sens > 2.5f) s.sens = 2.5f;
   if (s.fpsCap != 30 && s.fpsCap != 60) s.fpsCap = 0;
   if (s.map.empty() || s.map.size() > 24) s.map = "kepler";
+  if (s.name.empty() || s.name.size() > 14) s.name.resize(s.name.empty() ? 0 : 14);
+  if (s.name.empty()) s.name = "Soldado";
+  for (char& c : s.name) if (c == '\n' || c == '\r' || c == '"' || c == '\\') c = '_';
 }
 
 bool loadSettings(const std::string& path, Settings& s) {
   std::FILE* f = std::fopen(path.c_str(), "rb");
   if (!f) return false;
-  char line[96];
+  static char line[2048];
   while (std::fgets(line, sizeof line, f)) {
     char* eq = std::strchr(line, '=');
     if (!eq) continue;
@@ -29,6 +32,9 @@ bool loadSettings(const std::string& path, Settings& s) {
     else if (!std::strcmp(line, "sens")) s.sens = (float)std::atof(v);
     else if (!std::strcmp(line, "fps")) s.fpsCap = std::atoi(v);
     else if (!std::strcmp(line, "map")) s.map = v;
+    else if (!std::strcmp(line, "lo")) s.loJson = v;
+    else if (!std::strcmp(line, "arm")) s.armJson = v;
+    else if (!std::strcmp(line, "name")) s.name = v;
   }
   std::fclose(f);
   clampSettings(s);
@@ -38,7 +44,9 @@ bool loadSettings(const std::string& path, Settings& s) {
 bool saveSettings(const std::string& path, const Settings& s) {
   std::FILE* f = std::fopen(path.c_str(), "wb");
   if (!f) return false;
-  std::fprintf(f, "quality=%d\nsens=%.2f\nfps=%d\nmap=%s\n", s.quality, (double)s.sens, s.fpsCap, s.map.c_str());
+  std::fprintf(f, "quality=%d\nsens=%.2f\nfps=%d\nmap=%s\nname=%s\n", s.quality, (double)s.sens, s.fpsCap, s.map.c_str(), s.name.c_str());
+  if (!s.loJson.empty()) std::fprintf(f, "lo=%s\n", s.loJson.c_str());
+  if (!s.armJson.empty()) std::fprintf(f, "arm=%s\n", s.armJson.c_str());
   std::fclose(f);
   return true;
 }

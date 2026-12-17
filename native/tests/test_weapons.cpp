@@ -290,7 +290,7 @@ int main(int argc, char** argv) {
     }
     // recoger un arma: junto a una arma del suelo distinta a las equipadas
     const PickSpot* ps = nullptr;
-    for (const PickSpot& s : g.picks()) if (s.def != g.weaponState().cur().def && s.def != g.weaponState().other().def) { ps = &s; break; }
+    for (const PickSpot& s : g.picks()) if (s.def->key != g.weaponState().cur().def->key && (!g.weaponState().other().def || s.def->key != g.weaponState().other().def->key)) { ps = &s; break; }
     CHECK(ps != nullptr, "sin armas distintas en el suelo");
     if (ps) {
       const WeaponDef* want = ps->def;
@@ -299,7 +299,7 @@ int main(int argc, char** argv) {
       g.update(kDt, in2);
       in2.pickupPress = true;
       g.update(kDt, in2);
-      CHECK(g.weaponState().cur().def == want, "no recogió %s", want->key.c_str());
+      CHECK(g.weaponState().cur().def && g.weaponState().cur().def->key == want->key, "no recogió %s", want->key.c_str());
       CHECK(g.weaponState().cur().ammo == want->mag, "munición del arma recogida %d", g.weaponState().cur().ammo);
       bool off = false;
       for (const PickSpot& s : g.picks()) if (s.def == want && !s.on && !s.drop) off = true;

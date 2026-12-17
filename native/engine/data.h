@@ -24,6 +24,8 @@ struct WeaponDef {
   float rcV = 0, rcH = 0, rcRec = 7, rcBloom = 0;  // retroceso: vertical, lateral, recuperación, floración
   std::string reticle = "dot";
   bool scope = false, shells = false;
+  float adsK = 1, moveK = 1;  // accesorios: velocidad de apuntado y de movimiento
+  bool supp = false, noflash = false;  // accesorios: silenciado, sin fogonazo
   std::string color;  // "#rrggbb" del HUD
   bool start = false;
   /// Color "#rrggbb" como flotantes (gamma).

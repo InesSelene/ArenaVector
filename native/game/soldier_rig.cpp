@@ -128,7 +128,7 @@ void animateSoldier(SoldierRig& s, const SoldierModel& M, const WeaponModel* wm,
   s.amt = damp(s.amt, dead ? 0.0f : std::fmin(1.0f, spd / 6.0f), 8, dt);
   const float amt = s.amt;
   s.t += dt;
-  s.crouchK = damp(s.crouchK, 0, 10, dt);
+  s.crouchK = damp(s.crouchK, st.crouch && !dead ? 1.0f : 0.0f, 10, dt);
   const bool air = st.air && !dead;
   if (s.wasAir && !air) s.landK = std::fmin(1.0f, 0.4f + s.airT * 1.2f);
   s.airT = air ? s.airT + dt : 0; s.wasAir = air;

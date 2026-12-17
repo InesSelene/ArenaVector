@@ -144,7 +144,7 @@ void WeaponState::step(float dt, const WeaponInput& in, WeaponEvents& ev) {
   swapT_ = std::min(1.0f, swapT_ + dt / kSwapTime);
   // apuntar: no durante la recarga ni al sacar el arma
   const bool wantAds = in.ads && reloadT_ <= 0 && swapT_ >= 0.6f;
-  ads_ += ((wantAds ? 1.0f : 0.0f) - ads_) * std::min(1.0f, dt * 11.0f);
+  ads_ += ((wantAds ? 1.0f : 0.0f) - ads_) * std::min(1.0f, dt * 11.0f * W.adsK);
   if (std::fabs(ads_ - (wantAds ? 1.0f : 0.0f)) < 0.01f) ads_ = wantAds ? 1.0f : 0.0f;
 
   // retroceso: recuperación (más lenta mientras dura una ráfaga) y floración

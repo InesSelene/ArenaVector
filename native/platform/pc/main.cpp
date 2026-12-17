@@ -41,6 +41,8 @@ int main(int argc, char** argv) {
   bool dummiesArg = false;
   std::string weatherArg, screenArg;
   bool playArg = false;
+  int customCat = 0, armorySlot = 0;
+  std::string armoryWeapon;
   int grenadeFrame = -1;
   bool lineup = false;
   float yawArg = 0, pitchArg = 0;
@@ -74,6 +76,8 @@ int main(int argc, char** argv) {
     else if (a == "--settings") screenArg = "settings";
     else if (a == "--pause") screenArg = "pause";
     else if (a == "--results") screenArg = "results";
+    else if (a == "--custom") { screenArg = "custom"; customCat = std::atoi(next()); }       // PERSONALIZAR (categoría 0..7)
+    else if (a == "--armory") { screenArg = "armory"; armoryWeapon = next(); armorySlot = std::atoi(next()); }  // ARMERO (arma, ranura 0..5)
     else if (a == "--grenade") grenadeFrame = std::atoi(next());       // pulsa GRANADA en ese fotograma
     else if (a == "--lineup") lineup = true;                           // en el último fotograma, los bots posan en fila delante de la cámara
     else if (a == "--play") playArg = true;                              // sin menú: directo a la partida
@@ -129,6 +133,8 @@ int main(int argc, char** argv) {
 
   if (!screenArg.empty()) {  // capturas de menús
     if (screenArg == "results") game.debugScores();
+    else if (screenArg == "custom") game.openCustomize(customCat);
+    else if (screenArg == "armory") game.openArmory(armoryWeapon, armorySlot);
     else game.setScreen(screenArg == "menu" ? Game::Screen::Menu : screenArg == "maps" ? Game::Screen::Maps : screenArg == "settings" ? Game::Screen::Settings : Game::Screen::Paused);
   }
   InputState in;

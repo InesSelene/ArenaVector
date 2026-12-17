@@ -15,7 +15,8 @@ enum Id {
   Play = 1, PickMap, OpenSettings, Back,
   MapBase = 10, MapRandom = 14,
   QLow = 20, QMid, QHigh, SensDown = 30, SensUp, Fps30 = 40, Fps60, FpsMax,
-  Resume = 50, ToMenu, Again
+  Resume = 50, ToMenu, Again,
+  OpenCustom = 60, OpenArmory, OpenMulti
 };
 struct MapEntry { const char* id; const char* label; };
 const MapEntry kMaps[4] = {{"kepler", "ESTACION KEPLER"}, {"foundry", "FUNDICION IGNEA"}, {"glacier", "DOMO GLACIAR"}, {"garden", "JARDIN ORBITAL"}};
@@ -42,6 +43,7 @@ bool Game::handleBack() {
     case Screen::Settings: screen_ = settingsBack_; applySettings(true); return true;
     case Screen::Maps: screen_ = Screen::Menu; return true;
     case Screen::Results: screen_ = Screen::Menu; return true;
+    case Screen::Customize: case Screen::Armory: case Screen::Multi: screen_ = Screen::Menu; return true;
     case Screen::Menu: return false;
   }
   return false;
@@ -78,11 +80,12 @@ void Game::debugScores() {
 }
 
 void Game::layoutUi() {
+  if (screen_ == Screen::Customize || screen_ == Screen::Armory) { layoutCustom(); return; }
   const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = std::max(1.0f, H / 720.0f);
   uiN_ = 0;
   auto add = [&](float cx, float cy, float w, float h, const char* label, int id, bool sel = false) {
-    if (uiN_ >= 16) return;
-    ui_[uiN_++] = UiBtn{cx - w * 0.5f, cy - h * 0.5f, w, h, label, id, sel};
+    if (uiN_ >= 48) return;
+    ui_[uiN_++] = UiBtn{cx - w * 0.5f, cy - h * 0.5f, w, h, label, id, sel, false, 0};
   };
   const float bw = 460 * k, bh = 66 * k, gap = 80 * k, cx = W * 0.5f;
   const float y0 = H * 0.5f - 10 * k;
@@ -92,9 +95,13 @@ void Game::layoutUi() {
       const char* ml = set_.map == "random" ? "ALEATORIO" : "";
       for (const MapEntry& m : kMaps) if (set_.map == m.id) ml = m.label;
       std::snprintf(mapLbl, sizeof mapLbl, "MAPA: %s", ml);
-      add(cx, y0, bw, bh * 1.15f, "JUGAR", Play, true);
-      add(cx, y0 + gap * 1.2f, bw, bh, mapLbl, PickMap);
-      add(cx, y0 + gap * 2.2f, bw, bh, "AJUSTES", OpenSettings);
+      const float hw = (bw - 10 * k) * 0.5f, off = hw * 0.5f + 5 * k, ry = y0 - 40 * k;
+      add(cx, ry, bw, bh * 1.15f, "JUGAR", Play, true);
+      add(cx - off, ry + gap * 1.15f, hw, bh, "PERSONALIZAR", OpenCustom);
+      add(cx + off, ry + gap * 1.15f, hw, bh, "ARMERO", OpenArmory);
+      add(cx - off, ry + gap * 2.15f, hw, bh, "MULTIJUGADOR", OpenMulti);
+      add(cx + off, ry + gap * 2.15f, hw, bh, "AJUSTES", OpenSettings);
+      add(cx, ry + gap * 3.15f, bw, bh, mapLbl, PickMap);
       break;
     }
     case Screen::Maps: {
@@ -126,12 +133,15 @@ void Game::layoutUi() {
       add(cx - 215 * k, H - 90 * k, 400 * k, bh, "REVANCHA", Again, true);
       add(cx + 215 * k, H - 90 * k, 400 * k, bh, "MENU", ToMenu);
       break;
-    case Screen::Playing: break;
+    default: break;
   }
 }
 
 void Game::uiAction(int id) {
+  if (customAction(id)) return;
   switch (id) {
+    case OpenCustom: screen_ = Screen::Customize; break;
+    case OpenArmory: screen_ = Screen::Armory; break;
     case Play: case Again: startMatch(); break;
     case PickMap: screen_ = Screen::Maps; break;
     case OpenSettings: settingsBack_ = screen_ == Screen::Paused ? Screen::Paused : Screen::Menu; screen_ = Screen::Settings; break;
@@ -155,10 +165,11 @@ void Game::drawUi() {
   Renderer& r = renderer_;
   const float W = (float)r.width(), H = (float)r.height(), k = std::max(1.0f, H / 720.0f), cx = W * 0.5f;
   layoutUi();
-  const bool results = screen_ == Screen::Results;
-  r.hudRect(0, 0, W, H, 0.02f, 0.04f, 0.07f, results ? 0.82f : (screen_ == Screen::Paused ? 0.62f : 0.55f));
+  const bool results = screen_ == Screen::Results, showcase = screen_ == Screen::Customize || screen_ == Screen::Armory;
+  r.hudRect(0, 0, W, H, 0.02f, 0.04f, 0.07f, showcase ? 0.3f : (results ? 0.82f : (screen_ == Screen::Paused ? 0.62f : 0.55f)));
   r.hudRect(0, 0, W, 5 * k, 0.2f, 0.85f, 1.0f, 0.9f);
   r.hudRect(0, H - 5 * k, W, 5 * k, 0.2f, 0.85f, 1.0f, 0.9f);
+  if (showcase) drawCustom();
   const char* title = "ARENA VECTOR";
   const char* sub = nullptr;
   switch (screen_) {
@@ -170,13 +181,14 @@ void Game::drawUi() {
     default: break;
   }
   const float ty = screen_ == Screen::Menu ? H * 0.17f : H * 0.12f;
-  if (screen_ == Screen::Menu) {
+  if (showcase) {
+  } else if (screen_ == Screen::Menu) {
     const float pulse = 0.85f + 0.15f * std::sin(menuT_ * 2.0f);
     hudTextCentered(r, cx, ty, 9.0f * k, title, 0.3f * pulse, 0.9f * pulse, 1.0f * pulse, 1.0f);
   } else {
     hudTextCentered(r, cx, ty, 6.0f * k, title, results && resWinner_ == 0 ? 0.4f : 0.3f, results && resWinner_ == 0 ? 1.0f : 0.9f, results && resWinner_ == 0 ? 0.5f : 1.0f, 1.0f);
   }
-  if (sub) hudTextCentered(r, cx, ty + 90 * k, 2.4f * k, sub, 0.75f, 0.85f, 0.95f, 0.85f);
+  if (sub && !showcase) hudTextCentered(r, cx, ty + 90 * k, 2.4f * k, sub, 0.75f, 0.85f, 0.95f, 0.85f);
   if (results) {
     char b[64];
     if (resWinner_ == 0) std::snprintf(b, sizeof b, "GANAS LA PARTIDA CON %d BAJAS", pv_.kills);
@@ -215,6 +227,15 @@ void Game::drawUi() {
   // botones
   for (int i = 0; i < uiN_; ++i) {
     const UiBtn& b = ui_[i];
+    if (b.swatch) {  // muestra de color
+      const Vec3 c = rgbOf(b.rgb);
+      r.hudRect(b.x, b.y, b.w, b.h, c.x, c.y, c.z, 1.0f);
+      const float e = (b.sel ? 5.0f : 2.0f) * k;
+      const float ar = b.sel ? 1.0f : 0.3f, ag = b.sel ? 1.0f : 0.6f;
+      r.hudRect(b.x - e, b.y - e, b.w + 2 * e, e, ar, ag, 1, 0.9f); r.hudRect(b.x - e, b.y + b.h, b.w + 2 * e, e, ar, ag, 1, 0.9f);
+      r.hudRect(b.x - e, b.y, e, b.h, ar, ag, 1, 0.9f); r.hudRect(b.x + b.w, b.y, e, b.h, ar, ag, 1, 0.9f);
+      continue;
+    }
     const float lr = b.sel ? 0.1f : 0.07f, lg = b.sel ? 0.42f : 0.12f, lb = b.sel ? 0.6f : 0.18f;
     r.hudRect(b.x, b.y, b.w, b.h, lr, lg, lb, 0.92f);
     const float e = 3 * k, ar = b.sel ? 0.35f : 0.3f, ag = b.sel ? 1.0f : 0.6f, ab = 1.0f;

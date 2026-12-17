@@ -10,6 +10,8 @@ import { WEAPONS, RC_PAT, START } from '../../client/src/game/weapons.js';
 import { MAPS, MAP_IDS, loadMap } from '../../client/src/game/maps/index.js';
 import { buildWeapon } from '../../client/src/game/weapons.js';
 import { mat } from '../../client/src/engine/Geometry.js';
+import { COLORS, VISORS, HELMETS, CHESTS, SHOULDERS, KNEES, PACKS, EMBLEMS, FINISHES, defaultLoadout } from '../../client/src/game/soldier.js';
+import { SLOTS as ATT_SLOTS, SLOT_NAMES, CATALOG, ALLOWED, DEFAULTS } from '../../client/src/game/attachments.js';
 import { WEATHERS, DAY_SECONDS, ambAt } from '../../client/src/game/maps/ambience.js';
 
 /** Copia profunda a JSON puro; falla si hay funciones u otros valores no serializables (la lógica no se puede portar a ciegas). */
@@ -113,6 +115,14 @@ window.AVEXPORT = {
     return { json, glb, sky: skyPng, meshes: keep.length };
   },
 };
+
+/** Personalización del soldado (paletas, nombres de piezas, valores por defecto) y accesorios de armas (CATALOG/ALLOWED/DEFAULTS con sus modificadores) como datos planos. */
+window.AVEXPORT.customize = () => plain({
+  version: 1,
+  colors: COLORS, visors: VISORS, helmets: HELMETS, chests: CHESTS, shoulders: SHOULDERS, knees: KNEES, packs: PACKS, emblems: EMBLEMS, finishes: FINISHES,
+  defaults: defaultLoadout(),
+}, 'customize');
+window.AVEXPORT.attachments = () => plain({ version: 1, slots: ATT_SLOTS, slotNames: SLOT_NAMES, catalog: CATALOG, allowed: ALLOWED, defaults: DEFAULTS }, 'attachments');
 
 /* ---------- armas: vista previa lateral y exportación .glb ---------- */
 let WP = null;

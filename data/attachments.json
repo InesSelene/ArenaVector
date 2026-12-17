@@ -1,0 +1,388 @@
+{
+ "version": 1,
+ "slots": [
+  "optic",
+  "muzzle",
+  "barrel",
+  "mag",
+  "grip",
+  "stock"
+ ],
+ "slotNames": {
+  "optic": "Mira",
+  "muzzle": "Boca",
+  "barrel": "Cañón",
+  "mag": "Cargador",
+  "grip": "Empuñadura",
+  "stock": "Culata"
+ },
+ "catalog": {
+  "optic": {
+   "iron": {
+    "name": "Alza y punto",
+    "desc": "Miras de hierro: apuntado rápido y sin estorbos.",
+    "mod": {
+     "zoom": 1.2,
+     "adsK": 1.12
+    }
+   },
+   "holo": {
+    "name": "Holográfica",
+    "desc": "Retícula holográfica clara. Equilibrada.",
+    "mod": {
+     "zoom": 1.35
+    }
+   },
+   "red": {
+    "name": "Réflex punto rojo",
+    "desc": "Compacta y rápida, buen campo de visión.",
+    "mod": {
+     "zoom": 1.25,
+     "adsK": 1.06
+    }
+   },
+   "acog": {
+    "name": "ACOG 2x",
+    "desc": "Mira de 2 aumentos para media distancia.",
+    "mod": {
+     "zoom": 2,
+     "adsK": 0.9
+    }
+   },
+   "scope4": {
+    "name": "Telescopio 4x",
+    "desc": "Francotirador de 4 aumentos. Apuntado lento.",
+    "mod": {
+     "zoom": 4,
+     "scope": true,
+     "adsK": 0.72,
+     "moveK": 0.97
+    }
+   }
+  },
+  "muzzle": {
+   "none": {
+    "name": "Sin accesorio",
+    "desc": "Boca desnuda.",
+    "mod": {}
+   },
+   "supp": {
+    "name": "Silenciador",
+    "desc": "Suena apagado y casi sin fogonazo. Menos alcance y daño.",
+    "mod": {
+     "supp": true,
+     "noflash": true,
+     "range": 0.88,
+     "dmg": 0.95
+    }
+   },
+   "brake": {
+    "name": "Freno de boca",
+    "desc": "Domina el retroceso vertical. Más fogonazo.",
+    "mod": {
+     "rv": 0.82,
+     "rh": 1.08
+    }
+   },
+   "comp": {
+    "name": "Compensador",
+    "desc": "Reduce la deriva lateral y la dispersión.",
+    "mod": {
+     "rh": 0.75,
+     "spread": 0.92
+    }
+   }
+  },
+  "barrel": {
+   "std": {
+    "name": "Cañón estándar",
+    "desc": "El de fábrica.",
+    "mod": {}
+   },
+   "long": {
+    "name": "Cañón largo",
+    "desc": "Más alcance y precisión. Apuntas más despacio.",
+    "mod": {
+     "range": 1.25,
+     "dmg": 1.06,
+     "spread": 0.9,
+     "adsSpread": 0.85,
+     "adsK": 0.92,
+     "moveK": 0.98
+    }
+   },
+   "short": {
+    "name": "Cañón corto",
+    "desc": "Ligero y ágil. Pierde alcance.",
+    "mod": {
+     "range": 0.8,
+     "adsK": 1.12,
+     "moveK": 1.03,
+     "spread": 1.1
+    }
+   }
+  },
+  "mag": {
+   "std": {
+    "name": "Cargador estándar",
+    "desc": "Capacidad de fábrica.",
+    "mod": {}
+   },
+   "ext": {
+    "name": "Cargador ampliado",
+    "desc": "+40% de munición. Recarga más lenta.",
+    "mod": {
+     "magK": 1.4,
+     "reload": 1.12,
+     "moveK": 0.98
+    }
+   },
+   "fast": {
+    "name": "Cargador rápido",
+    "desc": "Recarga mucho más rápida. Capacidad algo menor.",
+    "mod": {
+     "reload": 0.72,
+     "magK": 0.9
+    }
+   }
+  },
+  "grip": {
+   "none": {
+    "name": "Sin empuñadura",
+    "desc": "Guardamanos de fábrica.",
+    "mod": {}
+   },
+   "vert": {
+    "name": "Empuñadura vertical",
+    "desc": "Menos retroceso vertical. Algo más lenta al apuntar.",
+    "mod": {
+     "rv": 0.85,
+     "adsK": 0.95
+    }
+   },
+   "angled": {
+    "name": "Empuñadura angular",
+    "desc": "Apuntado rápido y menos dispersión al moverte.",
+    "mod": {
+     "adsK": 1.1,
+     "rh": 0.9,
+     "spread": 0.95
+    }
+   }
+  },
+  "stock": {
+   "std": {
+    "name": "Culata estándar",
+    "desc": "La de fábrica.",
+    "mod": {}
+   },
+   "light": {
+    "name": "Culata ligera",
+    "desc": "Más movilidad. Más retroceso.",
+    "mod": {
+     "moveK": 1.04,
+     "adsK": 1.08,
+     "rv": 1.1,
+     "rh": 1.1
+    }
+   },
+   "heavy": {
+    "name": "Culata pesada",
+    "desc": "Estabiliza el disparo. Menos movilidad.",
+    "mod": {
+     "rv": 0.84,
+     "rh": 0.84,
+     "adsSpread": 0.9,
+     "moveK": 0.96,
+     "adsK": 0.92
+    }
+   }
+  }
+ },
+ "allowed": {
+  "rifle": {
+   "optic": [
+    "iron",
+    "holo",
+    "red",
+    "acog",
+    "scope4"
+   ],
+   "muzzle": [
+    "none",
+    "supp",
+    "brake",
+    "comp"
+   ],
+   "barrel": [
+    "std",
+    "long",
+    "short"
+   ],
+   "mag": [
+    "std",
+    "ext",
+    "fast"
+   ],
+   "grip": [
+    "none",
+    "vert",
+    "angled"
+   ],
+   "stock": [
+    "std",
+    "light",
+    "heavy"
+   ]
+  },
+  "pistol": {
+   "optic": [
+    "iron",
+    "red"
+   ],
+   "muzzle": [
+    "none",
+    "supp",
+    "comp"
+   ],
+   "barrel": [
+    "std",
+    "long"
+   ],
+   "mag": [
+    "std",
+    "ext",
+    "fast"
+   ]
+  },
+  "smg": {
+   "optic": [
+    "iron",
+    "holo",
+    "red",
+    "acog"
+   ],
+   "muzzle": [
+    "none",
+    "supp",
+    "brake",
+    "comp"
+   ],
+   "barrel": [
+    "std",
+    "long",
+    "short"
+   ],
+   "mag": [
+    "std",
+    "ext",
+    "fast"
+   ],
+   "grip": [
+    "none",
+    "vert",
+    "angled"
+   ],
+   "stock": [
+    "std",
+    "light",
+    "heavy"
+   ]
+  },
+  "carbine": {
+   "optic": [
+    "iron",
+    "holo",
+    "red",
+    "acog",
+    "scope4"
+   ],
+   "muzzle": [
+    "none",
+    "supp",
+    "brake",
+    "comp"
+   ],
+   "barrel": [
+    "std",
+    "long",
+    "short"
+   ],
+   "mag": [
+    "std",
+    "ext",
+    "fast"
+   ],
+   "grip": [
+    "none",
+    "vert",
+    "angled"
+   ],
+   "stock": [
+    "std",
+    "light",
+    "heavy"
+   ]
+  },
+  "shotgun": {
+   "optic": [
+    "iron",
+    "red"
+   ],
+   "muzzle": [
+    "none",
+    "supp",
+    "comp"
+   ],
+   "barrel": [
+    "std",
+    "long",
+    "short"
+   ],
+   "grip": [
+    "none",
+    "vert"
+   ],
+   "stock": [
+    "std",
+    "light",
+    "heavy"
+   ]
+  },
+  "rail": {
+   "optic": [
+    "scope4"
+   ]
+  },
+  "launcher": {
+   "optic": [
+    "iron",
+    "red"
+   ],
+   "grip": [
+    "none",
+    "vert"
+   ]
+  },
+  "arc": {
+   "grip": [
+    "none",
+    "vert"
+   ],
+   "stock": [
+    "std",
+    "light"
+   ]
+  }
+ },
+ "defaults": {
+  "rifle": "holo",
+  "smg": "holo",
+  "carbine": "acog",
+  "rail": "scope4",
+  "pistol": "iron",
+  "shotgun": "iron",
+  "launcher": "iron",
+  "arc": "iron"
+ }
+}

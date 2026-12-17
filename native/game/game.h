@@ -1,6 +1,7 @@
 // Juego nativo (independiente de la plataforma): carga datos, simula a paso fijo y dibuja.
 // N2: armas (WeaponState), disparo hitscan/proyectil contra el mapa y muñecos de prueba, arma en pantalla, recogida de armas, HUD.
 #pragma once
+#include <map>
 #include <string>
 #include <vector>
 
@@ -8,6 +9,8 @@
 #include "controller.h"
 #include "data.h"
 #include "ambience.h"
+#include "attachments.h"
+#include "loadout.h"
 #include "bots.h"
 #include "model.h"
 #include "soldier_rig.h"
@@ -90,14 +93,16 @@ class Game {
   Vec3 actorPos(int id) const { return id == kPlayerId ? player_.pos : bots_[(size_t)(id - 1)].ps.pos; }
   bool actorAlive(int id) const { return id == kPlayerId ? !pv_.dead : !bots_[(size_t)(id - 1)].vit.dead; }
   int actorCount() const { return 1 + (int)bots_.size(); }
-  const char* actorName(int id) const { return id == kPlayerId ? "TU" : bots_[(size_t)(id - 1)].name; }
+  const char* actorName(int id) const { return id == kPlayerId ? "TU" : (bots_[(size_t)(id - 1)].nameBuf[0] ? bots_[(size_t)(id - 1)].nameBuf : bots_[(size_t)(id - 1)].name); }
   /// Ciclo día/noche y clima: fase inicial (0 = mediodía, 0.5 = medianoche; negativa = al azar según el reloj) y clima fijo ("" = automático).
   void setAmbience(float phase, const std::string& weather);
   const Ambience& ambience() const { return amb_; }
   float lookSensitivity = 0.0022f;  // rad por píxel
+  /// Atuendo del combatiente `id` (0 = jugador).
+  const Loadout& loadoutOf(int id) const { return id == kPlayerId ? lo_ : bots_[(size_t)(id - 1)].lo; }
 
   // --- menús y partida (game/menu.cpp) ---
-  enum class Screen { Playing, Menu, Maps, Settings, Paused, Results };
+  enum class Screen { Playing, Menu, Maps, Settings, Paused, Results, Customize, Armory, Multi };
   static constexpr int kKillLimit = 15;  // límite de bajas de la web (rules.js)
   Screen screen() const { return screen_; }
   void setScreen(Screen s) { screen_ = s; }
@@ -115,6 +120,21 @@ class Game {
   /// true cuando se pidió salir (atrás en el menú principal).
   bool wantsQuit() const { return quit_; }
   const std::string& mapId() const { return map_.id; }
+  // --- personalización y armero (game/menu_custom.cpp) ---
+  const CustomizeData& custom() const { return cdata_; }
+  const AttachData& attach() const { return adata_; }
+  const Loadout& loadout() const { return lo_; }
+  /// Cambia el aspecto del jugador y lo guarda en los ajustes.
+  void setLoadout(const Loadout& l);
+  AttachCfg armoryCfg(const std::string& weapon) const;
+  /// Cambia los accesorios de un arma: recalcula sus estadísticas, las guarda en los ajustes y la red lo difunde.
+  void setArmoryCfg(const std::string& weapon, const AttachCfg& c);
+  /// Armas del jugador (con accesorios aplicados); las de `weapons()` son las de fábrica que usan los bots.
+  const WeaponTable& playerWeapons() const { return pw_; }
+  /// Elige una pantalla de menú (capturas): categoría/arma/ranura iniciales opcionales.
+  void openCustomize(int cat) { custCat_ = cat; screen_ = Screen::Customize; }
+  void openArmory(const std::string& weapon, int slot);
+  const std::string& playerName() const { return set_.name; }
 
   /// Rayo contra el mapa y los muñecos vivos.
   RayResult castRay(const Vec3& o, const Vec3& d, float maxDist, int exclude = -1) const;
@@ -216,8 +236,8 @@ class Game {
   Screen screen_ = Screen::Playing, settingsBack_ = Screen::Menu;
   Settings set_;
   std::string prefFile_;
-  struct UiBtn { float x = 0, y = 0, w = 0, h = 0; const char* label = ""; int id = 0; bool sel = false; };
-  UiBtn ui_[16];
+  struct UiBtn { float x = 0, y = 0, w = 0, h = 0; const char* label = ""; int id = 0; bool sel = false; bool swatch = false; unsigned rgb = 0; };
+  UiBtn ui_[48];
   int uiN_ = 0;
   float menuT_ = 0;
   struct ResultRow { const char* name = ""; int kills = 0, deaths = 0; bool me = false; };
@@ -225,6 +245,10 @@ class Game {
   int resN_ = 0, resWinner_ = 0, pendingWinner_ = -1;
   bool quit_ = false;
   void layoutUi();
+  void layoutCustom();   // menu_custom.cpp: botones de Personalizar / Armero
+  void drawCustom();     // menu_custom.cpp: textos, barras y adornos de esas pantallas
+  void drawPreview3D(const CameraView& cam);  // soldado / arma que giran en el centro de esas pantallas
+  bool customAction(int id);
   void uiAction(int id);
   void drawUi();
   void applySettings(bool save);
@@ -240,6 +264,22 @@ class Game {
   void uploadModels();
   void rebuildBotModels();
   float botDead_[kMaxBots] = {};
+  // --- personalización y armas del jugador ---
+  CustomizeData cdata_;
+  AttachData adata_;
+  Loadout lo_;
+  std::map<std::string, AttachCfg> arm_;
+  WeaponTable pw_;                  // copia de weapons_ con los accesorios del jugador (los punteros de wpn_ apuntan aquí)
+  Loadout botLoBuilt_[kMaxBots + 1];  // atuendo con el que se construyó cada modelo (el último = vista previa)
+  bool botLoValid_[kMaxBots + 1] = {};
+  int prevGpu_ = -1;
+  SoldierRig prevRig_;
+  int custCat_ = 0, armWeapon_ = 0, armSlot_ = 0;
+  void refreshPlayerWeapons();
+  const WeaponDef* pdef(const WeaponDef* base) const { return base ? pw_.find(base->key) : nullptr; }
+  void loadPersonalization();
+  void saveJson();
+  void fillPal(ModelPal pal[8], const Loadout& lo) const;
 };
 
 }  // namespace av

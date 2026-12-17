@@ -19,7 +19,7 @@ struct SoldierPose {
   float speed = 0;         // módulo de la velocidad horizontal
   float vx = 0, vz = 0;    // velocidad horizontal en el mundo nativo
   float pitchUp = 0;       // inclinación de la mirada (rad, + = arriba)
-  bool air = false, dead = false;
+  bool air = false, dead = false, crouch = false;
   float reload = 0;        // progreso 0..1 (0 = no recarga)
   float ads = 0;
   float kick = 0;          // retroceso reciente 0..1

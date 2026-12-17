@@ -22,7 +22,11 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
   if (map_.spawns.empty()) { err = "el mapa no tiene puntos de aparición"; return false; }
   if (!loadGlbAsset("maps/" + mapId + ".glb", scene_, err)) return false;
   world_.build(scene_);
-  wpn_.init(weapons_);
+  if (!cdata_.loaded) { std::string e2; if (!loadCustomizeData(cdata_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str()); }
+  if (!adata_.loaded) { std::string e2; if (!loadAttachData(adata_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str()); }
+  loadPersonalization();
+  refreshPlayerWeapons();
+  wpn_.init(pw_);
   // modelos .glb (solo CPU); si falta alguno se dibuja el modelo procedural de reserva
   if (wmods_.empty()) for (const WeaponDef& d : weapons_.list) {
     WeaponModel wm; std::string e2;
@@ -99,8 +103,10 @@ void Game::uploadModels() {
   if (soldierOk_) {
     soldier_.gpu = renderer_.createModel(soldier_.v.data(), (int)soldier_.v.size(), nullptr, 0);
     for (int i = 0; i < kMaxBots; ++i) botGpu_[i] = soldier_.gpu >= 0 ? renderer_.cloneModel(soldier_.gpu) : -1;
+    prevGpu_ = soldier_.gpu >= 0 ? renderer_.cloneModel(soldier_.gpu) : -1;
   }
   botLod_ = -1;
+  for (bool& v : botLoValid_) v = false;
   rebuildBotModels();
 }
 
@@ -108,17 +114,22 @@ void Game::uploadModels() {
 void Game::rebuildBotModels() {
   if (!soldierOk_ || soldier_.gpu < 0) return;
   const int lod = renderer_.quality() == Quality::Baja ? 0 : 1;  // en el glb LOD 0 = pocos triángulos, LOD 1 = detalle
-  if (lod == botLod_) return;
+  const bool lodChanged = lod != botLod_;
   botLod_ = lod;
   std::vector<uint32_t> ix;
-  for (int i = 0; i < kMaxBots; ++i) {
+  for (int i = 0; i <= kMaxBots; ++i) {  // el último modelo es la vista previa del jugador (menú Personalizar)
+    const int gpu = i < kMaxBots ? botGpu_[i] : prevGpu_;
+    if (gpu < 0) continue;
+    const Loadout& lo = i < kMaxBots ? (i < (int)bots_.size() ? bots_[(size_t)i].lo : cdata_.defaults) : lo_;
+    if (!lodChanged && botLoValid_[i] && botLoBuilt_[i] == lo) continue;
+    botLoBuilt_[i] = lo; botLoValid_[i] = true;
     char n[6][16];
-    std::snprintf(n[0], 16, "helmet%d", i % 5); std::snprintf(n[1], 16, "chest%d", (i + 1) % 4);
-    std::snprintf(n[2], 16, "shoulderR%d", (i + 1) % 4); std::snprintf(n[3], 16, "shoulderL%d", (i + 2) % 4);
-    std::snprintf(n[4], 16, "knee%d", i % 3); std::snprintf(n[5], 16, "pack%d", i % 3);
+    std::snprintf(n[0], 16, "helmet%d", lo.helmet); std::snprintf(n[1], 16, "chest%d", lo.chest);
+    std::snprintf(n[2], 16, "shoulderR%d", lo.shoulder); std::snprintf(n[3], 16, "shoulderL%d", lo.shoulderL);
+    std::snprintf(n[4], 16, "knee%d", lo.knee); std::snprintf(n[5], 16, "pack%d", lo.pack);
     const char* names[7] = {"base", n[0], n[1], n[2], n[3], n[4], n[5]};
     soldier_.gather(names, 7, lod, ix);
-    renderer_.setModelIndices(botGpu_[i], ix.data(), (int)ix.size());
+    renderer_.setModelIndices(gpu, ix.data(), (int)ix.size());
   }
 }
 
@@ -151,7 +162,7 @@ void Game::placeAt(const Vec3& b, float yawDeg, float pitchDeg) {
 }
 
 bool Game::giveWeapon(const std::string& key) {
-  const WeaponDef* d = weapons_.find(key);
+  const WeaponDef* d = pw_.find(key);
   if (!d) return false;
   wpn_.equip(wpn_.curIndex(), d, d->mag, d->reserve);
   return true;
@@ -207,7 +218,7 @@ bool Game::damageDummy(int i, float dmg, bool head) {
 
 void Game::fireShot() {
   const WeaponDef& d = *wpn_.cur().def;
-  flashT_ = 0.06f;
+  flashT_ = wpn_.cur().def && wpn_.cur().def->noflash ? 0.0f : 0.06f;
   flashRot_ = wpn_.rng.uni();
   const Vec3 o = eye(), dir = aimDir();
   const float sp = wpn_.spread(std::sqrt(player_.vel.x * player_.vel.x + player_.vel.z * player_.vel.z), player_.grounded);
@@ -364,7 +375,7 @@ void Game::updatePickups(float dt, InputState& in, bool pressPickup) {
   hasPrompt_ = false;
   if (near < 0 || pickCd_ > 0) return;
   PickSpot& s = picks_[(size_t)near];
-  const WeaponDef* def = s.def;
+  const WeaponDef* def = pdef(s.def);
   const bool owned = wpn_.cur().def == def || wpn_.other().def == def;
   auto consume = [&]() { s.on = false; s.respawnT = kPickRespawn; };
   if (owned) {  // misma arma: reabastece al pasar por encima
@@ -394,7 +405,7 @@ void Game::stepFixed(InputState& in, bool first) {
   const bool dead = pv_.dead;
   crouchK_ += ((!dead && in.crouch ? 1.0f : 0.0f) - crouchK_) * std::min(1.0f, kStep * 10.0f);
   ControllerParams cp = params_;
-  cp.speed *= 1.0f - crouchK_ * 0.45f;   // agachado: -45 % de velocidad, sin salto
+  cp.speed *= (1.0f - crouchK_ * 0.45f) * (1.0f - wpn_.ads() * 0.25f) * (wpn_.cur().def ? wpn_.cur().def->moveK : 1.0f);  // agachado -45 %, apuntar -25 %, accesorios
   controllerStep(player_, cp, world_, kStep, dead ? 0.0f : in.moveY, dead ? 0.0f : in.moveX, !dead && in.jump && crouchK_ < 0.5f);
   applyPads(player_);
   if (map_.killY > -1e8f && player_.pos.y < map_.killY && !dead) damageActor(kPlayerId, 999.0f, kPlayerId, false, player_.pos, "lava");  // la lava mata
@@ -458,7 +469,7 @@ void Game::update(float dt, InputState& in) {
     menuT_ += dt;
     amb_.update(dt > 0.1f ? 0.1f : dt);
     time_ += dt > 0.1f ? 0.1f : dt;
-    if (screen_ == Screen::Menu || screen_ == Screen::Maps || screen_ == Screen::Settings) player_.yaw += dt * 0.12f;
+    if (screen_ == Screen::Menu || screen_ == Screen::Maps || screen_ == Screen::Settings || screen_ == Screen::Customize || screen_ == Screen::Armory) player_.yaw += dt * 0.12f;
     layoutUi();
     if (in.backPress) { if (!handleBack()) quit_ = true; }
     else if (in.uiTap) {
@@ -523,6 +534,8 @@ void Game::render(const InputState& in) {
   CameraView cam;
   cam.eye = eye();
   cam.yaw = player_.yaw + wpn_.viewYaw(); cam.pitch = player_.pitch + wpn_.viewPitch();
+  const bool showcase = screen_ == Screen::Customize || screen_ == Screen::Armory;
+  if (showcase) { cam.yaw = player_.yaw; cam.pitch = 0; cam.eye.y = player_.pos.y + params_.eye; }
   cam.fovY = fov_;
   renderer_.setLook(amb_.look());
   renderer_.timeSeconds = time_;
@@ -531,20 +544,20 @@ void Game::render(const InputState& in) {
 
   // objetos del mundo: muñecos, armas del suelo, proyectiles
   for (const Dummy& m : dummies_) {
-    if (m.dead) continue;
+    if (showcase || m.dead) continue;
     const Vec3 dv = m.pos - cam.eye;
     if (dot(dv, dv) > 90.0f * 90.0f || dot(dv, fwd) < -3.0f) continue;
     drawDummy(renderer_, m);
   }
   rebuildBotModels();
-  for (size_t bi = 0; bi < bots_.size(); ++bi) {
+  for (size_t bi = 0; bi < bots_.size() && !showcase; ++bi) {
     const Bot& b = bots_[bi];
     if (b.vit.dead && !(soldierOk_ && rigs_[bi].deadT < 2.4f)) continue;
     const Vec3 dv = b.ps.pos - cam.eye;
     if (dot(dv, dv) > 110.0f * 110.0f || dot(dv, fwd) < -3.0f) continue;
     drawBot(b, (int)bi);
   }
-  for (int i = 0; i < (int)picks_.size(); ++i) {
+  for (int i = 0; i < (int)picks_.size() && !showcase; ++i) {
     const PickSpot& s = picks_[(size_t)i];
     if (!s.on) continue;
     const Vec3 dv = s.pos - cam.eye;
@@ -568,6 +581,7 @@ void Game::render(const InputState& in) {
     if (!p.on) continue;
     renderer_.objBox(makeTRS(p.pos, 0.4f, time_ * 9.0f, 0.2f, 1), {0.09f, 0.09f, 0.09f}, {1.0f, 0.55f, 0.15f}, 1.0f);
   }
+  if (showcase) drawPreview3D(cam);
   drawGrenades(cam.eye, fwd);
   fx_.draw(renderer_, cam.eye);
   weather_.draw(renderer_, cam.eye, time_, amb_.fx(), amb_.fxIntensity(), Weather::countFor(renderer_.quality()));
@@ -602,10 +616,11 @@ void Game::render(const InputState& in) {
   hs.nv = amb_.nightVision();
   hs.grenades = grenades_;
   if (wpn_.cur().def && wpn_.ads() > 0.8f) {  // aro de la óptica: radio = (r/d)/tan(fov/2) * alto/2
-    const std::string& wk = wpn_.cur().def->key;
-    const float rd = wk == "carbine" ? 0.0285f / 0.15f : 0.0f;
-    hs.ringPx = wk == "rail" ? H * 0.42f : rd * (H * 0.5f) / std::tan(kViewmodelFov * 0.5f);  // acog: el arma se dibuja con su propio FOV fijo; el telescopio oculta el modelo
-    hs.ringKind = wk == "rail" ? 2 : 1;
+    const WeaponDef& cd = *wpn_.cur().def;
+    // el aro 3D del ACOG solo existe en el modelo del carabina de fábrica; con mira de 4 aumentos (def.scope) el modelo se oculta y se dibuja el telescopio
+    const bool acog = cd.key == "carbine" && !cd.scope;
+    hs.ringPx = cd.scope ? H * 0.42f : (acog ? (0.0285f / 0.15f) * (H * 0.5f) / std::tan(kViewmodelFov * 0.5f) : 0.0f);
+    hs.ringKind = cd.scope ? 2 : 1;
   }
   hs.hp = pv_.hp; hs.sh = pv_.sh; hs.dead = pv_.dead; hs.respawnIn = std::max(0.0f, pv_.respawnAt - time_);
   hs.hurt = hurtFlash_ / 0.16f;
