@@ -57,7 +57,7 @@ const LF = [0.5, 0.62, 1];
 /** Placa curva (ver kit.shell). seg/rows se dan para el LOD alto; el bajo baja tramos, quita cara interior y bisel. */
 const sh = (bone, slot, pos, o, rotn = [0, 0, 0], op = {}) => put(bone, slot, (lod) => shell({ ...o, seg: Math.max(3, Math.round((o.seg || 6) * LF[lod])), rows: lod === 0 ? Math.min(2, o.rows || 1) : lod === 1 ? Math.max(1, Math.ceil((o.rows || 1) * 0.67)) : (o.rows || 1), inner: lod > 0, bevel: lod > 0, ends: lod > 0 }), pos, rotn, [1, 1, 1], op, 0);
 /** Superelipsoide/esfera achatada: sf(hueso, slot, pos, [dx,dy,dz], rot, {n1,n2,v0,v1,q}) */
-const sf = (bone, slot, pos, d, rotn = [0, 0, 0], o = {}) => put(bone, slot, (lod) => sfloid(o.n1 ?? 1, o.n2 ?? 1, Math.max(5, Math.round([6, 7, 12][lod] * (o.q || 1))), Math.max(2, Math.round([3, 4, 6][lod] * (o.q || 1) * ((o.v1 ?? PI / 2) - (o.v0 ?? -PI / 2)) / PI)), o.v0 ?? -PI / 2, o.v1 ?? PI / 2), pos, rotn, d, o, autoMin(Math.max(...d) * 0.8));
+const sf = (bone, slot, pos, d, rotn = [0, 0, 0], o = {}) => put(bone, slot, (lod) => sfloid(o.n1 ?? 1, o.n2 ?? 1, Math.max(5, Math.round([6, 7, 11][lod] * (o.q || 1))), Math.max(2, Math.round([3, 4, 6][lod] * (o.q || 1) * ((o.v1 ?? PI / 2) - (o.v0 ?? -PI / 2)) / PI)), o.v0 ?? -PI / 2, o.v1 ?? PI / 2), pos, rotn, d, o, autoMin(Math.max(...d) * 0.8));
 /** Perfil revolucionado */
 const lt = (bone, slot, pos, profile, rotn = [0, 0, 0], o = {}) => put(bone, slot, (lod) => lathe(profile, Math.max(5, Math.round([6, 8, 12][lod] * (o.q || 1)))), pos, rotn, o.sc || [1, 1, 1], o, 0);
 /** Caja redondeada: a LOD alto rbox (normales suaves), si no biselada. */
