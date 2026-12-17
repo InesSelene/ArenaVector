@@ -3,6 +3,7 @@ name: APK
 on:
   push:
     branches: [main, master]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -71,6 +72,7 @@ jobs:
           for p in INTERNET ACCESS_WIFI_STATE ACCESS_NETWORK_STATE CHANGE_WIFI_MULTICAST_STATE; do grep -q "android.permission.$p" "$M" || { echo "Falta $p"; exit 1; }; done
 
       - name: Publicar la release prueba-N
+        if: github.event_name != 'pull_request' # en los PR solo se compila
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
