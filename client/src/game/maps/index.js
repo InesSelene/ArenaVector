@@ -4,7 +4,7 @@ import * as kepler from './kepler.js';
 import * as foundry from './foundry.js';
 import * as glacier from './glacier.js';
 import * as garden from './garden.js';
-import { applyAmbience, sanitizeAmb, ambKey } from './ambience.js';
+import { createAmbience } from './ambience.js';
 
 export const MAPS = { kepler, foundry, glacier, garden };
 export const MAP_IDS = Object.keys(MAPS);
@@ -26,7 +26,7 @@ export function applyEnv(def, scene, renderer) {
 }
 
 /**
- * Construye el mapa `id` con el ambiente `amb` ({t,w,c}, ver ambience.js). Devuelve {id, def, built, dispose()}: dispose elimina las mallas, texturas y el cielo creados.
+ * Construye el mapa `id` con el ambiente dinámico `amb` ({p,s,t}, ver ambience.js; sin él, aleatorio). Devuelve {id, def, built, dispose()}: dispose elimina las mallas, texturas y el cielo creados.
  * (Los materiales con nombre se cachean en Geometry.mat y se reutilizan si el mapa vuelve a cargarse.)
  */
 export function loadMap(id, scene, renderer, TX, amb) {
@@ -36,16 +36,15 @@ export function loadMap(id, scene, renderer, TX, amb) {
   const meshes = scene.meshes.filter((m) => !m0.has(m)), texs = scene.textures.filter((t) => !t0.has(t)), nodes = scene.transformNodes.filter((n) => !n0.has(n));
   for (const m of meshes) m.computeWorldMatrix(true); // los rayos del grafo de navegación necesitan matrices al día antes del primer fotograma
   applyEnv(def, scene, renderer);
-  amb = sanitizeAmb(amb);
-  const wx = applyAmbience({ def, built, meshes }, scene, renderer, amb);
-  let obs = null;
-  if (built.tick) obs = scene.onBeforeRenderObservable.add(built.tick);
+  const ambience = createAmbience({ def, built, meshes }, scene, renderer, amb);
+  const eng = scene.getEngine();
+  const obs = scene.onBeforeRenderObservable.add(() => { if (built.tick) built.tick(); ambience.update(Math.min(0.25, eng.getDeltaTime() / 1000 || 0)); });
   renderer.refreshStaticShadows();
   return {
-    id: def.id, def, built, amb, key: def.id + '|' + ambKey(amb),
+    id: def.id, def, built, ambience,
     dispose() {
-      if (obs) scene.onBeforeRenderObservable.remove(obs);
-      wx();
+      scene.onBeforeRenderObservable.remove(obs);
+      ambience.dispose();
       const rl = renderer.shadows.getShadowMap().renderList;
       for (const m of meshes) { const i = rl ? rl.indexOf(m) : -1; if (i >= 0) rl.splice(i, 1); }
       for (const m of meshes) { if (m.material && /^sky/.test(m.material.name)) m.material.dispose(); m.dispose(); }

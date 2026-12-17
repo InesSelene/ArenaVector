@@ -13,7 +13,6 @@ import { Pickups } from './pickups.js';
 import { Rules, SHIELD, HEALTH, MELEE } from './rules.js';
 import { Bots, BOTNAMES } from './bots.js';
 import { loadMap, getMap, isMapId, DEFAULT_MAP } from './maps/index.js';
-import { sanitizeAmb, ambKey } from './maps/ambience.js';
 import { arr, jitter } from './util.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
@@ -78,14 +77,23 @@ export class Game {
     this.input.sens = s.sens; this.input.sensAds = s.sensAds ?? 1; this.input.invertY = !!s.invertY; this.audio.vol = s.vol;
     document.documentElement.style.setProperty('--bs', String((s.btnScale ?? 100) / 100));
     document.body.classList.toggle('fireleft', !!s.fireLeft);
-    this.baseFov = (s.fov * Math.PI) / 180;
+    this.baseFov = this.fitFov(s.fov);
+    if (!this._fovRs) { this._fovRs = true; addEventListener('resize', () => setTimeout(() => { this.baseFov = this.fitFov(this.settings.fov); }, 50)); }
+  }
+  /**
+   * Campo de visión vertical efectivo. El ajuste es vertical, pero en pantallas muy anchas (móvil 20:9) daba ~115° en
+   * horizontal: los bordes se estiraban y al girar el mapa parecía doblarse. Se limita el horizontal a ajuste + 24° (máx. 110°).
+   */
+  fitFov(deg) {
+    const v = (deg * Math.PI) / 180, a = Math.max(1, innerWidth / Math.max(1, innerHeight)), hMax = (Math.min(110, deg + 24) * Math.PI) / 180;
+    return Math.min(v, 2 * Math.atan(Math.tan(hMax / 2) / a));
   }
 
   /* ---------- mapa ---------- */
   /** Carga el mapa `id` (destruye el anterior). Solo en menú / sala de espera: reinicia puntos de arma, bots y grafo de navegación. */
-  setMap(id, amb = this.amb) {
-    id = isMapId(id) ? id : DEFAULT_MAP; amb = sanitizeAmb(amb);
-    if (this.map && this.map.key === id + '|' + ambKey(amb)) return;
+  setMap(id, amb) {
+    id = isMapId(id) ? id : DEFAULT_MAP;
+    if (this.map && this.map.id === id) { if (amb) this.map.ambience.sync(amb); return; } // mismo mapa: solo se sincroniza el reloj del ambiente
     if (this.map) this.map.dispose();
     this.map = loadMap(id, this.scene, this.renderer, this.TX, amb);
     const d = this.map.def, E = d.ENV;
@@ -621,7 +629,7 @@ export class Game {
     // cámara
     this.recoil = Math.max(0, this.recoil - dt * 4);
     { const rec = (W.rc ? W.rc.rec : 7) * (this.shotIdxT > 0.2 ? 0.15 : 1), k = Math.exp(-rec * dt); this.rcP *= k; this.rcY *= k; if (this.rcP < 1e-5) this.rcP = 0; this.bloom *= Math.exp(-dt * 2.2); this.shotIdxT -= dt; if (this.shotIdxT <= 0) this.shotIdx = 0;
-      if (this.renderer.glow) { this.glowK = Math.max(0, this.glowK - dt * 14); this.renderer.glow.intensity = 0.5 + 0.45 * this.glowK; } }
+      this.glowK = Math.max(0, this.glowK - dt * 14); /* antes subía el brillo de TODO el mapa en cada disparo */ }
     const dead = !!mine && mine.dead;
     this.deadT = dead ? Math.min(1, (this.deadT || 0) + dt * 2) : 0;
     this.cam.position.set(this.me.c.position.x, this.me.c.position.y + EYE - this.deadT * 1.2 - this.crouchT * 0.55, this.me.c.position.z);
@@ -819,7 +827,7 @@ export class Game {
       const lo = sanitizeLoadout(d.lo);
       this.addPlayer(id, String(d.name || 'Soldado').slice(0, 14), lo);
       this.P[id].dead = true; this.P[id].respawnAt = 0;
-      c.send({ t: 'welcome', id, players: Object.values(this.P).map((p) => ({ id: p.id, name: p.name, lo: p.lo, k: p.k, d: p.d })), pk: this.pickups.spawns.map((s) => (s.on ? 1 : 0)), drops: [...this.pickups.drops.values()].map((x) => ({ id: x.id, w: x.w, a: x.a, r: x.r, p: x.p })), rt: Math.round(this.rules.timeLeft), kills: this.killLimit, started: this.started, name: this.roomName, map: this.mapId, amb: this.map.amb });
+      c.send({ t: 'welcome', id, players: Object.values(this.P).map((p) => ({ id: p.id, name: p.name, lo: p.lo, k: p.k, d: p.d })), pk: this.pickups.spawns.map((s) => (s.on ? 1 : 0)), drops: [...this.pickups.drops.values()].map((x) => ({ id: x.id, w: x.w, a: x.a, r: x.r, p: x.p })), rt: Math.round(this.rules.timeLeft), kills: this.killLimit, started: this.started, name: this.roomName, map: this.mapId, amb: this.map.ambience.state() });
       this.net.broadcast({ t: 'join', id, name: this.P[id].name, lo }, id);
       this.hud.feed(`${esc(this.P[id].name)} entró`);
       return;

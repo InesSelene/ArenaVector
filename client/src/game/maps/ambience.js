@@ -1,12 +1,11 @@
-// Ambiente de mapa personalizable: hora del día, clima y color de las luces. Se aplica sobre el ENV de cualquier mapa.
-// El anfitrión lo elige y lo manda en 'welcome' (amb), así todos ven lo mismo. Solo cambia el aspecto, no la jugabilidad.
+// Ambiente dinámico en tiempo real: ciclo de día a noche continuo y clima que cambia solo según el mapa.
+// Todo se calcula a partir de {p: fase del día 0..1 (0 = mediodía, 0.5 = medianoche), s: semilla del clima, t: segundos
+// transcurridos}. El anfitrión manda ese estado en 'welcome' (amb) y cada cliente avanza el mismo reloj, así todos ven lo mismo.
+// Cuando oscurece del todo se activa la visión nocturna (luz verde amplificada + capa de pantalla). Solo es aspecto.
 import { B } from '../../engine/babylon.js';
 
-export const TIMES = {
-  orig: { label: 'Original' },
-  dusk: { label: 'Atardecer', k: 0.72, tint: [1, 0.74, 0.55], sky: [1, 0.62, 0.48], sun: [-0.9, -0.45, -0.2] },
-  night: { label: 'Noche', k: 0.45, tint: [0.55, 0.66, 1], sky: [0.22, 0.27, 0.45], sun: [-0.3, -1, 0.4] },
-};
+export const DAY_SECONDS = 300; // un día completo cada 5 minutos
+const WX_SECONDS = 70; // cada tramo de clima dura ~70 s (con 8 s de transición)
 export const WEATHERS = {
   clear: { label: 'Despejado' },
   fog: { label: 'Niebla', fog: 3, gray: 0.5, k: 0.9 },
@@ -14,63 +13,96 @@ export const WEATHERS = {
   snow: { label: 'Nieve', fog: 1.6, gray: 0.35, k: 0.95, fx: 'snow' },
   ash: { label: 'Ceniza', fog: 2, gray: 0.2, k: 0.8, fx: 'ash', tint: [1, 0.7, 0.55] },
 };
-export const ACCENTS = { orig: ['Original'], cyan: ['Cian', '#3fd8f2'], amber: ['Ámbar', '#ffb052'], green: ['Verde', '#5cff9d'], magenta: ['Magenta', '#ff5ad9'], red: ['Rojo', '#ff4a3a'], white: ['Blanco', '#f0f6ff'] };
-/** Materiales de luz de los mapas que cambian con el color de luces (la lava y las ascuas no cambian). */
-const ACCENT_KEYS = ['light', 'glow', 'pad', 'lamp'];
+/** Climas posibles por mapa (se repite 'clear' para que salga más a menudo). */
+const MAP_WX = { kepler: ['clear', 'clear', 'rain', 'fog'], foundry: ['clear', 'ash', 'ash', 'fog'], glacier: ['clear', 'snow', 'snow', 'fog'], garden: ['clear', 'clear', 'rain', 'fog'] };
 
-export const defaultAmb = () => ({ t: 'orig', w: 'clear', c: 'orig' });
 export function sanitizeAmb(a) {
   a = a && typeof a === 'object' ? a : {};
-  const ok = (o, v) => typeof v === 'string' && Object.prototype.hasOwnProperty.call(o, v);
-  return { t: ok(TIMES, a.t) ? a.t : 'orig', w: ok(WEATHERS, a.w) ? a.w : 'clear', c: ok(ACCENTS, a.c) ? a.c : 'orig' };
+  const n = (v, d) => (v !== null && v !== '' && Number.isFinite(+v) ? +v : d);
+  return { p: ((n(a.p, Math.random()) % 1) + 1) % 1, s: n(a.s, (Math.random() * 1e6) | 0) >>> 0, t: Math.max(0, n(a.t, 0)) };
 }
-export const ambKey = (a) => `${a.t}/${a.w}/${a.c}`;
-export const ambLabel = (a) => [a.t !== 'orig' && TIMES[a.t].label, a.w !== 'clear' && WEATHERS[a.w].label, a.c !== 'orig' && 'Luces ' + ACCENTS[a.c][0].toLowerCase()].filter(Boolean).join(' · ') || 'Ambiente original';
+const hash = (x) => { x = Math.imul(x ^ (x >>> 16), 0x45d9f3b); x = Math.imul(x ^ (x >>> 16), 0x45d9f3b); return ((x ^ (x >>> 16)) >>> 0) / 4294967296; };
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
 
-const C3 = (h) => (Array.isArray(h) ? new B.Color3(h[0], h[1], h[2]) : B.Color3.FromHexString(h));
-const mul = (c, t, k = 1) => new B.Color3(c.r * t[0] * k, c.g * t[1] * k, c.b * t[2] * k);
-/** Guarda el valor original del material (los materiales se cachean y se reutilizan entre mapas). */
-const orig = (m, f) => (m._amb0 = m._amb0 || {}, (m._amb0[f] = m._amb0[f] || m[f].clone()));
+/** Estado visual en el instante t: {p, night, dusk, w (clima), wi (intensidad 0..1)}. */
+export function ambAt(mapId, a, t) {
+  const p = (a.p + t / DAY_SECONDS) % 1, elev = Math.cos(p * Math.PI * 2); // 1 mediodía, -1 medianoche
+  const list = MAP_WX[mapId] || MAP_WX.kepler, seg = Math.floor(t / WX_SECONDS), into = t - seg * WX_SECONDS;
+  const pick = (i) => list[Math.floor(hash((a.s + i * 7919) >>> 0) * list.length)];
+  const cur = pick(seg), prev = pick(seg - 1);
+  // transición: en los primeros 8 s del tramo se apaga el clima anterior y se enciende el nuevo
+  const f = sstep(0, 8, into);
+  let w = cur, wi = 1;
+  if (prev !== cur) { if (f < 0.5) { w = prev; wi = 1 - f * 2; } else wi = f * 2 - 1; }
+  if (w === 'clear') wi = 0;
+  return { p, night: sstep(0.05, -0.45, elev), dusk: Math.max(0, 1 - Math.abs(elev - 0.05) / 0.4), w, wi };
+}
 
 /**
- * Aplica el ambiente `amb` al mapa recién cargado. `map` = {def, built, meshes}. Devuelve dispose() para el clima.
- * Se llama después de applyEnv (que deja niebla y luces en los valores originales del mapa).
+ * Crea el controlador de ambiente del mapa recién cargado (después de applyEnv). `map` = {def, built, meshes}.
+ * Devuelve {update(dt), state(), sync(amb), dispose(), nv}.
  */
-export function applyAmbience(map, scene, renderer, amb) {
-  const T = TIMES[amb.t], W = WEATHERS[amb.w], M = (map.built && map.built.M) || {};
-  const k = (T.k ?? 1) * (W.k ?? 1), tint = T.tint || [1, 1, 1], wt = W.tint || [1, 1, 1];
-  const hemi = scene.getLightByName('h'), sun = renderer.sun;
-  // luces
-  if (hemi) { hemi.intensity *= k; hemi.diffuse = mul(hemi.diffuse, tint); hemi.groundColor = mul(hemi.groundColor, tint); }
-  sun.intensity *= k * (amb.w === 'clear' || amb.w === 'snow' ? 1 : 0.6); sun.diffuse = mul(sun.diffuse, tint);
-  if (T.sun) sun.direction = new B.Vector3(...T.sun).normalize();
-  // niebla y fondo: tinte de la hora, el clima lo acerca al gris
-  const g = W.gray || 0, fogT = (c) => { const x = mul(c, tint, Math.max(k, 0.25)), l = (x.r + x.g + x.b) / 3; return new B.Color3(x.r + (l - x.r) * g, x.g + (l - x.g) * g, x.b + (l - x.b) * g).multiply(new B.Color3(...wt)); };
-  scene.fogColor = fogT(scene.fogColor); scene.fogDensity *= W.fog || 1;
-  const cc = fogT(new B.Color3(scene.clearColor.r, scene.clearColor.g, scene.clearColor.b)); scene.clearColor = new B.Color4(cc.r, cc.g, cc.b, 1);
-  // materiales: la luz propia (emisivo) de los materiales iluminados baja con la hora; las luces cambian de color
-  for (const key in M) {
-    const m = M[key]; if (!m || !m.emissiveColor) continue;
-    const e0 = orig(m, 'emissiveColor');
-    if (!m.disableLighting) m.emissiveColor = mul(e0, tint, Math.max(k, 0.3));
-    else if (amb.c !== 'orig' && ACCENT_KEYS.includes(key)) { const a = C3(ACCENTS[amb.c][1]), l = Math.max(e0.r, e0.g, e0.b); m.emissiveColor = a.scale(Math.max(0.6, l)); }
-    else m.emissiveColor = e0.clone();
+export function createAmbience(map, scene, renderer, amb0) {
+  const def = map.def, M = (map.built && map.built.M) || {}, hemi = scene.getLightByName('h'), sun = renderer.sun;
+  const base = {
+    hi: hemi ? hemi.intensity : 0, hd: hemi ? hemi.diffuse.clone() : null, hg: hemi ? hemi.groundColor.clone() : null,
+    si: sun.intensity, sd: sun.diffuse.clone(), fog: scene.fogColor.clone(), dens: scene.fogDensity, clear: new B.Color3(scene.clearColor.r, scene.clearColor.g, scene.clearColor.b),
+    // la luz propia de los materiales iluminados baja de noche (las luces y la lava no cambian)
+    em: Object.values(M).filter((m) => m && m.emissiveColor && !m.disableLighting).map((m) => [m, (m._amb0 = m._amb0 || m.emissiveColor.clone())]),
+  };
+  const sky = map.meshes.find((m) => m.name === 'sky'), sm = sky && sky.material;
+  if (sm && sm.emissiveTexture) { sm.diffuseTexture = sm.emissiveTexture; sm.emissiveTexture = null; sm.specularColor = B.Color3.Black(); } // cielo teñible
+  let amb = sanitizeAmb(amb0), t = amb.t, acc = 0, nv = 0, last = null;
+  const wx = {}; // sistemas de partículas por tipo (se crean al necesitarlos)
+  const NVC = new B.Color3(0.45, 1, 0.55), DUSK = [1, 0.72, 0.52], NIGHT = [0.5, 0.62, 1], SKY_DUSK = [1, 0.6, 0.46], SKY_NIGHT = [0.16, 0.2, 0.36];
+  const mix3 = (a, b, k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k)];
+  const mul = (c, tt, k = 1) => new B.Color3(c.r * tt[0] * k, c.g * tt[1] * k, c.b * tt[2] * k);
+
+  function apply(step) {
+    const s = (last = ambAt(def.id, amb, t)), W = WEATHERS[s.w], wi = s.wi;
+    const tint = mix3(mix3([1, 1, 1], DUSK, s.dusk * (1 - s.night)), NIGHT, s.night);
+    const k = lerp(1, 0.3, s.night) * lerp(1, 0.88, s.dusk) * lerp(1, W.k ?? 1, wi);
+    // visión nocturna: se enciende sola cuando la escena queda muy oscura (antes en mapas oscuros como Fundición), con histéresis
+    const dark = k * (base.hi + base.si * 0.5), want = dark < 0.42 ? 1 : dark > 0.52 ? 0 : nv > 0.5 ? 1 : 0;
+    nv += (want - nv) * Math.min(1, step * 2.5);
+    const g = (W.gray || 0) * wi, wt = W.tint ? mix3([1, 1, 1], W.tint, wi) : [1, 1, 1];
+    if (hemi) {
+      hemi.intensity = base.hi * k + nv * 0.9;
+      hemi.diffuse = B.Color3.Lerp(mul(base.hd, tint), NVC, nv * 0.8); hemi.groundColor = B.Color3.Lerp(mul(base.hg, tint), NVC.scale(0.5), nv * 0.8);
+    }
+    sun.intensity = base.si * k * lerp(1, s.w === 'snow' ? 1 : 0.6, wi) * (1 - s.night * 0.7); sun.diffuse = mul(base.sd, tint);
+    const fogT = (c) => { const x = mul(c, tint, Math.max(k, 0.2)), l = (x.r + x.g + x.b) / 3; return new B.Color3(lerp(x.r, l, g) * wt[0], lerp(x.g, l, g) * wt[1], lerp(x.b, l, g) * wt[2]); };
+    scene.fogColor = B.Color3.Lerp(fogT(base.fog), new B.Color3(0.05, 0.16, 0.07), nv * 0.85);
+    scene.fogDensity = base.dens * lerp(1, W.fog || 1, wi) * (1 - nv * 0.35);
+    const cc = B.Color3.Lerp(fogT(base.clear), new B.Color3(0.04, 0.12, 0.05), nv * 0.85); scene.clearColor = new B.Color4(cc.r, cc.g, cc.b, 1);
+    for (const [m, e0] of base.em) m.emissiveColor = mul(e0, tint, Math.max(k, 0.3));
+    if (sm) {
+      const st = mix3(mix3([1, 1, 1], SKY_DUSK, s.dusk * (1 - s.night)), SKY_NIGHT, s.night), f = 1 - g * 0.8, l = (st[0] + st[1] + st[2]) / 3;
+      const c = new B.Color3(lerp(l * 0.8, st[0], f) * wt[0], lerp(l * 0.8, st[1], f) * wt[1], lerp(l * 0.8, st[2], f) * wt[2]);
+      sm.diffuseColor = B.Color3.Lerp(c, new B.Color3(0.3, 0.75, 0.35), nv * 0.6);
+    }
+    document.body.classList.toggle('nv', nv > 0.5);
+    if (W.fx && wi > 0 && !wx[W.fx]) wx[W.fx] = weatherFx(scene, renderer, W.fx);
+    for (const kind in wx) wx[kind].set(kind === W.fx ? wi : 0);
   }
-  // cielo: se tiñe (textura como difusa + color; sin iluminación = textura × color)
-  const sky = map.meshes.find((m) => m.name === 'sky');
-  if (sky && sky.material) {
-    const sm = sky.material;
-    if (sm.emissiveTexture) { sm.diffuseTexture = sm.emissiveTexture; sm.emissiveTexture = null; sm.specularColor = B.Color3.Black(); }
-    const st = T.sky || [1, 1, 1], f = 1 - g * 0.8;
-    const sc = new B.Color3(st[0] * wt[0], st[1] * wt[1], st[2] * wt[2]); const l = (sc.r + sc.g + sc.b) / 3;
-    sm.diffuseColor = new B.Color3(sc.r * f + l * (1 - f) * 0.8, sc.g * f + l * (1 - f) * 0.8, sc.b * f + l * (1 - f) * 0.8);
-  }
-  return W.fx ? weatherFx(scene, renderer, W.fx) : () => {};
+  apply(1);
+  return {
+    get nv() { return nv > 0.5; },
+    get now() { return last; },
+    state: () => ({ p: amb.p, s: amb.s, t: Math.round(t * 10) / 10 }),
+    /** Un cliente recibe el estado del anfitrión. */
+    sync(a) { amb = sanitizeAmb(a); t = amb.t; apply(1); },
+    /** Salta a un instante (pruebas). */
+    at(tt) { t = tt; apply(1); },
+    update(dt) { t += dt; acc += dt; if (acc >= 0.2) { apply(acc); acc = 0; } }, // 5 veces por segundo basta: los cambios son lentos
+    dispose() { for (const k in wx) wx[k].dispose(); document.body.classList.remove('nv'); },
+  };
 }
 
-/** Partículas de clima alrededor de la cámara (cantidad según la calidad). */
+/** Partículas de clima alrededor de la cámara. set(i) ajusta la intensidad 0..1 (0 = parado). */
 function weatherFx(scene, renderer, kind) {
-  const q = renderer.qname, cap = { bajo: 260, medio: 600, alto: 1000 }[q] || 400;
+  const cap = { bajo: 220, medio: 500, alto: 900 }[renderer.qname] || 300;
   const tex = new B.DynamicTexture('wx_' + kind, { width: 32, height: 32 }, scene, false), c = tex.getContext();
   const rg = c.createRadialGradient(16, 16, 0, 16, 16, 16); rg.addColorStop(0, 'rgba(255,255,255,1)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
   c.fillStyle = rg; c.fillRect(0, 0, 32, 32); tex.hasAlpha = true; tex.update();
@@ -90,8 +122,14 @@ function weatherFx(scene, renderer, kind) {
     ps.minAngularSpeed = -1; ps.maxAngularSpeed = 1;
     ps.color1 = snow ? new B.Color4(1, 1, 1, 0.9) : new B.Color4(0.35, 0.33, 0.32, 0.75); ps.color2 = snow ? new B.Color4(0.9, 0.95, 1, 0.7) : new B.Color4(1, 0.55, 0.25, 0.8); ps.colorDead = new B.Color4(1, 1, 1, 0);
   }
-  ps.emitRate = cap / ((ps.minLifeTime + ps.maxLifeTime) / 2);
+  const full = cap / ((ps.minLifeTime + ps.maxLifeTime) / 2);
   const follow = scene.onBeforeRenderObservable.add(() => { const cam = scene.activeCamera; if (cam) { const p = cam.globalPosition || cam.position; em.position.set(p.x, p.y + (kind === 'rain' ? 4 : 2.5), p.z); } });
-  ps.preWarmCycles = 60; ps.preWarmStepOffset = 5; ps.start();
-  return () => { scene.onBeforeRenderObservable.remove(follow); ps.dispose(); em.dispose(); tex.dispose(); };
+  let on = false;
+  return {
+    set(i) {
+      ps.emitRate = full * i;
+      if (i > 0.01 && !on) { on = true; ps.start(); } else if (i <= 0.01 && on) { on = false; ps.stop(); }
+    },
+    dispose() { scene.onBeforeRenderObservable.remove(follow); ps.dispose(); em.dispose(); tex.dispose(); },
+  };
 }
