@@ -44,7 +44,11 @@ namespace av {
 #endif
 
 // Sombra del sol (mapa estático): común a la escena y a los objetos. 0 = apagada, 1 = una muestra con filtrado bilineal del hardware, 2 = 4 muestras (Alta).
-#define SHADOW_FN "uniform sampler2DShadow uShTex;\nuniform vec2 uShCfg;\n" \
+#define SHADOW_FN "uniform sampler2DShadow uShTex;\nuniform sampler2DShadow uDyTex;\nuniform vec2 uShCfg;\nuniform float uDynOn;\n" \
+  "float dynShadowAt(vec3 s) {\n" \
+  "  if (uDynOn < 0.5 || s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z > 1.0) return 1.0;\n" \
+  "  return texture(uDyTex, vec3(s.xy, s.z - 0.0015));\n" \
+  "}\n" \
   "float shadowAt(vec3 s) {\n" \
   "  if (uShCfg.x < 0.5 || s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z > 1.0) return 1.0;\n" \
   "  float z = s.z - 0.0012;\n" \
@@ -66,8 +70,10 @@ out float vNdl;
 out vec3 vPos;
 out vec2 vUV;
 out vec3 vSh;
+out vec3 vN;
 void main() {
   vec3 n = normalize(aNrm.xyz);
+  vN = n;
   vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
   vNdl = max(dot(n, -uSunDir), 0.0);
   vPos = aPos;
@@ -83,16 +89,20 @@ in float vNdl;
 in vec3 vPos;
 in vec2 vUV;
 in vec3 vSh;
+in vec3 vN;
 uniform sampler2D uTex;
-uniform vec3 uEye, uFogCol, uBase, uEmit, uSunCol;
-uniform float uFogDen, uAlpha;
+uniform vec3 uEye, uFogCol, uBase, uEmit, uSunCol, uSunDir;
+uniform float uFogDen, uAlpha, uSpec;
 out vec4 oCol;
 void main() {
-  float d = length(vPos - uEye);
+  vec3 ev = uEye - vPos;
+  float d = length(ev);
   float f = exp(-d * d * uFogDen * uFogDen);  // niebla EXP2 como Babylon
-  float sh = vNdl > 0.0 ? shadowAt(vSh) : 1.0;
+  float sh = vNdl > 0.0 ? min(shadowAt(vSh), dynShadowAt(vSh)) : 1.0;
   vec3 lit = vHemi + uSunCol * (vNdl * sh);
   vec3 c = (uBase * lit + uEmit) * texture(uTex, vUV).rgb;
+  // brillo especular del sol (Blinn-Phong, potencia 48 como StandardMaterial de la web); no lleva la textura
+  if (uSpec > 0.0 && vNdl > 0.0) c += uSunCol * (uSpec * sh * pow(max(dot(normalize(vN), normalize(ev / d - uSunDir)), 0.0), 48.0));
   oCol = vec4(mix(uFogCol, c, f), uAlpha);
 }
 )";
@@ -105,6 +115,14 @@ void main() { gl_Position = uSdVP * vec4(aPos, 1.0); }
 static const char* kShadowFS = SHADER_HEAD R"(
 out vec4 oCol;
 void main() { oCol = vec4(1.0); }
+)";
+
+static const char* kModShadowVS = SHADER_HEAD R"(
+layout(location=0) in vec3 aPos;
+layout(location=2) in vec4 aJS;
+uniform mat4 uSdVP;
+uniform mat4 uBones[16];
+void main() { gl_Position = uSdVP * (uBones[int(aJS.x + 0.5)] * vec4(aPos, 1.0)); }
 )";
 
 static const char* kSkyVS = SHADER_HEAD R"(
@@ -125,7 +143,7 @@ void main() {
   vec3 d = normalize(uF + uR * vP.x + uU * vP.y);
   float t = acos(clamp(d.y, -1.0, 1.0)) * 0.31830989;
   float u = (atan(d.z, d.x) - uRot) * 0.15915494;  // equirrectangular como la esfera de Babylon (z de Babylon = -z nativa)
-  oCol = vec4(texture(uTex, vec2(u, 1.0 - t)).rgb * uTint, 1.0);
+  oCol = vec4(texture(uTex, vec2(u, 1.0 - t)).rgb * uTint, 0.0);  // alfa 0 = cielo: el resplandor lo ignora
 }
 )";
 
@@ -141,9 +159,11 @@ out vec3 vPos;
 out vec3 vCol;
 out vec3 vSh;
 out float vEm;
+out vec3 vN;
 uniform vec3 uSunDir;
 void main() {
   vec3 n = normalize(aNrm.xyz);
+  vN = n;
   vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
   vNdl = max(dot(n, -uSunDir), 0.0);
   vEm = aNrm.w;
@@ -161,15 +181,19 @@ in vec3 vPos;
 in vec3 vCol;
 in vec3 vSh;
 in float vEm;
-uniform vec3 uEye, uFogCol, uSunCol;
-uniform float uFogDen;
+in vec3 vN;
+uniform vec3 uEye, uFogCol, uSunCol, uSunDir;
+uniform float uFogDen, uSpec;
 out vec4 oCol;
 void main() {
-  float d = length(vPos - uEye);
+  vec3 ev = uEye - vPos;
+  float d = length(ev);
   float f = exp(-d * d * uFogDen * uFogDen);
-  float sh = (vNdl > 0.0 && vEm < 0.5) ? shadowAt(vSh) : 1.0;
+  float sh = (vNdl > 0.0 && vEm < 0.5) ? min(shadowAt(vSh), dynShadowAt(vSh)) : 1.0;
   vec3 lit = mix(vHemi + uSunCol * (vNdl * sh), vec3(1.0), vEm);
-  oCol = vec4(mix(uFogCol, vCol * lit, f), 1.0);
+  vec3 c = vCol * lit;
+  if (uSpec > 0.0 && vNdl > 0.0 && vEm < 0.5) c += uSunCol * (uSpec * sh * pow(max(dot(normalize(vN), normalize(ev / max(d, 1e-4) - uSunDir)), 0.0), 48.0));
+  oCol = vec4(mix(uFogCol, c, f), 1.0);
 }
 )";
 
@@ -188,11 +212,13 @@ out vec3 vPos;
 out vec3 vCol;
 out vec3 vSh;
 out float vEm;
+out vec3 vN;
 void main() {
   mat4 B = uBones[int(aJS.x + 0.5)];
   vec4 pal = uPal[int(aJS.y + 0.5)];
   vec3 wp = (B * vec4(aPos, 1.0)).xyz;
   vec3 n = normalize(mat3(B) * aNrm.xyz);
+  vN = n;
   vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
   vNdl = max(dot(n, -uSunDir), 0.0);
   vEm = pal.a;
@@ -242,9 +268,17 @@ out vec4 oCol;
 void main() {
   if (vUV.x < 0.0) { oCol = vCol; return; }
   if (vUV.y >= 4.0) {  // texto: campo de distancia (borde en 0,5); el suavizado sale de la derivada, así sirve a cualquier tamaño
-    float d = texture(uFont, vec2(vUV.x, vUV.y - 4.0)).r;
-    float w = clamp(fwidth(d) * 0.7, 0.02, 0.25);
-    oCol = vec4(vCol.rgb, vCol.a * smoothstep(0.5 - w, 0.5 + w, d));
+    vec2 uv = vec2(vUV.x, vUV.y - 4.0);
+    float d = texture(uFont, uv).r;
+    float w = clamp(fwidth(d) * 0.65, 0.015, 0.3);
+    float a = smoothstep(0.5 - w, 0.5 + w, d);
+    if (w > 0.11) {  // texto pequeño (una letra ocupa pocos píxeles): 4 muestras desplazadas medio píxel y promedio, sin bordes dentados
+      vec2 dx = dFdx(uv) * 0.25, dy = dFdy(uv) * 0.25;
+      float w2 = w * 0.6;
+      a = 0.25 * (smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv - dx - dy).r) + smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv + dx - dy).r) +
+                  smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv - dx + dy).r) + smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv + dx + dy).r));
+    }
+    oCol = vec4(vCol.rgb, vCol.a * a);
     return;
   }
   oCol = vCol * texture(uTex, vUV);
@@ -265,6 +299,30 @@ in vec2 vUV;
 uniform sampler2D uTex;
 out vec4 oCol;
 void main() { oCol = texture(uTex, vUV); }
+)";
+
+// Resplandor (Alta): paso de brillo (emisivos neón saturados) a 1/4 de resolución y desenfoque separable de 9 toques con filtrado lineal.
+static const char* kBloomFS = SHADER_HEAD R"(
+in vec2 vUV;
+uniform sampler2D uTex;
+uniform vec2 uDir;      // desplazamiento de un texel (desenfoque) en UV
+uniform float uMode;    // 0 = paso de brillo, 1 = desenfoque
+out vec4 oCol;
+void main() {
+  if (uMode < 0.5) {
+    vec4 t4 = texture(uTex, vUV);
+    vec3 c = t4.rgb * smoothstep(0.4, 0.9, t4.a);
+    float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+    float sat = (mx - mn) / max(mx, 1e-3);
+    float k = smoothstep(0.72, 0.98, mx) * smoothstep(0.55, 0.85, sat);  // solo lo muy brillante y de color (neón), no el cielo ni la niebla
+    oCol = vec4(c * k, 1.0);
+    return;
+  }
+  vec3 s = texture(uTex, vUV).rgb * 0.2270;
+  s += (texture(uTex, vUV + uDir * 1.3846).rgb + texture(uTex, vUV - uDir * 1.3846).rgb) * 0.3162;
+  s += (texture(uTex, vUV + uDir * 3.2308).rgb + texture(uTex, vUV - uDir * 3.2308).rgb) * 0.0703;
+  oCol = vec4(s, 1.0);
+}
 )";
 
 static unsigned compile(unsigned type, const char* src) {
@@ -294,13 +352,15 @@ bool Renderer::init() {
   progScene_ = program(kSceneVS, kSceneFS);
   progHud_ = program(kHudVS, kHudFS);
   progBlit_ = program(kBlitVS, kBlitFS);
+  progBloom_ = program(kBlitVS, kBloomFS);
+  progModShadow_ = program(kModShadowVS, kShadowFS);
   progObj_ = program(kObjVS, kObjFS);
   progFx_ = program(kFxVS, kFxFS);
   progSky_ = program(kSkyVS, kSkyFS);
   progShadow_ = program(kShadowVS, kShadowFS);
   progMod_ = program(kModVS, kObjFS);
   if (!progMod_) return false;
-  if (!progScene_ || !progHud_ || !progBlit_ || !progObj_ || !progFx_ || !progSky_ || !progShadow_) return false;
+  if (!progBloom_ || !progModShadow_ || !progScene_ || !progHud_ || !progBlit_ || !progObj_ || !progFx_ || !progSky_ || !progShadow_) return false;
   auto U = [](unsigned p, const char* n) { return glGetUniformLocation(p, n); };
   uVP_ = U(progScene_, "uVP"); uEye_ = U(progScene_, "uEye"); uHemiS_ = U(progScene_, "uHemiS"); uHemiG_ = U(progScene_, "uHemiG");
   uSunDir_ = U(progScene_, "uSunDir"); uSunCol_ = U(progScene_, "uSunCol"); uFogCol_ = U(progScene_, "uFogCol"); uFogDen_ = U(progScene_, "uFogDen");
@@ -316,6 +376,13 @@ bool Renderer::init() {
   umVP_ = U(progMod_, "uVP"); umShVP_ = U(progMod_, "uShVP"); umShOn_ = U(progMod_, "uShCfg"); umShTex_ = U(progMod_, "uShTex"); umEye_ = U(progMod_, "uEye");
   umHemiS_ = U(progMod_, "uHemiS"); umHemiG_ = U(progMod_, "uHemiG"); umSunDir_ = U(progMod_, "uSunDir"); umSunCol_ = U(progMod_, "uSunCol");
   umFogCol_ = U(progMod_, "uFogCol"); umFogDen_ = U(progMod_, "uFogDen"); umBones_ = U(progMod_, "uBones[0]"); umPal_ = U(progMod_, "uPal[0]"); umTint_ = U(progMod_, "uTint");
+
+  uBloomTex_ = U(progBloom_, "uTex"); uBloomDir_ = U(progBloom_, "uDir"); uBloomMode_ = U(progBloom_, "uMode");
+  umSpec_ = U(progMod_, "uSpec"); uSpec_ = U(progScene_, "uSpec"); uoSpec_ = U(progObj_, "uSpec");
+  uoDyTex_ = U(progObj_, "uDyTex"); uoDynOn_ = U(progObj_, "uDynOn"); uDyTex_ = U(progScene_, "uDyTex"); uDynOn_ = U(progScene_, "uDynOn");
+  umDyTex_ = U(progMod_, "uDyTex"); umDynOn_ = U(progMod_, "uDynOn");
+  uSdbVP_ = U(progModShadow_, "uSdVP"); uSdbBones_ = U(progModShadow_, "uBones[0]");
+  casters_.reserve(24); castersPrev_.reserve(24);
 
   glGenVertexArrays(1, &objVao_);
   glGenBuffers(1, &objVbo_);
@@ -356,34 +423,106 @@ bool Renderer::init() {
 
 void Renderer::destroyTargets() {
   if (fbo_) glDeleteFramebuffers(1, &fbo_);
+  if (resFbo_) glDeleteFramebuffers(1, &resFbo_);
   if (colorTex_) glDeleteTextures(1, &colorTex_);
   if (depthRb_) glDeleteRenderbuffers(1, &depthRb_);
-  fbo_ = colorTex_ = depthRb_ = 0;
+  if (msColorRb_) glDeleteRenderbuffers(1, &msColorRb_);
+  for (int i = 0; i < 2; ++i) {
+    if (bloomFbo_[i]) glDeleteFramebuffers(1, &bloomFbo_[i]);
+    if (bloomTex_[i]) glDeleteTextures(1, &bloomTex_[i]);
+    bloomFbo_[i] = bloomTex_[i] = 0;
+  }
+  fbo_ = resFbo_ = colorTex_ = depthRb_ = msColorRb_ = 0;
+  msaa_ = 0; needTex_ = false;
 }
 
-void Renderer::createTargets() {
-  destroyTargets();
-  float sc = renderScaleOf(quality_);
-  rw_ = std::max(1, (int)(w_ * sc)); rh_ = std::max(1, (int)(h_ * sc));
-  if (sc >= 0.999f) { rw_ = w_; rh_ = h_; return; }  // Alta: directo a pantalla, sin FBO
-  glGenTextures(1, &colorTex_);
-  glBindTexture(GL_TEXTURE_2D, colorTex_);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rw_, rh_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+static void texFilter(unsigned t, int filter) {
+  glBindTexture(GL_TEXTURE_2D, t);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glGenRenderbuffers(1, &depthRb_);
-  glBindRenderbuffer(GL_RENDERBUFFER, depthRb_);
-  glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, rw_, rh_);
+}
+
+/// Objetivos de render: escena (multimuestra en Media/Alta), textura de resolución (escala < 1 o resplandor) y dos texturas de 1/4 para el resplandor.
+void Renderer::createTargets() {
+  destroyTargets();
+  const float sc = renderScaleOf(quality_);
+  rw_ = std::max(1, (int)(w_ * sc)); rh_ = std::max(1, (int)(h_ * sc));
+  if (sc >= 0.999f) { rw_ = w_; rh_ = h_; }
+  needTex_ = sc < 0.999f || bloomOf(quality_);
+  int samples = msaaOf(quality_);
+  if (samples > 0) {
+    GLint maxS = 0;
+    glGetIntegerv(GL_MAX_SAMPLES, &maxS);
+    samples = std::min(samples, (int)maxS);
+    if (samples < 2) samples = 0;
+  }
+  if (!samples && !needTex_) return;  // Baja a escala completa nunca ocurre; sin objetivos: directo a pantalla
+  auto fail = [&]() { LOGE("FBO incompleto: se renderiza a pantalla completa"); destroyTargets(); rw_ = w_; rh_ = h_; };
+  if (needTex_) {
+    glGenTextures(1, &colorTex_);
+    glBindTexture(GL_TEXTURE_2D, colorTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rw_, rh_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    texFilter(colorTex_, GL_LINEAR);
+  }
   glGenFramebuffers(1, &fbo_);
   glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
-  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex_, 0);
+  glGenRenderbuffers(1, &depthRb_);
+  glBindRenderbuffer(GL_RENDERBUFFER, depthRb_);
+  if (samples) {
+    glGenRenderbuffers(1, &msColorRb_);
+    glBindRenderbuffer(GL_RENDERBUFFER, msColorRb_);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, rw_, rh_);
+    glBindRenderbuffer(GL_RENDERBUFFER, depthRb_);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, rw_, rh_);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, msColorRb_);
+  } else {
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, rw_, rh_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex_, 0);
+  }
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthRb_);
   if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-    LOGE("FBO incompleto: se renderiza a pantalla completa");
-    destroyTargets();
-    rw_ = w_; rh_ = h_;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (samples) {  // sin MSAA en este equipo: se reintenta sin multimuestra
+      destroyTargets();
+      const int keep = 0; (void)keep;
+      rw_ = std::max(1, (int)(w_ * sc)); rh_ = std::max(1, (int)(h_ * sc));
+      if (sc >= 0.999f) { rw_ = w_; rh_ = h_; }
+      needTex_ = true;  // sin multimuestra hay que pasar por textura
+      glGenTextures(1, &colorTex_);
+      glBindTexture(GL_TEXTURE_2D, colorTex_);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rw_, rh_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+      texFilter(colorTex_, GL_LINEAR);
+      glGenFramebuffers(1, &fbo_);
+      glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+      glGenRenderbuffers(1, &depthRb_);
+      glBindRenderbuffer(GL_RENDERBUFFER, depthRb_);
+      glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, rw_, rh_);
+      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex_, 0);
+      glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthRb_);
+      if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { fail(); return; }
+      samples = 0;
+    } else { fail(); return; }
+  }
+  msaa_ = samples;
+  if (samples && needTex_) {  // destino de la resolución del multimuestra
+    glGenFramebuffers(1, &resFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, resFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex_, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { glBindFramebuffer(GL_FRAMEBUFFER, 0); fail(); return; }
+  }
+  if (bloomOf(quality_)) {
+    bw_ = std::max(1, rw_ / 4); bh_ = std::max(1, rh_ / 4);
+    for (int i = 0; i < 2; ++i) {
+      glGenTextures(1, &bloomTex_[i]);
+      glBindTexture(GL_TEXTURE_2D, bloomTex_[i]);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bw_, bh_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+      texFilter(bloomTex_[i], GL_LINEAR);
+      glGenFramebuffers(1, &bloomFbo_[i]);
+      glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[i]);
+      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, bloomTex_[i], 0);
+    }
   }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
@@ -394,8 +533,24 @@ void Renderer::resize(int w, int h) {
 }
 
 void Renderer::setQuality(Quality q) {
+  const bool shadowChange = shadowSizeOf(q) != shadowSizeOf(quality_);
   quality_ = q;
   if (inited_ && w_ > 0) createTargets();
+  if (inited_) { applyAniso(); if (shadowChange || dynShadowSizeOf(q) != dynSize_) shadowDirty_ = true; }
+}
+
+/// Filtrado anisotrópico de las texturas del mapa según la calidad (si el equipo lo ofrece: EXT_texture_filter_anisotropic).
+void Renderer::applyAniso() {
+  if (maxAniso_ <= 0) return;
+  if (maxAniso_ == 1) {  // primera vez: preguntar el máximo (si la extensión no existe se limpia el error y se queda en 0)
+    GLfloat mx = 0;
+    while (glGetError() != GL_NO_ERROR) {}
+    glGetFloatv(0x84FF /* GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT */, &mx);
+    if (glGetError() != GL_NO_ERROR || mx < 1) { maxAniso_ = 0; return; }
+    maxAniso_ = mx;
+  }
+  const float a = std::min(anisoOf(quality_), maxAniso_);
+  for (unsigned t : texIds_) { glBindTexture(GL_TEXTURE_2D, t); glTexParameterf(GL_TEXTURE_2D, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY_EXT */, a); }
 }
 
 unsigned Renderer::loadTexture(const std::string& rel, bool repeat) {
@@ -433,7 +588,7 @@ void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
     auto it = map.mats.find(gm.name);
     if (it != map.mats.end()) {
       const MapMat& m = it->second;
-      r.base = m.base; r.emit = m.emit; r.alpha = m.alpha; r.unlit = m.unlit; r.u = m.uScale; r.v = m.vScale;
+      r.base = m.base; r.emit = m.emit; r.alpha = m.alpha; r.unlit = m.unlit; r.spec = m.unlit ? 0.0f : m.spec; r.u = m.uScale; r.v = m.vScale;
       for (int k = 0; k < 3; ++k) r.pulse[k] = m.pulse[k];
       if (!m.tex.empty()) {
         auto ti = texIndex.find(m.tex);
@@ -503,6 +658,7 @@ void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
   glBindVertexArray(0);
   mapReady_ = true;
   shadowDirty_ = true;
+  applyAniso();
 }
 
 /// Mapa de sombras del sol: proyección ortográfica que encaja la caja del mapa. Se dibuja una sola vez (la dirección del sol no cambia).
@@ -510,6 +666,9 @@ void Renderer::buildShadow() {
   shadowDirty_ = false;
   if (shadowTex_) { glDeleteTextures(1, &shadowTex_); shadowTex_ = 0; }
   if (shadowFbo_) { glDeleteFramebuffers(1, &shadowFbo_); shadowFbo_ = 0; }
+  if (dynTex_) { glDeleteTextures(1, &dynTex_); dynTex_ = 0; }
+  if (dynFbo_) { glDeleteFramebuffers(1, &dynFbo_); dynFbo_ = 0; }
+  dynSize_ = 0;
   shadowSize_ = shadowSizeOf(quality_);
   if (!shadowSize_ || !mapReady_ || batches_.empty()) { shadowSize_ = 0; return; }
   const Vec3 f = normalize(look_.env.sunDir);
@@ -569,7 +728,59 @@ void Renderer::buildShadow() {
   }
   glDisable(GL_POLYGON_OFFSET_FILL);
   glEnable(GL_CULL_FACE);
+  // sombra dinámica de los soldados (solo Alta): mismo volumen, mapa propio que se repinta cada fotograma
+  if (dynShadowSizeOf(quality_) > 0) {
+    dynSize_ = dynShadowSizeOf(quality_);
+    glGenTextures(1, &dynTex_);
+    glBindTexture(GL_TEXTURE_2D, dynTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, dynSize_, dynSize_, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    glGenFramebuffers(1, &dynFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, dynFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, dynTex_, 0);
+    glDrawBuffers(1, &none);
+    glReadBuffer(GL_NONE);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glDeleteFramebuffers(1, &dynFbo_); glDeleteTextures(1, &dynTex_);
+      dynFbo_ = dynTex_ = 0; dynSize_ = 0;
+    } else {
+      glClear(GL_DEPTH_BUFFER_BIT);
+    }
+  }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+/// Pinta en el mapa de sombras dinámico los modelos del fotograma anterior (un fotograma de retraso: imperceptible, y sin tocar el juego).
+void Renderer::renderDynShadows() {
+  if (!dynFbo_ || !dynSize_) { casters_.clear(); castersPrev_.clear(); return; }
+  castersPrev_.swap(casters_);
+  casters_.clear();
+  glBindFramebuffer(GL_FRAMEBUFFER, dynFbo_);
+  glViewport(0, 0, dynSize_, dynSize_);
+  glDisable(GL_BLEND);
+  glEnable(GL_DEPTH_TEST);
+  glDepthMask(GL_TRUE);
+  glDisable(GL_CULL_FACE);
+  glEnable(GL_POLYGON_OFFSET_FILL);
+  glPolygonOffset(2.0f, 4.0f);
+  glClear(GL_DEPTH_BUFFER_BIT);
+  glUseProgram(progModShadow_);
+  glUniformMatrix4fv(uSdbVP_, 1, GL_FALSE, shadowVP_.m);
+  for (const DynCaster& c : castersPrev_) {
+    if (c.id < 0 || c.id >= (int)models_.size() || !models_[(size_t)c.id].count) continue;
+    glUniformMatrix4fv(uSdbBones_, c.n, GL_FALSE, c.bones[0].m);
+    glBindVertexArray(models_[(size_t)c.id].vao);
+    glDrawElements(GL_TRIANGLES, models_[(size_t)c.id].count, GL_UNSIGNED_INT, nullptr);
+  }
+  glBindVertexArray(0);
+  glDisable(GL_POLYGON_OFFSET_FILL);
+  glEnable(GL_CULL_FACE);
 }
 
 void Renderer::drawBatches(bool blendPass) {
@@ -584,6 +795,7 @@ void Renderer::drawBatches(bool blendPass) {
     glUniform3f(uBase_, m.base.x, m.base.y, m.base.z);
     glUniform3f(uEmit_, em.x, em.y, em.z);
     glUniform1f(uAlpha_, m.alpha);
+    glUniform1f(uSpec_, m.spec);
     if (m.tex != lastTex) {
       glBindTexture(GL_TEXTURE_2D, m.tex >= 0 ? texIds_[(size_t)m.tex] : whiteTex_);
       glUniform2f(uUVs_, m.tex >= 0 ? m.u : 1.0f, m.tex >= 0 ? m.v : 1.0f);
@@ -625,6 +837,7 @@ void Renderer::beginFrame(const CameraView& cam) {
     camU_ = cross(camR_, f);
   }
   if (shadowDirty_) buildShadow();
+  renderDynShadows();
   const MapEnv& env = look_.env;
   glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
   glViewport(0, 0, rw_, rh_);
@@ -653,6 +866,11 @@ void Renderer::beginFrame(const CameraView& cam) {
   glUniform1f(uFogDen_, env.density);
   glUniform1i(uTex_, 0);
   glUniform1i(uShTex_, 1);
+  glUniform1i(uDyTex_, 2);
+  glUniform1f(uDynOn_, dynFbo_ ? 1.0f : 0.0f);
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, dynFbo_ ? dynTex_ : (shadowSize_ ? shadowTex_ : whiteTex_));
+  glActiveTexture(GL_TEXTURE0);
   glUniform2f(uShOn_, shadowSize_ ? (quality_ == Quality::Alta ? 2.0f : 1.0f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
@@ -808,6 +1026,12 @@ void Renderer::setObjUniforms(const Mat4& vp, float fogDen, bool shadows) {
   glUniformMatrix4fv(uoVP_, 1, GL_FALSE, vp.m);
   glUniformMatrix4fv(uoShVP_, 1, GL_FALSE, shadowVP_.m);
   glUniform1i(uoShTex_, 1);
+  glUniform1i(uoDyTex_, 2);
+  glUniform1f(uoDynOn_, shadows && dynFbo_ ? 1.0f : 0.0f);
+  glUniform1f(uoSpec_, 0.0f);
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, dynFbo_ ? dynTex_ : (shadowSize_ ? shadowTex_ : whiteTex_));
+  glActiveTexture(GL_TEXTURE0);
   glUniform2f(uoShOn_, shadows && shadowSize_ ? (quality_ == Quality::Alta ? 2.0f : 1.0f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
@@ -930,6 +1154,12 @@ void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* 
   glUniformMatrix4fv(umVP_, 1, GL_FALSE, curVP_.m);
   glUniformMatrix4fv(umShVP_, 1, GL_FALSE, shadowVP_.m);
   glUniform1i(umShTex_, 1);
+  glUniform1i(umDyTex_, 2);
+  glUniform1f(umDynOn_, 0.0f);  // los modelos solo reciben la sombra estática (la propia daría acné)
+  glUniform1f(umSpec_, modelSpec_);
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
+  glActiveTexture(GL_TEXTURE0);
   glUniform2f(umShOn_, curShadows_ && shadowSize_ ? (quality_ == Quality::Alta ? 2.0f : 1.0f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
@@ -952,6 +1182,12 @@ void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* 
   glBindVertexArray(m.vao);
   glDrawElements(GL_TRIANGLES, m.count, GL_UNSIGNED_INT, nullptr);
   glBindVertexArray(0);
+  if (dynFbo_ && curShadows_ && casters_.size() < 24 && tintAmt < 1.0f) {  // proyecta sombra al fotograma siguiente
+    casters_.emplace_back();
+    DynCaster& c = casters_.back();
+    c.id = id; c.n = nBones < 16 ? nBones : 16;
+    for (int i = 0; i < c.n; ++i) c.bones[i] = bones[i];
+  }
 }
 
 bool Renderer::project(const Vec3& p, float& sx, float& sy) const {
@@ -964,18 +1200,59 @@ bool Renderer::project(const Vec3& p, float& sx, float& sy) const {
   return true;
 }
 
+/// Resplandor: brillo a 1/4, dos pasadas de desenfoque separable (H y V) por iteración. El resultado queda en bloomTex_[0].
+void Renderer::bloomPass() {
+  glViewport(0, 0, bw_, bh_);
+  glUseProgram(progBloom_);
+  glUniform1i(uBloomTex_, 0);
+  glActiveTexture(GL_TEXTURE0);
+  glBindVertexArray(blitVao_);
+  glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[0]);
+  glBindTexture(GL_TEXTURE_2D, colorTex_);
+  glUniform1f(uBloomMode_, 0.0f); glUniform2f(uBloomDir_, 0, 0);
+  glDrawArrays(GL_TRIANGLES, 0, 3);
+  glUniform1f(uBloomMode_, 1.0f);
+  for (int it = 0; it < 2; ++it) {
+    glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[1]);
+    glBindTexture(GL_TEXTURE_2D, bloomTex_[0]);
+    glUniform2f(uBloomDir_, 1.0f / (float)bw_, 0);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[0]);
+    glBindTexture(GL_TEXTURE_2D, bloomTex_[1]);
+    glUniform2f(uBloomDir_, 0, 1.0f / (float)bh_);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+  }
+}
+
 void Renderer::endFrame() {
-  glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  glViewport(0, 0, w_, h_);
   glDisable(GL_DEPTH_TEST);
   glDisable(GL_CULL_FACE);
-  if (fbo_) {  // copia el FBO reducido a pantalla con filtrado lineal
+  glDisable(GL_BLEND);
+  if (fbo_) {
+    if (msaa_) {  // resuelve el multimuestra: a la textura (escala < 1 o resplandor) o directo a pantalla
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_);
+      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, needTex_ ? resFbo_ : 0);
+      glBlitFramebuffer(0, 0, rw_, rh_, 0, 0, rw_, rh_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+      glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    }
+    if (needTex_ && bloomFbo_[0]) bloomPass();
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glViewport(0, 0, w_, h_);
+  if (fbo_ && needTex_) {  // copia la textura a pantalla (filtrado lineal) y suma el resplandor
     glUseProgram(progBlit_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, colorTex_);
     glUniform1i(uBlitTex_, 0);
     glBindVertexArray(blitVao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (bloomFbo_[0]) {
+      glEnable(GL_BLEND);
+      glBlendFunc(GL_ONE, GL_ONE);
+      glBindTexture(GL_TEXTURE_2D, bloomTex_[0]);
+      glDrawArrays(GL_TRIANGLES, 0, 3);
+      glDisable(GL_BLEND);
+    }
   }
   if (hudCount_) {
     glEnable(GL_BLEND);
@@ -1026,6 +1303,11 @@ void Renderer::destroy() {
   if (shadowFbo_) glDeleteFramebuffers(1, &shadowFbo_);
   if (progSky_) glDeleteProgram(progSky_);
   if (progShadow_) glDeleteProgram(progShadow_);
+  if (progBloom_) glDeleteProgram(progBloom_);
+  if (progModShadow_) glDeleteProgram(progModShadow_);
+  if (dynTex_) glDeleteTextures(1, &dynTex_);
+  if (dynFbo_) glDeleteFramebuffers(1, &dynFbo_);
+  progBloom_ = progModShadow_ = dynTex_ = dynFbo_ = 0; dynSize_ = 0;
   skyTex_ = whiteTex_ = shadowTex_ = shadowFbo_ = progSky_ = progShadow_ = 0;
   if (progObj_) glDeleteProgram(progObj_);
   if (progFx_) glDeleteProgram(progFx_);

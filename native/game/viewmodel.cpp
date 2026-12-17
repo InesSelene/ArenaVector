@@ -209,7 +209,9 @@ void drawWeaponGlb(Renderer& r, const WeaponModel& w, const Mat4& base, const Ve
   for (int i = 0; i < 8; ++i) pal[i] = w.pal[i];
   if (w.teamSlot >= 0) { pal[w.teamSlot].r = team.x; pal[w.teamSlot].g = team.y; pal[w.teamSlot].b = team.z; }
   if (emitBoost > 0) pal[0].emit = std::fmax(pal[0].emit, 0.0f);
+  r.setModelSpec(0.55f);  // armas: metal con brillo
   r.drawModel(w.gpu, bones, 4, pal, 8, tint, tintAmt);
+  r.setModelSpec(0.3f);
 }
 
 static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p) {

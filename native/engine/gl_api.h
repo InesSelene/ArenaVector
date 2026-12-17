@@ -24,7 +24,8 @@ namespace av { inline bool glLoadFunctions(void* (*)(const char*)) { return true
   X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus) X(PFNGLDELETEFRAMEBUFFERSPROC, glDeleteFramebuffers)           \
   X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers) X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer)                           \
   X(PFNGLRENDERBUFFERSTORAGEPROC, glRenderbufferStorage) X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer)       \
-  X(PFNGLDELETERENDERBUFFERSPROC, glDeleteRenderbuffers) X(PFNGLGENERATEMIPMAPPROC, glGenerateMipmap) X(PFNGLDRAWBUFFERSPROC, glDrawBuffers)
+  X(PFNGLDELETERENDERBUFFERSPROC, glDeleteRenderbuffers) X(PFNGLGENERATEMIPMAPPROC, glGenerateMipmap) X(PFNGLDRAWBUFFERSPROC, glDrawBuffers) \
+  X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample) X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer)
 
 // Punteros de función globales (mismo nombre que la API, sin prefijo).
 #define X(T, N) extern T N;

@@ -49,6 +49,16 @@ class Renderer {
   /// Sombras: Baja = apagadas, Media 1024, Alta 2048 (mapa estático, se dibuja una vez por cambio de calidad).
   static int shadowSizeOf(Quality q) { return q == Quality::Baja ? 0 : (q == Quality::Media ? 1024 : 2048); }
   float timeSeconds = 0;  // reloj para el pulso de la lava
+  /// Brillo especular de los modelos (soldados 0.3, armas 0.55): como el `specularColor` de los StandardMaterial de la web.
+  void setModelSpec(float s) { modelSpec_ = s; }
+  /// Muestras de MSAA por calidad: Baja 0 (sin suavizado), Media y Alta 4 (si el equipo lo permite).
+  static int msaaOf(Quality q) { return q == Quality::Baja ? 0 : 4; }
+  /// Anisotropía de texturas por calidad: Baja 1 (trilineal), Media 4, Alta 8.
+  static float anisoOf(Quality q) { return q == Quality::Baja ? 1.0f : (q == Quality::Media ? 4.0f : 8.0f); }
+  /// Resplandor de emisivos (solo Alta).
+  static bool bloomOf(Quality q) { return q == Quality::Alta; }
+  /// Alta: los soldados proyectan sombra dinámica sobre el mapa (mapa de profundidad 1024 con los modelos del fotograma anterior).
+  static int dynShadowSizeOf(Quality q) { return q == Quality::Alta ? 1024 : 0; }
 
   void beginFrame(const CameraView& cam);  // dibuja el mapa en el FBO de escala (o directo) y lo copia a pantalla
 
@@ -102,7 +112,7 @@ class Renderer {
   bool mapVisible_ = true;
   struct Batch { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool idx32 = false; int material = 0; };
   /// Material listo para dibujar (tabla `mats` del JSON o, si falta, el del .glb).
-  struct RMat { Vec3 base, emit; float alpha = 1, u = 1, v = 1; bool unlit = false, blend = false, doubleSided = false; int tex = -1; float pulse[3] = {0, 0, 0}; };
+  struct RMat { Vec3 base, emit; float alpha = 1, u = 1, v = 1; bool unlit = false, blend = false, doubleSided = false; int tex = -1; float spec = 0; float pulse[3] = {0, 0, 0}; };
   unsigned loadTexture(const std::string& rel, bool repeat);
   void buildShadow();
   void drawSky(const CameraView& cam, float aspect);
@@ -112,13 +122,26 @@ class Renderer {
   void setObjUniforms(const Mat4& vp, float fogDen, bool shadows);
   void drawDyn(const Mat4& vp, float fogDen, bool shadows);
   void pushHud(const float* v, int n);
+  void applyAniso();
+  void renderDynShadows();
+  void bloomPass();
 
   Quality quality_ = Quality::Alta;
   int w_ = 0, h_ = 0, rw_ = 0, rh_ = 0;
   unsigned progScene_ = 0, progHud_ = 0, progBlit_ = 0, progObj_ = 0, progFx_ = 0;
   struct GpuModel { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool owner = false, used = false; };
   std::vector<GpuModel> models_;
-  unsigned progMod_ = 0;
+  unsigned progMod_ = 0, progBloom_ = 0, progModShadow_ = 0;
+  float modelSpec_ = 0.3f;
+  int msaa_ = 0;                      // muestras reales del búfer multimuestra (0 = sin MSAA)
+  bool needTex_ = false;              // hay textura de resolución (escala < 1 o resplandor)
+  unsigned resFbo_ = 0, msColorRb_ = 0, bloomTex_[2] = {0, 0}, bloomFbo_[2] = {0, 0};
+  int bw_ = 0, bh_ = 0;
+  unsigned dynTex_ = 0, dynFbo_ = 0;
+  int dynSize_ = 0, uBloomTex_ = -1, uBloomDir_ = -1, uBloomMode_ = -1, umSpec_ = -1, uSpec_ = -1, uoSpec_ = -1, uoDyTex_ = -1, uoDynOn_ = -1, uDyTex_ = -1, uDynOn_ = -1, umDyTex_ = -1, umDynOn_ = -1, uSdbVP_ = -1, uSdbBones_ = -1;
+  float maxAniso_ = 1;
+  struct DynCaster { int id; int n; Mat4 bones[16]; };
+  std::vector<DynCaster> casters_, castersPrev_;
   int umVP_ = -1, umShVP_ = -1, umShOn_ = -1, umShTex_ = -1, umEye_ = -1, umHemiS_ = -1, umHemiG_ = -1, umSunDir_ = -1, umSunCol_ = -1, umFogCol_ = -1, umFogDen_ = -1, umBones_ = -1, umPal_ = -1, umTint_ = -1;
   Mat4 curVP_{};
   float curFog_ = 0;
