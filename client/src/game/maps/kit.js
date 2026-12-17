@@ -63,7 +63,7 @@ export function rampBody(scene, slab, cx, cz, len, rise, wid, axis) {
   const face = (...pts) => { for (const f of [0, 1]) { const i = pos.length / 3, o = f ? [...pts].reverse() : pts; o.forEach((q) => pos.push(...q)); for (let k = 1; k < o.length - 1; k++) idx.push(i, i + k, i + k + 1); } };
   for (const v of [-hw, hw]) face(P(-hl, 0, v), P(hl, 0, v), P(hl, top, v));
   face(P(hl, 0, -hw), P(hl, 0, hw), P(hl, top, hw), P(hl, top, -hw));
-  const m = new B.Mesh('lv', scene), vd = new B.VertexData(), nrm = [];
+  const m = new B.Mesh('rampbody', scene), vd = new B.VertexData(), nrm = [];
   vd.positions = pos; vd.indices = idx; B.VertexData.ComputeNormals(pos, idx, nrm); vd.normals = nrm;
   vd.uvs = Array.from({ length: pos.length / 3 }, (_, i) => [pos[i * 3] / 4 + pos[i * 3 + 2] / 4, pos[i * 3 + 1] / 4]).flat();
   vd.applyToMesh(m); return m;
