@@ -47,9 +47,11 @@ add_library(arena_core STATIC
   engine/model.cpp
   engine/data.cpp
   engine/weapon.cpp
+  engine/audio.cpp
   engine/collision.cpp
   engine/controller.cpp)
 target_include_directories(arena_core PUBLIC engine ${cgltf_SOURCE_DIR})
+target_include_directories(arena_core SYSTEM PRIVATE third_party/minimp3)  # minimp3 (CC0): decodificador de MP3 de una cabecera
 target_link_libraries(arena_core PUBLIC nlohmann_json::nlohmann_json)
 
 # --- Red Wi-Fi (sockets POSIX, protocolo de plugins/lan): sin OpenGL ni SDL ---
@@ -72,23 +74,23 @@ if(ANDROID)
 endif()
 
 # --- Juego (independiente de la plataforma) ---
-add_library(arena_game STATIC game/game.cpp game/game_bots.cpp game/game_grenade.cpp game/soldier_rig.cpp game/settings.cpp game/menu.cpp game/menu_custom.cpp game/game_net.cpp game/menu_net.cpp game/attachments.cpp game/loadout.cpp game/nav.cpp game/viewmodel.cpp game/fx.cpp game/hud.cpp game/touch_layout.cpp game/ambience.cpp game/weather.cpp)
+add_library(arena_game STATIC game/game.cpp game/game_bots.cpp game/game_grenade.cpp game/game_sound.cpp game/soldier_rig.cpp game/settings.cpp game/menu.cpp game/menu_custom.cpp game/game_net.cpp game/menu_net.cpp game/attachments.cpp game/loadout.cpp game/nav.cpp game/viewmodel.cpp game/fx.cpp game/hud.cpp game/touch_layout.cpp game/ambience.cpp game/weather.cpp)
 target_include_directories(arena_game PUBLIC game)
 target_include_directories(arena_game SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_link_libraries(arena_game PUBLIC arena_render arena_net)
 
 if(ANDROID)
   # NativeActivity: libarenavector.so (lib_name del manifiesto)
-  add_library(arenavector SHARED platform/android/main.cpp)
+  add_library(arenavector SHARED platform/android/main.cpp platform/android/audio_device.cpp)
   target_include_directories(arenavector PRIVATE ${ANDROID_NDK}/sources/android/native_app_glue)
   # android_native_app_glue se compila dentro de la biblioteca
   target_sources(arenavector PRIVATE ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
-  target_link_libraries(arenavector PRIVATE arena_game android log)
+  target_link_libraries(arenavector PRIVATE arena_game android log OpenSLES)
   # Asegura que ANativeActivity_onCreate (android_native_app_glue.c) llegue a la biblioteca final
   set_target_properties(arenavector PROPERTIES LINK_FLAGS "-u ANativeActivity_onCreate")
 else()
   find_package(SDL2 REQUIRED)
-  add_executable(arena_pc platform/pc/main.cpp)
+  add_executable(arena_pc platform/pc/main.cpp platform/pc/audio_device.cpp)
   target_include_directories(arena_pc PRIVATE ${stb_SOURCE_DIR})
   target_compile_definitions(arena_pc PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
   target_link_libraries(arena_pc PRIVATE arena_game SDL2::SDL2)
@@ -114,6 +116,10 @@ else()
     target_compile_definitions(arena_custom_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
     target_link_libraries(arena_custom_tests PRIVATE arena_game)
     add_test(NAME personalizacion_armero COMMAND arena_custom_tests)
+    add_executable(arena_audio_tests tests/test_audio.cpp)
+    target_compile_definitions(arena_audio_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
+    target_link_libraries(arena_audio_tests PRIVATE arena_game)
+    add_test(NAME audio COMMAND arena_audio_tests)
     add_executable(arena_net_tests tests/test_net.cpp)
     target_compile_definitions(arena_net_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
     target_link_libraries(arena_net_tests PRIVATE arena_game)

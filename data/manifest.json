@@ -19,7 +19,7 @@
   },
   {
    "path": "maps/foundry_sky.png",
-   "bytes": 159796
+   "bytes": 168180
   },
   {
    "path": "maps/foundry.glb",
@@ -31,7 +31,7 @@
   },
   {
    "path": "maps/garden_sky.png",
-   "bytes": 187285
+   "bytes": 182698
   },
   {
    "path": "maps/garden.glb",
@@ -43,7 +43,7 @@
   },
   {
    "path": "maps/glacier_sky.png",
-   "bytes": 190608
+   "bytes": 190088
   },
   {
    "path": "maps/glacier.glb",
@@ -55,7 +55,7 @@
   },
   {
    "path": "maps/kepler_sky.png",
-   "bytes": 112449
+   "bytes": 112861
   },
   {
    "path": "maps/kepler.glb",
@@ -66,8 +66,92 @@
    "bytes": 10550
   },
   {
+   "path": "sfx/arc.mp3",
+   "bytes": 3387
+  },
+  {
+   "path": "sfx/boom.mp3",
+   "bytes": 21359
+  },
+  {
+   "path": "sfx/bounce.mp3",
+   "bytes": 3805
+  },
+  {
+   "path": "sfx/carbine.mp3",
+   "bytes": 6940
+  },
+  {
+   "path": "sfx/charge.mp3",
+   "bytes": 4432
+  },
+  {
+   "path": "sfx/CREDITOS.md",
+   "bytes": 400
+  },
+  {
+   "path": "sfx/empty.mp3",
+   "bytes": 2551
+  },
+  {
+   "path": "sfx/launcher.mp3",
+   "bytes": 11746
+  },
+  {
+   "path": "sfx/mag_in.mp3",
+   "bytes": 5268
+  },
+  {
+   "path": "sfx/mag_out.mp3",
+   "bytes": 5268
+  },
+  {
+   "path": "sfx/pin.mp3",
+   "bytes": 6940
+  },
+  {
+   "path": "sfx/pistol.mp3",
+   "bytes": 8612
+  },
+  {
+   "path": "sfx/pump.mp3",
+   "bytes": 6940
+  },
+  {
+   "path": "sfx/rack.mp3",
+   "bytes": 6104
+  },
+  {
+   "path": "sfx/rail.mp3",
+   "bytes": 11746
+  },
+  {
+   "path": "sfx/rifle.mp3",
+   "bytes": 5268
+  },
+  {
+   "path": "sfx/shell.mp3",
+   "bytes": 3805
+  },
+  {
+   "path": "sfx/shotgun.mp3",
+   "bytes": 9448
+  },
+  {
+   "path": "sfx/smg.mp3",
+   "bytes": 3805
+  },
+  {
+   "path": "sfx/suppressed.mp3",
+   "bytes": 5268
+  },
+  {
+   "path": "sfx/vent.mp3",
+   "bytes": 10075
+  },
+  {
    "path": "soldier.glb",
-   "bytes": 556144
+   "bytes": 557576
   },
   {
    "path": "textures/armor.png",
@@ -98,12 +182,24 @@
    "bytes": 20654
   },
   {
+   "path": "ui/emblems.json",
+   "bytes": 1472
+  },
+  {
+   "path": "ui/emblems.png",
+   "bytes": 26060
+  },
+  {
    "path": "ui/icons.json",
-   "bytes": 1633
+   "bytes": 3652
   },
   {
    "path": "ui/icons.png",
-   "bytes": 23774
+   "bytes": 66931
+  },
+  {
+   "path": "ui/workshop.glb",
+   "bytes": 498088
   },
   {
    "path": "weapons.json",
@@ -114,16 +210,124 @@
    "bytes": 292808
   },
   {
+   "path": "weapons/arc/att_grip_vert.glb",
+   "bytes": 17228
+  },
+  {
+   "path": "weapons/arc/att_stock_light.glb",
+   "bytes": 9284
+  },
+  {
+   "path": "weapons/attachments.json",
+   "bytes": 25213
+  },
+  {
    "path": "weapons/carbine.glb",
    "bytes": 397728
+  },
+  {
+   "path": "weapons/carbine/att_barrel_long.glb",
+   "bytes": 28748
+  },
+  {
+   "path": "weapons/carbine/att_barrel_short.glb",
+   "bytes": 28748
+  },
+  {
+   "path": "weapons/carbine/att_grip_angled.glb",
+   "bytes": 11068
+  },
+  {
+   "path": "weapons/carbine/att_grip_vert.glb",
+   "bytes": 17232
+  },
+  {
+   "path": "weapons/carbine/att_mag_ext.glb",
+   "bytes": 36084
+  },
+  {
+   "path": "weapons/carbine/att_mag_fast.glb",
+   "bytes": 53520
+  },
+  {
+   "path": "weapons/carbine/att_muzzle_brake.glb",
+   "bytes": 24740
+  },
+  {
+   "path": "weapons/carbine/att_muzzle_comp.glb",
+   "bytes": 14344
+  },
+  {
+   "path": "weapons/carbine/att_muzzle_supp.glb",
+   "bytes": 49880
+  },
+  {
+   "path": "weapons/carbine/att_optic_holo.glb",
+   "bytes": 95640
+  },
+  {
+   "path": "weapons/carbine/att_optic_iron.glb",
+   "bytes": 38320
+  },
+  {
+   "path": "weapons/carbine/att_optic_red.glb",
+   "bytes": 101900
+  },
+  {
+   "path": "weapons/carbine/att_optic_scope4.glb",
+   "bytes": 392564
+  },
+  {
+   "path": "weapons/carbine/att_stock_heavy.glb",
+   "bytes": 16444
+  },
+  {
+   "path": "weapons/carbine/att_stock_light.glb",
+   "bytes": 10612
   },
   {
    "path": "weapons/launcher.glb",
    "bytes": 207004
   },
   {
+   "path": "weapons/launcher/att_grip_vert.glb",
+   "bytes": 17232
+  },
+  {
+   "path": "weapons/launcher/att_optic_red.glb",
+   "bytes": 46424
+  },
+  {
    "path": "weapons/pistol.glb",
    "bytes": 97168
+  },
+  {
+   "path": "weapons/pistol/att_barrel_long.glb",
+   "bytes": 30352
+  },
+  {
+   "path": "weapons/pistol/att_mag_ext.glb",
+   "bytes": 36096
+  },
+  {
+   "path": "weapons/pistol/att_mag_fast.glb",
+   "bytes": 29152
+  },
+  {
+   "path": "weapons/pistol/att_muzzle_comp.glb",
+   "bytes": 14344
+  },
+  {
+   "path": "weapons/pistol/att_muzzle_supp.glb",
+   "bytes": 49884
+  },
+  {
+   "path": "weapons/pistol/att_optic_red.glb",
+   "bytes": 107736
+  },
+  {
+   "path": "weapons/pistol/att_pair_optic_red__barrel_long.glb",
+   "bytes": 117484
   },
   {
    "path": "weapons/rail.glb",
@@ -134,12 +338,160 @@
    "bytes": 217488
   },
   {
+   "path": "weapons/rifle/att_barrel_long.glb",
+   "bytes": 42020
+  },
+  {
+   "path": "weapons/rifle/att_barrel_short.glb",
+   "bytes": 42024
+  },
+  {
+   "path": "weapons/rifle/att_grip_angled.glb",
+   "bytes": 11036
+  },
+  {
+   "path": "weapons/rifle/att_grip_vert.glb",
+   "bytes": 17232
+  },
+  {
+   "path": "weapons/rifle/att_mag_ext.glb",
+   "bytes": 36084
+  },
+  {
+   "path": "weapons/rifle/att_mag_fast.glb",
+   "bytes": 53508
+  },
+  {
+   "path": "weapons/rifle/att_muzzle_brake.glb",
+   "bytes": 24736
+  },
+  {
+   "path": "weapons/rifle/att_muzzle_comp.glb",
+   "bytes": 14336
+  },
+  {
+   "path": "weapons/rifle/att_muzzle_supp.glb",
+   "bytes": 49880
+  },
+  {
+   "path": "weapons/rifle/att_optic_acog.glb",
+   "bytes": 291912
+  },
+  {
+   "path": "weapons/rifle/att_optic_iron.glb",
+   "bytes": 38316
+  },
+  {
+   "path": "weapons/rifle/att_optic_red.glb",
+   "bytes": 93164
+  },
+  {
+   "path": "weapons/rifle/att_optic_scope4.glb",
+   "bytes": 383828
+  },
+  {
+   "path": "weapons/rifle/att_stock_heavy.glb",
+   "bytes": 16448
+  },
+  {
+   "path": "weapons/rifle/att_stock_light.glb",
+   "bytes": 10632
+  },
+  {
    "path": "weapons/shotgun.glb",
    "bytes": 145624
   },
   {
+   "path": "weapons/shotgun/att_barrel_long.glb",
+   "bytes": 45980
+  },
+  {
+   "path": "weapons/shotgun/att_barrel_short.glb",
+   "bytes": 45980
+  },
+  {
+   "path": "weapons/shotgun/att_grip_vert.glb",
+   "bytes": 17232
+  },
+  {
+   "path": "weapons/shotgun/att_muzzle_comp.glb",
+   "bytes": 14336
+  },
+  {
+   "path": "weapons/shotgun/att_muzzle_supp.glb",
+   "bytes": 49884
+  },
+  {
+   "path": "weapons/shotgun/att_optic_red.glb",
+   "bytes": 109760
+  },
+  {
+   "path": "weapons/shotgun/att_pair_optic_red__barrel_long.glb",
+   "bytes": 135148
+  },
+  {
+   "path": "weapons/shotgun/att_pair_optic_red__barrel_short.glb",
+   "bytes": 135152
+  },
+  {
+   "path": "weapons/shotgun/att_stock_heavy.glb",
+   "bytes": 16444
+  },
+  {
+   "path": "weapons/shotgun/att_stock_light.glb",
+   "bytes": 10620
+  },
+  {
    "path": "weapons/smg.glb",
    "bytes": 193544
+  },
+  {
+   "path": "weapons/smg/att_barrel_long.glb",
+   "bytes": 32268
+  },
+  {
+   "path": "weapons/smg/att_barrel_short.glb",
+   "bytes": 32276
+  },
+  {
+   "path": "weapons/smg/att_grip_angled.glb",
+   "bytes": 11068
+  },
+  {
+   "path": "weapons/smg/att_grip_vert.glb",
+   "bytes": 17228
+  },
+  {
+   "path": "weapons/smg/att_mag_ext.glb",
+   "bytes": 31036
+  },
+  {
+   "path": "weapons/smg/att_mag_fast.glb",
+   "bytes": 39216
+  },
+  {
+   "path": "weapons/smg/att_muzzle_brake.glb",
+   "bytes": 24732
+  },
+  {
+   "path": "weapons/smg/att_muzzle_comp.glb",
+   "bytes": 14340
+  },
+  {
+   "path": "weapons/smg/att_muzzle_supp.glb",
+   "bytes": 49880
+  },
+  {
+   "path": "weapons/smg/att_optic_acog.glb",
+   "bytes": 291920
+  },
+  {
+   "path": "weapons/smg/att_optic_iron.glb",
+   "bytes": 38316
+  },
+  {
+   "path": "weapons/smg/att_optic_red.glb",
+   "bytes": 93156
   }
  ]
 }

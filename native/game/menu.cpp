@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "audio.h"
 #include "game.h"
 #include "hud.h"
 #include "ui.h"
@@ -15,7 +16,7 @@ namespace {
 enum Id {
   Play = 1, PickMap, OpenSettings, Back,
   MapBase = 10, MapRandom = 14,
-  QLow = 20, QMid, QHigh, SensDown = 30, SensUp, Fps30 = 40, Fps60, FpsMax,
+  QLow = 20, QMid, QHigh, SensDown = 30, SensUp, VolDown, VolUp, Fps30 = 40, Fps60, FpsMax,
   Resume = 50, ToMenu, Again,
   OpenCustom = 60, OpenArmory, OpenMulti
 };
@@ -39,6 +40,7 @@ void Game::initSettings(const std::string& prefFile, const Settings& defaults) {
 
 void Game::applySettings(bool save) {
   clampSettings(set_);
+  audio().setVolume((float)set_.vol / 100.0f);
   renderer_.setQuality(set_.quality == 0 ? Quality::Baja : (set_.quality == 1 ? Quality::Media : Quality::Alta));
   if (save && !prefFile_.empty()) saveSettings(prefFile_, set_);
 }
@@ -147,14 +149,15 @@ void Game::layoutUi() {
       row(5, "VOLVER", Back);
       break;
     case Screen::Settings: {
-      row(0, "CALIDAD", 0); row(1, "SENSIBILIDAD", 0); row(2, "LÍMITE DE FPS", 0); row(3, "VOLVER", Back);
-      ui_[0].kind = ui_[1].kind = ui_[2].kind = KText; ui_[0].sub = ui_[1].sub = ui_[2].sub = "l";
+      row(0, "CALIDAD", 0); row(1, "SENSIBILIDAD", 0); row(2, "VOLUMEN", 0); row(3, "LÍMITE DE FPS", 0); row(4, "VOLVER", Back);
+      ui_[0].kind = ui_[1].kind = ui_[2].kind = ui_[3].kind = KText; ui_[0].sub = ui_[1].sub = ui_[2].sub = ui_[3].sub = "l";
       const float cw = 118 * k, ch = 50 * k, g = 8 * k, x0 = rx + rw - 3 * cw - 2 * g - 12 * k;
-      for (int r = 0; r < 3; ++r) {
+      for (int r = 0; r < 4; ++r) {
         const float cy = ry + (float)r * rp + rh * 0.5f;
         static char sv[16];
         if (r == 0) { box(x0 + cw * 0.5f, cy, cw, ch, "BAJA", QLow, set_.quality == 0, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, "MEDIA", QMid, set_.quality == 1, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "ALTA", QHigh, set_.quality == 2, KChip); }
         else if (r == 1) { std::snprintf(sv, sizeof sv, "%.1f", (double)set_.sens); box(x0 + cw * 0.5f, cy, cw, ch, "−", SensDown, false, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "+", SensUp, false, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, sv, 0, false, KText); }
+        else if (r == 2) { std::snprintf(sv, sizeof sv, "%d", set_.vol); box(x0 + cw * 0.5f, cy, cw, ch, "−", VolDown, false, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "+", VolUp, false, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, sv, 0, false, KText); }
         else { box(x0 + cw * 0.5f, cy, cw, ch, "30", Fps30, set_.fpsCap == 30, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, "60", Fps60, set_.fpsCap == 60, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "MAX", FpsMax, set_.fpsCap == 0, KChip); }
       }
       break;
@@ -183,6 +186,8 @@ void Game::uiAction(int id) {
     case QLow: case QMid: case QHigh: set_.quality = id - QLow; applySettings(true); break;
     case SensDown: set_.sens = std::max(0.4f, std::round((set_.sens - 0.1f) * 10.0f) / 10.0f); applySettings(true); break;
     case SensUp: set_.sens = std::min(2.5f, std::round((set_.sens + 0.1f) * 10.0f) / 10.0f); applySettings(true); break;
+    case VolDown: set_.vol = std::max(0, (set_.vol - 1) / 10 * 10); applySettings(true); break;
+    case VolUp: set_.vol = std::min(100, set_.vol / 10 * 10 + 10); applySettings(true); break;
     case Fps30: set_.fpsCap = 30; applySettings(true); break;
     case Fps60: set_.fpsCap = 60; applySettings(true); break;
     case FpsMax: set_.fpsCap = 0; applySettings(true); break;
@@ -219,6 +224,12 @@ void paintBtn(const Game::UiBtn& b, float k, float s, float an, float flash) {
       const float f = b.kind == Game::KChip ? 0.75f : 1.0f;
       fill(box(b.x, b.y, b.w, b.h), alpha(col::white, b.sel ? 0.2f : 0.06f));
       stroke(box(b.x, b.y, b.w, b.h), std::max(1.0f, 1.3f * k), b.sel ? alpha(col::ink, 0.8f) : alpha(col::line, 0.9f));
+      if (b.icon[0] == 'e' && b.icon[1] == 'm') {  // casilla de emblema (Personalizar): dibujo en el color del emblema y el nombre debajo
+        const Vec3 ec = rgbOf(b.rgb);
+        iconCentered(b.icon, b.x + b.w * 0.5f, b.y + b.h * 0.42f, 44 * k, Color{ec.x, ec.y, ec.z, 1});
+        textIn(b.sel ? Semi : Reg, 13 * k, b.x + 2 * k, b.w - 4 * k, b.y + b.h - 13 * k, b.label, b.sel ? col::ink : alpha(col::dim, 0.95f), Center, 1.2f * k, true);
+        break;
+      }
       textIn(b.sel ? Semi : Reg, 22 * k * f, b.x + 6 * k, b.w - 12 * k, b.y + b.h * 0.5f, b.label, b.sel ? col::ink : alpha(col::dim, 0.95f), Center, 3.2f * k * f, true);
       break;
     }
@@ -342,10 +353,15 @@ void Game::drawUi() {
     const float px = W - 523 * k - 22 * k, py = 15 * k, pw = 511 * k, ph = 85 * k;
     ui::fill(ui::box(px, py, pw, ph), ui::col::steelTop, ui::col::steelBot);
     ui::stroke(ui::box(px, py, pw, ph), std::max(1.0f, 1.3f * k), ui::col::line);
-    ui::fill(ui::box(px + 12 * k, py + 12 * k, 62 * k, 62 * k), ui::hex(0x2a5db0));
-    ui::stroke(ui::box(px + 12 * k, py + 12 * k, 62 * k, 62 * k), 2 * k, ui::hex(0x5a8ad8));
-    ui::ring(px + 43 * k, py + 43 * k, 14 * k, 19 * k, ui::col::neon, ui::col::neon);
-    ui::disc(px + 43 * k, py + 43 * k, 8 * k, ui::col::neon, ui::col::neon);
+    {  // emblema del jugador (menu.js drawCard): fondo del color 1, recuadro oscuro al 45 % y el emblema en su color
+      const ui::Color c1 = ui::hex(lo_.c1), ec = ui::hex(lo_.ec);
+      char en[12];
+      std::snprintf(en, sizeof en, "emb_%d", lo_.emblem);
+      ui::fill(ui::box(px + 12 * k, py + 12 * k, 62 * k, 62 * k), c1);
+      ui::fill(ui::box(px + 12 * k + 62 * k * 0.07f, py + 12 * k + 62 * k * 0.07f, 62 * k * 0.86f, 62 * k * 0.86f), ui::Color{0, 0, 0, 0.45f});
+      ui::stroke(ui::box(px + 12 * k, py + 12 * k, 62 * k, 62 * k), 2 * k, ui::hex(0x5a8ad8));
+      ui::iconCentered(en, px + 43 * k, py + 43 * k, 62 * k, ec);
+    }
     const float nw = ui::textWidth(ui::Semi, 30 * k, set_.name.c_str(), 1 * k);
     ui::textIn(ui::Semi, 30 * k, px + 92 * k, 300 * k, py + 28 * k, set_.name.c_str(), ui::col::ink, ui::Left, 1 * k, true);
     ui::textIn(ui::Reg, 22 * k, px + 92 * k + std::min(nw, 300 * k) + 12 * k, 120 * k, py + 28 * k, "- SOLD", ui::col::dim, ui::Left, 2.5f * k, true);

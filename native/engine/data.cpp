@@ -61,6 +61,12 @@ bool loadWeapons(WeaponTable& out, std::string& err) {
       d.mag = w.value("mag", 0); d.reserve = w.value("reserve", 0); d.pellets = w.value("pellets", 1);
       d.color = w.value("col", "#ffffff");
       d.start = w.value("start", false);
+      if (w.contains("snd")) {
+        const json& sn = w["snd"];
+        d.sndSfx = sn.value("sfx", ""); d.sndDur = sn.value("dur", 0.13f); d.sndVol = sn.value("vol", 0.2f);
+        d.sndThump = sn.value("thump", 0) != 0; d.sndWave = sn.value("wave", "square");
+        if (sn.contains("f") && sn["f"].is_array() && sn["f"].size() >= 2) { d.sndF0 = sn["f"][0].get<float>(); d.sndF1 = sn["f"][1].get<float>(); }
+      }
       d.burst = w.value("burst", 1); d.burstGap = w.value("burstGap", 0.055f); d.charge = w.value("charge", 0.0f);
       d.reticle = w.value("reticle", "dot"); d.scope = w.value("scope", false); d.shells = w.value("shells", false);
       if (w.contains("heat")) {

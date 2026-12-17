@@ -402,6 +402,7 @@ void Game::netHostMsg(int conn, const json& j) {
         fe.push_back(wire(q));
       }
       b.muzzle = 0.06f; lastShot_[id] = time_;
+      shotSound(*def, volAt(b.ps.pos), num(j, "sp") > 0.5f, true);
       nhost_.broadcast(json{{"t", "fx"}, {"id", b.nid}, {"w", w}, {"o", wire(o)}, {"e", std::move(fe)}, {"sp", num(j, "sp") > 0.5f ? 1 : 0}}, conn);
     }
     if (b.vit.dead || roundOver_) return;
@@ -524,6 +525,7 @@ void Game::netClientMsg(const json& j) {
       if (v3(tmp, "q", q)) fx_.tracer(o, q, def->rgb(), def->pellets > 1 ? 0.016f : 0.025f, 0.07f);
     }
     if (a > 0) bots_[(size_t)(a - 1)].muzzle = 0.06f;
+    shotSound(*def, volAt(a > 0 ? bots_[(size_t)(a - 1)].ps.pos : o), num(j, "sp") > 0.5f);
   } else if (t == "ps") {
     roundT_ = num(j, "rt", roundT_);
     const json* l = field(j, "l");
@@ -545,7 +547,7 @@ void Game::netClientMsg(const json& j) {
     if (k >= 0 && k != v) std::snprintf(b, sizeof b, "%s > %s%s", k == kPlayerId ? "TU" : actorName(k), v == kPlayerId ? "TU" : actorName(v), head ? " *" : "");
     else std::snprintf(b, sizeof b, "%s se ha caido", v == kPlayerId ? "TU" : actorName(v));
     addFeed(b);
-    if (k == kPlayerId && v != kPlayerId) { killT_ = 0.45f; hitHead_ = head; }
+    if (k == kPlayerId && v != kPlayerId) { killT_ = 0.45f; hitHead_ = head; audio().play(Snd::Kill); }
     Vitals& vv = vitalsOf(v);
     if (!vv.dead) { vv.dead = true; vv.hp = 0; vv.respawnAt = time_ + kRespawnDelay; }
     if (v == kPlayerId) deadT_ = 0; else bots_[(size_t)(v - 1)].st = Bot::Dead;
@@ -597,6 +599,7 @@ void Game::netClientMsg(const json& j) {
     if (fa && fa->is_array() && fa->size() == 2 && (*fa)[0].is_number() && (*fa)[1].is_number()) {
       const Vec3 f{(*fa)[0].get<float>(), 0, -(*fa)[1].get<float>()};
       hurtFlash_ = 0.16f;
+      audio().play(Snd::Hurt, 0.8f);
       HitInd& h = hitInd_[hitIndN_ & 3];
       ++hitIndN_;
       h.from = f; h.t = 1.6f;
@@ -605,7 +608,7 @@ void Game::netClientMsg(const json& j) {
     netPickMsg(t, j);
   } else if (t == "boom") {
     Vec3 c;
-    if (v3(j, "p", c)) fx_.boom(c, std::max(1.0f, std::min(20.0f, num(j, "r", 4.5f))));
+    if (v3(j, "p", c)) boomFx(c, std::max(1.0f, std::min(20.0f, num(j, "r", 4.5f))));
   } else if (t == "reload" || t == "ads") {
     const int a = netActorOf(str(j, "id").c_str());
     if (a > 0) {
@@ -644,6 +647,7 @@ void Game::netPickMsg(const std::string& t, const json& j) {
     const WeaponDef* def = pdef(weapons_.find(str(j, "w")));
     if (!def) return;
     const int a = (int)num(j, "a"), r = (int)num(j, "r");
+    audio().play(Snd::Pick);
     if (wpn_.cur().def == def || wpn_.other().def == def) {
       wpn_.addAmmo(def, a + r);
       setTip(("+ MUNICION " + def->shortName).c_str());
@@ -662,7 +666,7 @@ void Game::stepRemote(Bot& b, int id, float dt) {
     b.vit.tick(time_, dt);
     if (b.vit.dead && time_ >= b.vit.respawnAt && !roundOver_ && nStarted_) { respawnActor(id); return; }
   }
-  b.nrT = std::max(0.0f, b.nrT - dt);
+  { const float pt = b.nrT; b.nrT = std::max(0.0f, b.nrT - dt); if (pt > 0) remoteReloadSounds(b, pt); }
   if (b.vit.dead) { b.st = Bot::Dead; b.ps.vel.x *= 0.8f; b.ps.vel.z *= 0.8f; return; }
   b.st = Bot::Patrol;
   if (!b.tvalid) { b.ps.pos = b.tp; b.tvalid = true; }

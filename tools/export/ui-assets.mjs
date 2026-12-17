@@ -15,8 +15,19 @@ export async function buildUiAssets(browser, open, outDir) {
   const files = [];
   const page = await open();
   const wicons = await page.evaluate(() => window.AVEXPORT.weaponIcons());
+  const emb = await page.evaluate(() => window.AVEXPORT.emblems());
   await page.close();
-  files.push(...(await buildIcons(browser, outDir, wicons)));
+  // emblemas: atlas propio para la calcomanía 3D del pecho (data/ui/emblems.png + .json) y celdas `emb_<i>` en el atlas de iconos para la interfaz
+  mkdirSync(path.join(outDir, 'ui'), { recursive: true });
+  writeFileSync(path.join(outDir, 'ui/emblems.png'), Buffer.from(emb.png, 'base64'));
+  const W = emb.cols * emb.cell, H = emb.rows * emb.cell;
+  writeFileSync(path.join(outDir, 'ui/emblems.json'), JSON.stringify({
+    version: 1, cell: emb.cell, cols: emb.cols, rows: emb.rows, width: W, height: H, bg: '#05090c',
+    note: 'Blanco sobre transparente (alfa = máscara). En el pecho: color = mezcla(bg, ec, alfa), emisivo; la web dibuja el emblema en un lienzo 64x64 sobre bg.',
+    emblems: emb.names.map((name, i) => { const x = (i % emb.cols) * emb.cell, y = Math.floor(i / emb.cols) * emb.cell; return { id: i, name, x, y, u0: x / W, v0: y / H, u1: (x + emb.cell) / W, v1: (y + emb.cell) / H }; }),
+  }, null, 1) + '\n');
+  files.push('ui/emblems.png', 'ui/emblems.json');
+  files.push(...(await buildIcons(browser, outDir, wicons, emb)));
   const wp = await open();
   const glb = await wp.evaluate(() => window.AVEXPORT.workshopGlb());
   await wp.close();

@@ -5,11 +5,12 @@
 // disponible (módulo 'playwright' o 'playwright-core'; ver NODE_PATH si está instalado globalmente).
 import { createServer } from 'vite';
 import { createRequire } from 'node:module';
-import { mkdirSync, writeFileSync, rmSync, statSync, readdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, statSync, readdirSync, copyFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildNativeSoldier } from './export/soldier-native.mjs';
 import { buildUiAssets } from './export/ui-assets.mjs';
+import { buildAttachments } from './export/att-native.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'data');
@@ -59,8 +60,20 @@ try {
     put(`weapons/${k}.glb`, Buffer.from(await wp.evaluate((key) => window.AVEXPORT.weaponGlb(key), k), 'base64'));
     await wp.close();
   }
+  // piezas de accesorios por arma y opción (diferencia triángulo a triángulo contra el arma de fábrica) + data/weapons/attachments.json
+  const attData = JSON.parse(readFileSync(path.join(out, 'attachments.json'), 'utf8'));
+  const attLog = await buildAttachments({ open, put, out, weapons: wjson.WEAPONS, att: attData });
+  if (process.env.ATT_VERBOSE) console.log(attLog.join('\n'));
   // atlas de iconos (SVG táctiles de client/public/icons + siluetas de armas) y mesa de trabajo del armero
   for (const rel of await buildUiAssets(browser, open, out)) files.push({ path: rel, bytes: statSync(path.join(out, rel)).size });
+  // sonidos: los MP3 reales de la web (client/public/sfx) se copian tal cual; el motor de audio nativo los decodifica al cargar
+  rmSync(path.join(out, 'sfx'), { recursive: true, force: true });
+  mkdirSync(path.join(out, 'sfx'), { recursive: true });
+  for (const f of readdirSync(path.join(root, 'client/public/sfx')).sort()) {
+    if (!/\.(mp3|md)$/.test(f)) continue;
+    copyFileSync(path.join(root, 'client/public/sfx', f), path.join(out, 'sfx', f));
+    files.push({ path: `sfx/${f}`, bytes: statSync(path.join(out, 'sfx', f)).size });
+  }
   // soldado con esqueleto (LOD 0 y 1, todas las variantes de armadura): se recorta del modelo de la web
   put('soldier.glb', buildNativeSoldier(path.join(root, 'client/public/models/soldier.glb')));
   for (const id of ids) {

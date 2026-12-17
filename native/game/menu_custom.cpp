@@ -15,7 +15,7 @@
 namespace av {
 
 namespace {
-enum Id { CardChange = 470, CardCustom = 472, PickBase = 480, EquipHere = 495, CatBase = 100, OptBase = 200, SwC1 = 300, SwC2 = 320, SwV = 340, Rand = 360, Reset = 361, Done = 362, WpnBase = 400, SlotBase = 420, ArmOpt = 440, ArmReset = 460, ArmBack = 461 };
+enum Id { CardChange = 470, CardCustom = 472, PickBase = 480, EquipHere = 495, CatBase = 100, OptBase = 200, SwC1 = 300, SwC2 = 320, SwV = 340, SwE = 380, Rand = 360, Reset = 361, Done = 362, WpnBase = 400, SlotBase = 420, ArmOpt = 440, ArmReset = 460, ArmBack = 461 };
 constexpr int kCats = 8;
 const char* const kCatNames[kCats] = {"CASCO", "PECHO", "HOMBRO IZQ.", "HOMBRO DER.", "RODILLAS", "MOCHILA", "EMBLEMA", "COLORES"};
 char g_lbl[48][48];   // textos de botones de esta pantalla (copias: los búferes de ui::upper rotan)
@@ -151,7 +151,15 @@ void Game::layoutCustom() {
       case 3: list(cdata_.shoulders, lo_.shoulder); break;
       case 4: list(cdata_.knees, lo_.knee); break;
       case 5: list(cdata_.packs, lo_.pack); break;
-      case 6: list(cdata_.emblems, lo_.emblem); break;
+      case 6: {  // emblema: casillas con el dibujo (icono emb_<i> del atlas, en el color del emblema) y debajo la fila de colores del emblema
+        static const char* const kEmb[10] = {"emb_0", "emb_1", "emb_2", "emb_3", "emb_4", "emb_5", "emb_6", "emb_7", "emb_8", "emb_9"};
+        const float gap = 8 * k, bw = (cw - 4 * gap) / 5.0f, bh = 84 * k, sz = 40 * k, g = 12 * k;
+        const size_t n = std::min<size_t>(cdata_.emblems.size(), 10);
+        for (size_t i = 0; i < n; ++i) add(cx0 + (float)(i % 5) * (bw + gap), top + (float)(i / 5) * (bh + gap), bw, bh, ascii(cdata_.emblems[i]), OptBase + (int)i, KBtn, (int)i == lo_.emblem, lo_.ec, "", kEmb[i]);
+        const float y0 = top + 2 * (bh + gap) + 30 * k;
+        for (size_t i = 0; i < cdata_.visors.size(); ++i) add(cx0 + 4 * k + (float)((int)i % 9) * (sz + g), y0 + (float)((int)i / 9) * (sz + g), sz, sz, "", SwE + (int)i, KSwatch, cdata_.visors[i].rgb == lo_.ec, cdata_.visors[i].rgb);
+        break;
+      }
       default: {
         const float sz = 40 * k, g = 12 * k;
         auto grid = [&](const std::vector<NamedColor>& pal, unsigned cur, int base, float y0) {
@@ -231,6 +239,7 @@ bool Game::customAction(int id) {
     if (id >= SwC1 && id < SwC1 + 20 && (size_t)(id - SwC1) < cdata_.colors.size()) { l.c1 = cdata_.colors[(size_t)(id - SwC1)].rgb; setLoadout(l); return true; }
     if (id >= SwC2 && id < SwC2 + 20 && (size_t)(id - SwC2) < cdata_.colors.size()) { l.c2 = cdata_.colors[(size_t)(id - SwC2)].rgb; setLoadout(l); return true; }
     if (id >= SwV && id < SwV + 20 && (size_t)(id - SwV) < cdata_.visors.size()) { l.visor = l.ec = cdata_.visors[(size_t)(id - SwV)].rgb; setLoadout(l); return true; }
+    if (id >= SwE && id < SwE + 20 && (size_t)(id - SwE) < cdata_.visors.size()) { l.ec = cdata_.visors[(size_t)(id - SwE)].rgb; setLoadout(l); return true; }
     if (id == Rand) { l = randomLoadout(cdata_, brng_); setLoadout(l); return true; }
     if (id == Reset) { setLoadout(cdata_.defaults); return true; }
     if (id == Done) { screen_ = Screen::Menu; return true; }
@@ -436,7 +445,7 @@ void Game::drawPreview3D(const CameraView& cam) {
   const Vec3 f = forwardFromAngles(cam.yaw, 0);
   if (screen_ == Screen::Armory) {
     const WeaponDef& d = pw_.list[(size_t)armWeapon_];
-    const WeaponModel* wm = wmodel(&d);
+    const WeaponModel* wm = wmodelPlayer(&d);
     if (shop_.gpu >= 0) {
       Mat4 Z = Mat4::identity(); Z.m[10] = -1;
       Mat4 bones[4] = {Z, Z, Z, Z};
@@ -462,13 +471,15 @@ void Game::drawPreview3D(const CameraView& cam) {
   // menú principal: el soldado posa en el `showcase` del mapa y mira a +z de Babylon (la cámara es la que gira, como en la web)
   const Vec3 pos = orbit ? map_.showcase : cam.eye + f * 3.0f + rgt * side + Vec3{0, -1.15f, 0};
   const WeaponDef* wd = pw_.find("rifle");
-  const WeaponModel* wm = wmodel(wd);
+  const WeaponModel* wm = wmodelPlayer(wd);
   SoldierPose sp;
   const float dt = 1.0f / 60.0f;
   animateSoldier(prevRig_, soldier_, wm, "rifle", dt, pos, orbit ? 0.0f : cam.yaw + 3.14159f + menuT_ * 0.7f, sp, sout_);
   ModelPal pal[8];
   fillPal(pal, lo_);
+  r.setEmblem(lo_.emblem);
   r.drawModel(prevGpu_, sout_.bones, SoldierModel::kJoints, pal, 8, {0, 0, 0}, 0);
+  r.setEmblem(-1);
   if (wm) {
     float magY, slideZ; bool magHide;
     weaponAnim(0, 0, magY, magHide, slideZ);

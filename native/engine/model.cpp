@@ -39,7 +39,7 @@ bool loadGlbModel(const std::string& rel, const std::string& key, WeaponModel& o
       const float* c = m.pbr_metallic_roughness.base_color_factor;
       p.r = toGammaF(c[0]); p.g = toGammaF(c[1]); p.b = toGammaF(c[2]);
     }
-    if (m.name && std::strcmp(m.name, "tcPrev") == 0) out.teamSlot = i;
+    if (m.name) { out.palName[i] = m.name; if (std::strcmp(m.name, "tcPrev") == 0) out.teamSlot = i; }
   }
   out.palN = nm;
   auto boneOf = [](const cgltf_node* n) {
@@ -112,6 +112,141 @@ bool loadGlbModel(const std::string& rel, const std::string& key, WeaponModel& o
   return true;
 }
 
+/* ---------- accesorios ---------- */
+
+static const char* const kAttSlotName[WeaponAtt::kSlots] = {"optic", "muzzle", "barrel", "mag", "grip", "stock"};
+int WeaponAtt::slotIndex(const std::string& name) {
+  for (int i = 0; i < kSlots; ++i) if (name == kAttSlotName[i]) return i;
+  return -1;
+}
+
+static Vec3 jv3(const nlohmann::json& a) { return a.is_array() && a.size() >= 3 ? Vec3{a[0].get<float>(), a[1].get<float>(), a[2].get<float>()} : Vec3{0, 0, 0}; }
+
+static void parseOpt(const nlohmann::json& j, WeaponAtt::Opt& o) {
+  o.file = j.value("file", std::string());
+  o.follow = j.value("followBarrel", false);
+  o.tris = j.value("tris", 0);
+  if (j.contains("hide")) for (const auto& h : j["hide"]) o.hide.emplace_back(h[0].get<uint32_t>(), h[1].get<uint32_t>());
+  if (j.contains("d")) {
+    const auto& d = j["d"];
+    if (d.contains("muzzle")) o.dMuzzle = jv3(d["muzzle"]);
+    if (d.contains("grip")) o.dGrip = jv3(d["grip"]);
+    if (d.contains("fore")) o.dFore = jv3(d["fore"]);
+    if (d.contains("charge")) o.dCharge = jv3(d["charge"]);
+    if (d.contains("optic_eye")) o.dEye = jv3(d["optic_eye"]);
+    if (d.contains("mag")) o.dMag = jv3(d["mag"]);
+  }
+}
+
+bool loadWeaponAtt(WeaponAtt& out, std::string& err) {
+  std::vector<uint8_t> b;
+  if (!assetRead("weapons/attachments.json", b)) { err = "no se encuentra weapons/attachments.json"; return false; }
+  out = WeaponAtt{};
+  try {
+    const auto j = nlohmann::json::parse(b.begin(), b.end());
+    for (auto it = j["weapons"].begin(); it != j["weapons"].end(); ++it) {
+      WeaponAtt::Weapon& w = out.weapons[it.key()];
+      const auto& jw = it.value();
+      w.factoryTris = jw.value("factoryTris", 0);
+      for (auto d = jw["defaults"].begin(); d != jw["defaults"].end(); ++d) { const int s = WeaponAtt::slotIndex(d.key()); if (s >= 0) w.defaults[s] = d.value().get<std::string>(); }
+      for (auto sl = jw["slots"].begin(); sl != jw["slots"].end(); ++sl) {
+        const int s = WeaponAtt::slotIndex(sl.key());
+        if (s < 0) continue;
+        for (auto o = sl.value().begin(); o != sl.value().end(); ++o) parseOpt(o.value(), w.slot[s][o.key()]);
+      }
+      if (jw.contains("pairs")) for (const auto& p : jw["pairs"]) {
+        WeaponAtt::Pair pr;
+        const std::string a = p["a"].get<std::string>(), bb = p["b"].get<std::string>();
+        const size_t ca = a.find(':'), cb = bb.find(':');
+        pr.sa = WeaponAtt::slotIndex(a.substr(0, ca)); pr.ia = a.substr(ca + 1);
+        pr.sb = WeaponAtt::slotIndex(bb.substr(0, cb)); pr.ib = bb.substr(cb + 1);
+        if (pr.sa < 0 || pr.sb < 0) continue;
+        parseOpt(p, pr.o);
+        w.pairs.push_back(std::move(pr));
+      }
+    }
+  } catch (const std::exception& e) { err = std::string("weapons/attachments.json no válido: ") + e.what(); return false; }
+  out.loaded = true;
+  return true;
+}
+
+static const WeaponModel* attPart(WeaponAtt& att, const std::string& file, std::string& err) {
+  auto it = att.parts.find(file);
+  if (it != att.parts.end()) return &it->second;
+  WeaponModel m;
+  if (!loadGlbModel("weapons/" + file, file, m, err)) return nullptr;
+  return &att.parts.emplace(file, std::move(m)).first->second;
+}
+
+bool composeWeapon(WeaponAtt& att, const WeaponModel& base, const std::string* ids, WeaponModel& out, std::string& err) {
+  out = base;
+  out.gpu = -1;
+  const auto wi = att.weapons.find(base.key);
+  if (wi == att.weapons.end()) return true;  // sin datos de accesorios: de fábrica
+  const WeaponAtt::Weapon& w = wi->second;
+  if (w.factoryTris && (int)(base.idx.size() / 3) != w.factoryTris) { err = "el arma " + base.key + " no coincide con attachments.json (regenera data/)"; return false; }
+  // opciones activas (distintas de la de fábrica); las parejas que interactúan sustituyen a las dos sueltas
+  struct Use { const WeaponAtt::Opt* o; int slot; };
+  std::vector<Use> use;
+  bool taken[WeaponAtt::kSlots] = {};
+  auto chosen = [&](int s) -> const std::string& { return ids[s]; };
+  auto active = [&](int s) { return !ids[s].empty() && ids[s] != w.defaults[s]; };
+  for (const WeaponAtt::Pair& p : w.pairs) if (active(p.sa) && active(p.sb) && chosen(p.sa) == p.ia && chosen(p.sb) == p.ib) { use.push_back({&p.o, -1}); taken[p.sa] = taken[p.sb] = true; }
+  Vec3 dBarrel{0, 0, 0};
+  for (int s = 0; s < WeaponAtt::kSlots; ++s) {
+    if (!active(s)) continue;
+    const auto it = w.slot[s].find(ids[s]);
+    if (it == w.slot[s].end()) continue;
+    if (s == 2) dBarrel = it->second.dMuzzle;
+    if (!taken[s]) use.push_back({&it->second, s});
+  }
+  if (use.empty()) return true;
+  // triángulos de fábrica ocultos
+  std::vector<uint8_t> hide(base.idx.size() / 3, 0);
+  for (const Use& u : use) for (const auto& h : u.o->hide) for (uint32_t i = h.first; i < h.first + h.second && i < hide.size(); ++i) hide[i] = 1;
+  out.idx.clear();
+  out.idx.reserve(base.idx.size());
+  for (size_t t = 0; t < hide.size(); ++t) if (!hide[t]) out.idx.insert(out.idx.end(), base.idx.begin() + (long)t * 3, base.idx.begin() + (long)t * 3 + 3);
+  for (const Use& u : use) {
+    out.muzzle = out.muzzle + u.o->dMuzzle; out.grip = out.grip + u.o->dGrip; out.fore = out.fore + u.o->dFore;
+    out.charge = out.charge + u.o->dCharge; out.eye = out.eye + u.o->dEye; out.magRest = out.magRest + u.o->dMag;
+    if (u.o->file.empty()) continue;
+    const WeaponModel* part = attPart(att, u.o->file, err);
+    if (!part) return false;
+    // paleta: por nombre de material; si no existe se añade (máx. 8) o se usa el color más parecido
+    uint8_t remap[8];
+    for (int i = 0; i < 8; ++i) {
+      remap[i] = 0;
+      if (i >= part->palN) continue;
+      int found = -1;
+      for (int k = 0; k < out.palN && found < 0; ++k) if (out.palName[k] == part->palName[i]) found = k;
+      if (found < 0 && out.palN < 8) { found = out.palN++; out.pal[found] = part->pal[i]; out.palName[found] = part->palName[i]; }
+      if (found < 0) {
+        float best = 1e9f;
+        for (int k = 0; k < out.palN; ++k) {
+          const float dr = out.pal[k].r - part->pal[i].r, dg = out.pal[k].g - part->pal[i].g, db = out.pal[k].b - part->pal[i].b, dd = dr * dr + dg * dg + db * db;
+          if (dd < best) { best = dd; found = k; }
+        }
+      }
+      remap[i] = (uint8_t)found;
+    }
+    const Vec3 sh = u.o->follow ? dBarrel : Vec3{0, 0, 0};
+    const uint32_t off = (uint32_t)out.v.size();
+    for (ModelVert q : part->v) {
+      q.x += sh.x; q.y += sh.y; q.z += sh.z;
+      q.slot = remap[q.slot < 8 ? q.slot : 0];
+      out.v.push_back(q);
+    }
+    for (uint32_t i : part->idx) out.idx.push_back(off + i);
+  }
+  out.bmin = out.bmax = {out.v[0].x, out.v[0].y, out.v[0].z};
+  for (const ModelVert& q : out.v) {
+    out.bmin = {std::fmin(out.bmin.x, q.x), std::fmin(out.bmin.y, q.y), std::fmin(out.bmin.z, q.z)};
+    out.bmax = {std::fmax(out.bmax.x, q.x), std::fmax(out.bmax.y, q.y), std::fmax(out.bmax.z, q.z)};
+  }
+  return true;
+}
+
 /* ---------- soldado ---------- */
 
 int SoldierModel::jointIndex(const char* name) const {
@@ -144,7 +279,7 @@ bool loadSoldierModel(SoldierModel& out, std::string& err) {
   if (j.is_discarded()) { err = "soldier.glb: JSON inválido"; return false; }
   const size_t bin = 20 + jl + 8;
   const json& ex = j["asset"]["extras"];
-  const float pq = ex.value("posScale", 1e-4f);
+  const float pq = ex.value("posScale", 1e-4f), uvs = ex.value("uvScale", 8.0f);
   out = SoldierModel{};
   try {
     const json& sk = j["skins"][0];
@@ -183,6 +318,8 @@ bool loadSoldierModel(SoldierModel& out, std::string& err) {
       if (!js) js = 4;
       const uint8_t slot = (uint8_t)pr.value("material", 0);
       const uint32_t base = (uint32_t)out.v.size();
+      size_t uo = 0, us = 0, uc = 0;  // UV de la calcomanía del emblema (solo la pieza con material E las trae): se guardan en p0/p1 como u8
+      if (pr["attributes"].contains("TEXCOORD_0")) { acc(pr["attributes"]["TEXCOORD_0"], uo, us, uc); if (!us) us = 4; }
       for (size_t i = 0; i < pc; ++i) {
         int16_t p[3];
         std::memcpy(p, &b[po + i * ps], 6);
@@ -190,6 +327,12 @@ bool loadSoldierModel(SoldierModel& out, std::string& err) {
         mv.x = (float)p[0] * pq; mv.y = (float)p[1] * pq; mv.z = (float)p[2] * pq;
         std::memcpy(&mv.nx, &b[no + i * ns], 3);
         mv.joint = b[jo + i * js]; mv.slot = slot;
+        if (uc > i) {
+          int16_t t[2];
+          std::memcpy(t, &b[uo + i * us], 4);
+          auto q = [&](int16_t v) { const float f = (float)v / 32767.0f * uvs * 255.0f; return (uint8_t)(f < 0 ? 0 : (f > 255 ? 255 : std::lround(f))); };
+          mv.p0 = q(t[0]); mv.p1 = q(t[1]);
+        }
         out.v.push_back(mv);
       }
       SoldierModel::Piece* piece = nullptr;
@@ -202,7 +345,8 @@ bool loadSoldierModel(SoldierModel& out, std::string& err) {
       for (size_t k = 0; k + 2 < ic; k += 3) {
         uint16_t t[3];
         std::memcpy(t, &b[io + k * 2], 6);
-        out.idx.push_back(base + t[0]); out.idx.push_back(base + t[2]); out.idx.push_back(base + t[1]);  // sentido invertido (espejo en z al dibujar)
+        if (slot == 6) { out.idx.push_back(base + t[0]); out.idx.push_back(base + t[1]); out.idx.push_back(base + t[2]); }  // el plano del emblema (material E) viene con el sentido contrario al resto: no se invierte
+        else { out.idx.push_back(base + t[0]); out.idx.push_back(base + t[2]); out.idx.push_back(base + t[1]); }      // sentido invertido (espejo en z al dibujar)
       }
       r.count = (uint32_t)out.idx.size() - r.first;
       piece->r.push_back(r);

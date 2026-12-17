@@ -22,6 +22,8 @@ class CollisionWorld {
   float raycast(const Vec3& origin, const Vec3& dir, float maxDist) const;
   /// Igual, y devuelve la normal del triángulo orientada hacia el origen del rayo. `dir` debe estar normalizado.
   bool raycast(const Vec3& origin, const Vec3& dir, float maxDist, float& dist, Vec3& normal) const;
+  /// ¿El último impacto de raycast() con normal fue en un material metálico (Metal|Rib|Trim|Ring|Core, como kindOf de la web)?
+  bool lastHitMetal() const { return lastMetal_; }
   /// Referencia lenta (todos los triángulos): solo para comprobar el DDA en las pruebas.
   float raycastBrute(const Vec3& origin, const Vec3& dir, float maxDist) const;
 
@@ -29,6 +31,8 @@ class CollisionWorld {
   /// Möller-Trumbore sobre el triángulo i: distancia o -1.
   float hitTri(size_t i, const Vec3& o, const Vec3& dir) const;
   std::vector<float> tris_;           // 9 floats por triángulo
+  std::vector<uint8_t> metal_;        // por triángulo: material metálico
+  mutable bool lastMetal_ = false;
   std::vector<uint32_t> cellStart_;   // CSR: inicio por celda (size = cells+1)
   std::vector<uint32_t> cellTris_;
   float minX_ = 0, minZ_ = 0, cell_ = 4;

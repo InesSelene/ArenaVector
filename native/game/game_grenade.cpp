@@ -32,6 +32,7 @@ void Game::updateGrenades(float dt) {
   for (Grenade& g : gren_) {
     if (!g.on) continue;
     g.vel.y -= kGravity * dt;
+    g.bt = std::max(0.0f, g.bt - dt);
     const Vec3 step = g.vel * dt;
     const float L = length(step);
     float wd;
@@ -41,6 +42,7 @@ void Game::updateGrenades(float dt) {
     if (hit) {
       const float vn = dot(g.vel, n);
       g.pos = g.pos + step * (1.0f / L) * wd + n * 0.1f;
+      if (std::fabs(vn) > 2.5f && g.bt <= 0) { g.bt = 0.08f; audio().play(Snd::GrBounce, std::min(1.0f, std::fabs(vn) / 10.0f) * volAt(g.pos) * 1.6f); }
       if (n.y > 0.6f && std::fabs(vn) < 1.6f) { g.vel = g.vel - n * vn; g.ground = true; }  // se queda en el suelo y rueda
       else {
         g.vel = (g.vel - n * (2.0f * vn)) * 0.5f;
@@ -62,7 +64,7 @@ void Game::updateGrenades(float dt) {
 
 void Game::explodeGrenade(const Grenade& g) {
   const Vec3 c = g.pos;
-  fx_.boom(c, kBlast);
+  boomFx(c, kBlast);
   for (int a = 0; a < actorCount(); ++a) {
     if (!actorAlive(a)) continue;
     const Vec3 ap = actorPos(a), tp{ap.x, ap.y + 1.0f, ap.z};

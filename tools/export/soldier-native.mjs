@@ -1,7 +1,7 @@
 // Recorta client/public/models/soldier.glb para el motor nativo: conserva el esqueleto (16 articulaciones), todas las variantes de pieza
 // (casco, pecho, hombros, rodillas, mochila) y solo los LOD 0 y 1 (el 2 es el de calidad Alta de la web y pesa más de la mitad).
 // Formato idéntico al original (posiciones int16 x extras.posScale, normales int8, JOINTS_0 u8, índices u16, 1 hueso por vértice);
-// se descartan WEIGHTS_0 (el nativo usa piel rígida) y todo lo que no se dibuja. Coordenadas de Babylon (izquierdo, z+ delante).
+// TEXCOORD_0 solo en la pieza del emblema (material E); se descartan WEIGHTS_0 (el nativo usa piel rígida) y todo lo que no se dibuja. Coordenadas de Babylon (izquierdo, z+ delante).
 import { readFileSync } from 'node:fs';
 
 export function buildNativeSoldier(srcPath, maxLod = 1) {
@@ -41,6 +41,7 @@ export function buildNativeSoldier(srcPath, maxLod = 1) {
     if (lod > maxLod) continue;
     const p = m.primitives[0], at = p.attributes;
     const prim = { attributes: { POSITION: addAcc(slice(at.POSITION), { target: 34962 }), NORMAL: addAcc(slice(at.NORMAL), { target: 34962 }), JOINTS_0: addAcc(slice(at.JOINTS_0), { target: 34962 }) }, indices: addAcc(slice(p.indices), { target: 34963 }), material: p.material, mode: 4 };
+    if (j.materials[p.material]?.name === 'E' && at.TEXCOORD_0 !== undefined) prim.attributes.TEXCOORD_0 = addAcc(slice(at.TEXCOORD_0), { target: 34962 });  // calcomanía del emblema (UV int16 normalizado x uvScale)
     meshes.push({ name: nd.name, primitives: [prim] });
     nodes.push({ name: nd.name, mesh: meshes.length - 1, skin: 0 });
   }

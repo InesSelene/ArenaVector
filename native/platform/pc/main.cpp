@@ -7,7 +7,9 @@
 // Controles: WASD, ratón (mirar), clic izquierdo disparar, derecho apuntar, R recargar, Q o rueda cambiar de arma, E recoger, G granada, V golpe, C agacharse, F5 reaparecer, F1-F3 calidad.
 #include <SDL.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,6 +17,7 @@
 #include <vector>
 
 #include "assets.h"
+#include "audio.h"
 #include "game.h"
 #include "gl_api.h"
 #include "touch_layout.h"
@@ -26,20 +29,22 @@ using namespace av;
 
 static void usage() {
   std::fprintf(stderr,
-               "Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH]\n"
+               "Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH] [--mute]\n"
                "             [--host N] [--join IP[:puerto]] [--multi 0|1|3|4] [--net-wait MS] [--autobegin] [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I] [--bots N] [--dummies] [--lookbot] [--time 0..1] [--weather rain|snow|ash|fog|clear]]\n");
 }
 
 int main(int argc, char** argv) {
   std::string mapId = "kepler", dataDir = ARENA_DATA_DIR, shotPath, posArg, weaponArg;
-  bool touchArg = false;
+  bool touchArg = false, muteArg = false;
+  std::string wavPath;
   Insets insetsArg;
   int frames = 30, W = 1280, H = 720, fireFrames = 0, fireFrom = 0, reloadFrame = -1, spawnArg = -1;
   bool adsArg = false, lookBot = false;
   float timeArg = -1;
   int botsArg = -1;
   bool dummiesArg = false;
-  std::string weatherArg, screenArg;
+  std::string weatherArg, screenArg, attArg, ecArg;
+  int emblemArg = -1;
   bool playArg = false;
   int customCat = 0, armorySlot = 0;
   std::string armoryWeapon;
@@ -56,12 +61,17 @@ int main(int argc, char** argv) {
     auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };
     if (a == "--map") mapId = next();
     else if (a == "--data") dataDir = next();
+    else if (a == "--wav") wavPath = next();                             // con --shot: renderiza el audio de la captura (sin dispositivo) a un WAV de 16 bits
+    else if (a == "--mute") muteArg = true;                              // sin sonido (no abre el dispositivo de audio)
     else if (a == "--shot") shotPath = next();
     else if (a == "--frames") frames = std::atoi(next());
     else if (a == "--pos") posArg = next();
     else if (a == "--yaw") { yawArg = (float)std::atof(next()); haveYaw = true; }
     else if (a == "--pitch") { pitchArg = (float)std::atof(next()); havePitch = true; }
     else if (a == "--weapon") weaponArg = next();
+    else if (a == "--emblem") emblemArg = std::atoi(next());            // emblema del jugador (0..9) y su color --ec RRGGBB (capturas)
+    else if (a == "--ec") ecArg = next();
+    else if (a == "--att") attArg = next();  // accesorios del arma de --weapon/--armory: "optic=acog,muzzle=supp,barrel=long,mag=ext,grip=vert,stock=heavy"
     else if (a == "--fire") fireFrames = std::atoi(next());
     else if (a == "--fire-from") fireFrom = std::atoi(next());
     else if (a == "--ads") adsArg = true;
@@ -112,6 +122,13 @@ int main(int argc, char** argv) {
   if (botsArg >= 0) game.setBots(botsArg);
   game.setDummies(dummiesArg);
   if (!game.loadData(mapId, err)) { std::fprintf(stderr, "Error al cargar datos: %s\n", err.c_str()); return 1; }
+  std::vector<int16_t> wav;
+  if (shot && !wavPath.empty()) { audio().loadSamples(); audio().setEnabled(true); }  // audio fuera de línea: 800 muestras por fotograma simulado
+  if (!shot && !muteArg) {  // audio: muestras MP3 + SDL; sin dispositivo (xvfb, CI) el juego sigue mudo
+    const int ns = audio().loadSamples();
+    if (audioDeviceStart()) audio().setEnabled(true);
+    std::printf("[arena] audio: %d muestras, %s\n", ns, audio().enabled() ? "dispositivo abierto" : "mudo (sin dispositivo)");
+  }
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0) { std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
@@ -132,6 +149,24 @@ int main(int argc, char** argv) {
   if (!shot && !playArg) game.setScreen(Game::Screen::Menu);
 
   if (spawnArg >= 0) game.respawn(spawnArg);
+  if (emblemArg >= 0 || !ecArg.empty()) {
+    Loadout l = game.loadout();
+    if (emblemArg >= 0) l.emblem = emblemArg;
+    if (!ecArg.empty()) l.ec = (unsigned)std::strtoul(ecArg.c_str(), nullptr, 16);
+    game.setLoadout(l);
+  }
+  if (!attArg.empty()) {
+    const std::string wk = !armoryWeapon.empty() && armoryWeapon != "home" && armoryWeapon != "pick" ? armoryWeapon : (weaponArg.empty() ? "rifle" : weaponArg);
+    AttachCfg c = game.armoryCfg(wk);
+    for (size_t pos = 0; pos < attArg.size();) {
+      size_t e = attArg.find(',', pos); if (e == std::string::npos) e = attArg.size();
+      const std::string kv = attArg.substr(pos, e - pos); pos = e + 1;
+      const size_t eq = kv.find('=');
+      if (eq == std::string::npos) continue;
+      for (int s = 0; s < kAttSlots; ++s) if (game.attach().slot[s] == kv.substr(0, eq)) c.opt[s] = kv.substr(eq + 1);
+    }
+    game.setArmoryCfg(wk, c);
+  }
   if (!weaponArg.empty() && !game.giveWeapon(weaponArg)) { std::fprintf(stderr, "Arma desconocida: %s\n", weaponArg.c_str()); return 2; }
   if (!posArg.empty() || haveYaw || havePitch) {
     float x = 0, y = 0, z = 0;
@@ -237,6 +272,11 @@ int main(int argc, char** argv) {
     if (netWait > 0) SDL_Delay((Uint32)netWait);
     game.update(shot ? 1.0f / 60.0f : dt, in);  // en captura el tiempo es simulado: resultado determinista
     game.render(in);
+    if (shot && !wavPath.empty()) {
+      float tmp[800 * 2];
+      audio().render(tmp, 800);
+      for (float v : tmp) wav.push_back((int16_t)std::lround(std::max(-1.0f, std::min(1.0f, v)) * 32767.0f));
+    }
     if (game.wantsQuit()) running = false;
 
     ++frame;
@@ -259,6 +299,17 @@ int main(int argc, char** argv) {
       if (cap == 30) { const double el = (double)(SDL_GetPerformanceCounter() - now) / (double)SDL_GetPerformanceFrequency(); if (el < 1.0 / 30.0) SDL_Delay((Uint32)((1.0 / 30.0 - el) * 1000.0)); }
     }
   }
+  if (!wavPath.empty() && !wav.empty()) {
+    if (std::FILE* f = std::fopen(wavPath.c_str(), "wb")) {
+      const uint32_t n = (uint32_t)(wav.size() * 2), rate = (uint32_t)kAudioRate, br = rate * 4, riff = 36 + n, sixteen = 16;
+      const uint16_t fmt = 1, ch = 2, ba = 4, bits = 16;
+      std::fwrite("RIFF", 1, 4, f); std::fwrite(&riff, 4, 1, f); std::fwrite("WAVEfmt ", 1, 8, f); std::fwrite(&sixteen, 4, 1, f);
+      std::fwrite(&fmt, 2, 1, f); std::fwrite(&ch, 2, 1, f); std::fwrite(&rate, 4, 1, f); std::fwrite(&br, 4, 1, f); std::fwrite(&ba, 2, 1, f); std::fwrite(&bits, 2, 1, f);
+      std::fwrite("data", 1, 4, f); std::fwrite(&n, 4, 1, f); std::fwrite(wav.data(), 2, wav.size(), f); std::fclose(f);
+      std::printf("[arena] audio %s (%.1f s)\n", wavPath.c_str(), (double)wav.size() / 2.0 / (double)kAudioRate);
+    }
+  }
+  audioDeviceStop();
   game.shutdownGL();
   SDL_GL_DeleteContext(ctx);
   SDL_DestroyWindow(win);
