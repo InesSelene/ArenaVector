@@ -1,14 +1,14 @@
 /* Armero estilo Warzone: barra fina, pantalla de inicio con tarjetas PRINCIPAL / SECUNDARIA / GRANADA, lista de armas y mesa de trabajo con accesorios.
    Fuente condensada en mayúsculas, todo táctil grande, respeta las zonas seguras (notch) a izquierda/derecha/arriba/abajo. */
-#armory{--ink2:#e9e4da;--mut:#a79f92;--ln:rgba(255,255,255,.13);--hl:#e0a24a;--pl:max(14px,env(safe-area-inset-left));--pr:max(14px,env(safe-area-inset-right));
-  display:flex;flex-direction:column;align-items:stretch;padding:0 0 max(10px,env(safe-area-inset-bottom));font-family:var(--f);text-transform:uppercase;letter-spacing:.06em;color:var(--ink2)}
+#armory{--ink2:#e9e4da;--mut:#a79f92;--ln:rgba(255,255,255,.13);--hl:#e0a24a;--pl:max(14px,var(--sa-l,env(safe-area-inset-left)));--pr:max(14px,var(--sa-r,env(safe-area-inset-right)));
+  display:flex;flex-direction:column;align-items:stretch;padding:0 0 max(10px,var(--sa-b,env(safe-area-inset-bottom)));font-family:var(--f);text-transform:uppercase;letter-spacing:.06em;color:var(--ink2)}
 #armory[hidden]{display:none}
 #armory>*{pointer-events:auto}
 #armory[data-view=home],#armory[data-view=pick]{background:radial-gradient(120% 90% at 50% 0%,#1d2733 0%,#0e141b 62%,#090c10 100%)}
 #armory [hidden]{display:none!important}
 
 /* barra superior fina */
-#armory .aw-bar{flex:none;display:flex;align-items:center;gap:10px;min-height:42px;padding:max(4px,env(safe-area-inset-top)) var(--pr) 4px var(--pl);background:linear-gradient(rgba(6,5,4,.86),rgba(6,5,4,.6));border-bottom:1px solid var(--ln);font:700 14px var(--f)}
+#armory .aw-bar{flex:none;display:flex;align-items:center;gap:10px;min-height:42px;padding:max(4px,var(--sa-t,env(safe-area-inset-top))) var(--pr) 4px var(--pl);background:linear-gradient(rgba(6,5,4,.86),rgba(6,5,4,.6));border-bottom:1px solid var(--ln);font:700 14px var(--f)}
 #armory .aw-bar i{flex:none;width:1px;height:16px;background:var(--ln)}
 #armory .aw-bar .dim{color:var(--mut);font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #armory .aw-bar .sp{flex:1}
@@ -86,7 +86,7 @@
 
 /* pantallas bajas (móvil apaisado) */
 @media (max-height:520px){
-  #armory .aw-bar{min-height:36px;padding-top:max(2px,env(safe-area-inset-top));padding-bottom:2px}
+  #armory .aw-bar{min-height:36px;padding-top:max(2px,var(--sa-t,env(safe-area-inset-top)));padding-bottom:2px}
   #armory .aw-back,#armory .aw-equip{min-height:34px}
   #armory .aw-home{gap:8px;padding-top:6px;padding-bottom:4px}
   #armory .hc{padding:6px 10px}
