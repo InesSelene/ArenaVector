@@ -7,6 +7,7 @@
 // Controles: WASD, ratón (mirar), clic izquierdo disparar, derecho apuntar, R recargar, Q o rueda cambiar de arma, E recoger, F5 reaparecer, F1-F3 calidad.
 #include <SDL.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +39,8 @@ int main(int argc, char** argv) {
   bool dummiesArg = false;
   std::string weatherArg, screenArg;
   bool playArg = false;
+  int grenadeFrame = -1;
+  bool lineup = false;
   float yawArg = 0, pitchArg = 0;
   bool haveYaw = false, havePitch = false;
   Quality q = Quality::Alta;
@@ -68,6 +71,8 @@ int main(int argc, char** argv) {
     else if (a == "--settings") screenArg = "settings";
     else if (a == "--pause") screenArg = "pause";
     else if (a == "--results") screenArg = "results";
+    else if (a == "--grenade") grenadeFrame = std::atoi(next());       // pulsa GRANADA en ese fotograma
+    else if (a == "--lineup") lineup = true;                           // en el último fotograma, los bots posan en fila delante de la cámara
     else if (a == "--play") playArg = true;                              // sin menú: directo a la partida
     else if (a == "--size") std::sscanf(next(), "%dx%d", &W, &H);
     else if (a == "--quality") { std::string v = next(); q = v == "baja" ? Quality::Baja : (v == "media" ? Quality::Media : Quality::Alta); }
@@ -182,6 +187,17 @@ int main(int argc, char** argv) {
       in.fire = frame >= fireFrom && frame < fireFrames;
       in.ads = adsArg;
       if (frame == reloadFrame) in.reloadPress = true;
+      if (frame == grenadeFrame) in.grenadePress = true;
+      if (lineup && frame == frames - 2) {
+        auto& bs = game.botsMut();
+        const Vec3 P = game.player().pos;
+        const float yw = game.player().yaw, sy = std::sin(yw), cy = std::cos(yw);
+        for (size_t i = 0; i < bs.size(); ++i) {
+          const float o = ((float)i - (float)(bs.size() - 1) * 0.5f) * 1.5f, d = 6.5f + (i % 2) * 0.8f;
+          bs[i].ps.pos = {P.x - sy * d + cy * o, P.y, P.z - cy * d - sy * o};
+          bs[i].ps.yaw = yw + 3.14159f; bs[i].ps.vel = {0, 0, 0}; bs[i].vit.dead = false;
+        }
+      }
       if (lookBot && frame == frames - 2 && !game.bots().empty()) {  // plano de un bot a 6 m (z de placeAt: Babylon)
         const Vec3 bp = game.bots()[0].ps.pos;
         const float dx = 5.5f, dz = 2.5f;
