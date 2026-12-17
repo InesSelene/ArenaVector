@@ -1,6 +1,6 @@
 {
- "dataVersion": 2,
- "protocol": 2,
+ "dataVersion": 3,
+ "protocol": 3,
  "generator": "tools/export-data.mjs",
  "maps": [
   "kepler",
@@ -11,7 +11,7 @@
  "files": [
   {
    "path": "maps/foundry_sky.png",
-   "bytes": 159288
+   "bytes": 170973
   },
   {
    "path": "maps/foundry.glb",
@@ -23,7 +23,7 @@
   },
   {
    "path": "maps/garden_sky.png",
-   "bytes": 185530
+   "bytes": 185099
   },
   {
    "path": "maps/garden.glb",
@@ -35,7 +35,7 @@
   },
   {
    "path": "maps/glacier_sky.png",
-   "bytes": 191149
+   "bytes": 191057
   },
   {
    "path": "maps/glacier.glb",
@@ -47,7 +47,7 @@
   },
   {
    "path": "maps/kepler_sky.png",
-   "bytes": 112358
+   "bytes": 112962
   },
   {
    "path": "maps/kepler.glb",
@@ -56,6 +56,10 @@
   {
    "path": "maps/kepler.json",
    "bytes": 8840
+  },
+  {
+   "path": "soldier.glb",
+   "bytes": 617584
   },
   {
    "path": "textures/armor.png",
@@ -88,6 +92,38 @@
   {
    "path": "weapons.json",
    "bytes": 4630
+  },
+  {
+   "path": "weapons/arc.glb",
+   "bytes": 287552
+  },
+  {
+   "path": "weapons/carbine.glb",
+   "bytes": 295568
+  },
+  {
+   "path": "weapons/launcher.glb",
+   "bytes": 206336
+  },
+  {
+   "path": "weapons/pistol.glb",
+   "bytes": 97168
+  },
+  {
+   "path": "weapons/rail.glb",
+   "bytes": 349132
+  },
+  {
+   "path": "weapons/rifle.glb",
+   "bytes": 212016
+  },
+  {
+   "path": "weapons/shotgun.glb",
+   "bytes": 145624
+  },
+  {
+   "path": "weapons/smg.glb",
+   "bytes": 188072
   }
  ]
 }

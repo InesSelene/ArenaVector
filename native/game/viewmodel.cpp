@@ -188,8 +188,97 @@ void drawWeaponModel(Renderer& r, const WeaponDef& def, const Mat4& base, float 
   }
 }
 
+void weaponAnim(float t, float kick, float& magY, bool& magHide, float& slideZ) {
+  magY = 0; magHide = false; slideZ = -0.035f * kick;
+  if (t <= 0) return;
+  auto seg = [](float v, float a, float b) { return clampf((v - a) / (b - a), 0, 1); };
+  magY = -0.3f * smooth(seg(t, 0.22f, 0.42f)) + 0.3f * (1 - smooth(seg(t, 0.55f, 0.78f))) * (t > 0.5f ? 1.0f : 0.0f);
+  magHide = t > 0.44f && t < 0.55f;
+  slideZ -= 0.06f * std::sin(seg(t, 0.82f, 0.96f) * kPi);
+}
+
+void drawWeaponGlb(Renderer& r, const WeaponModel& w, const Mat4& base, const Vec3& team, float magY, bool magHide, float slideZ, float emitBoost, const Vec3& tint, float tintAmt) {
+  if (w.gpu < 0) return;
+  Mat4 Z = Mat4::identity(); Z.m[10] = -1;
+  const Mat4 B = mul(base, Z);
+  Mat4 bones[4] = {B, B, B, B};
+  bones[1] = magHide ? mul(B, makeTRS({0, 0, 0}, 0, 0, 0, 0.0001f)) : mul(B, makeTRS({0, magY, 0}, 0, 0, 0, 1));
+  bones[2] = mul(B, makeTRS({0, 0, slideZ}, 0, 0, 0, 1));
+  bones[3] = bones[2];
+  ModelPal pal[8];
+  for (int i = 0; i < 8; ++i) pal[i] = w.pal[i];
+  if (w.teamSlot >= 0) { pal[w.teamSlot].r = team.x; pal[w.teamSlot].g = team.y; pal[w.teamSlot].b = team.z; }
+  if (emitBoost > 0) pal[0].emit = std::fmax(pal[0].emit, 0.0f);
+  r.drawModel(w.gpu, bones, 4, pal, 8, tint, tintAmt);
+}
+
+static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p) {
+  const WeaponDef& def = *p.def;
+  const WeaponModel& wm = *p.wm;
+  constexpr float SC = 0.52f;
+  const float ads = smooth(p.ads);
+  const float spd = clampf(p.speed / 7.2f, 0, 1) * (1 - ads * 0.85f) * (p.grounded ? 1.0f : 0.4f);
+  const float bob = p.time * (6 + p.speed * 0.9f);
+  const Vec3 hip{0.17f, -0.17f, -0.42f};
+  const Vec3 adsP{0, -SC * wm.eye.y, SC * wm.eye.z};  // el ojo de la mira (optic_eye) queda sobre el eje de la cámara
+  Vec3 pos{hip.x + (adsP.x - hip.x) * ads, hip.y + (adsP.y - hip.y) * ads, hip.z + (adsP.z - hip.z) * ads};
+  pos.x += std::sin(p.time * 0.9f) * 0.0007f * ads + std::sin(p.time * 2.3f) * 0.0003f * ads + std::sin(bob) * 0.01f * spd;
+  pos.y += std::sin(p.time * 1.55f) * 0.0006f * ads + std::fabs(std::cos(bob)) * 0.012f * spd + std::sin(bob * 0.5f) * 0.002f * (1 - spd);
+  pos.z += p.kick * 0.05f * (1 - ads * 0.5f);
+  float rx = p.kick * 0.09f * (1 - ads * 0.4f), rz = 0;
+  const float sw = 1 - smooth(p.swapT);
+  pos.y -= sw * 0.3f; rx -= sw * 0.7f;
+  if (p.reloadP > 0) {
+    const float t = p.reloadP, tilt = smooth(t / 0.15f) * (1 - smooth((t - 0.85f) / 0.15f));
+    rx += 0.25f * tilt; rz += 0.45f * tilt; pos.y -= 0.07f * tilt; pos.x -= 0.03f * tilt;
+  }
+  const Mat4 base = mul(c2w, makeTRS(pos, rx, 0, rz, SC));
+  Mat4 Z = Mat4::identity(); Z.m[10] = -1;
+  const Mat4 BZ = mul(base, Z);
+  const Vec3 mzWorld = xform(BZ, wm.muzzle);
+  if (!hidesWhenScoped(def, p.ads)) {
+    float magY, slideZ; bool magHide;
+    weaponAnim(p.reloadP, p.kick, magY, magHide, slideZ);
+    drawWeaponGlb(r, wm, base, def.rgb(), magY, magHide, slideZ, def.hasHeat ? p.heat * 0.5f : 0.0f);
+    if (p.ads < 0.5f) {  // manos (guantes) en la empuñadura y el guardamanos
+      const Vec3 glove{0.10f, 0.11f, 0.13f};
+      Mat4 hm = mul(c2w, makeTRS(pos, rx, 0, rz, 1.0f));
+      auto hand = [&](const Vec3& pt, float hx, float hy, float hz) {
+        const Vec3 q = xform(BZ, pt);
+        Mat4 m = hm; m.m[12] = q.x; m.m[13] = q.y; m.m[14] = q.z;
+        r.objBox(m, {hx, hy, hz}, glove, 0);
+      };
+      hand({wm.grip.x, wm.grip.y - 0.02f, wm.grip.z}, 0.03f, 0.05f, 0.035f);
+      hand({wm.fore.x - 0.01f, wm.fore.y - 0.03f, wm.fore.z}, 0.04f, 0.035f, 0.055f);
+    }
+    if (p.flash > 0) {
+      const float k = (def.key == "shotgun" ? 0.7f : 0.5f) * (0.85f + 0.3f * std::fabs(std::sin(p.flashRot * 12.9f))) * (1 - ads * 0.45f) * 0.5f;
+      const Vec3 R{c2w.m[0], c2w.m[1], c2w.m[2]}, U{c2w.m[4], c2w.m[5], c2w.m[6]};
+      const Vec3 col = def.rgb();
+      const Vec3 hot{col.x * 0.5f + 0.5f, col.y * 0.5f + 0.5f, col.z * 0.5f + 0.5f};
+      const float a = p.flashRot * 6.28f, fade = clampf(p.flash, 0, 1);
+      for (int i = 0; i < 8; ++i) {
+        const float a0 = a + 2 * kPi * (float)i / 8.0f, a1 = a + 2 * kPi * ((float)i + 0.5f) / 8.0f;
+        const float len = k * (i % 2 ? 0.55f : 1.0f) * 0.4f;
+        const Vec3 d0 = (R * std::cos(a0) + U * std::sin(a0)) * len, d1 = (R * std::cos(a1) + U * std::sin(a1)) * (k * 0.12f);
+        r.fxVertex(true, mzWorld, hot.x, hot.y, hot.z, fade);
+        r.fxVertex(true, mzWorld + d0, col.x, col.y, col.z, 0);
+        r.fxVertex(true, mzWorld + d1, col.x, col.y, col.z, fade * 0.5f);
+      }
+      for (int i = 0; i < 10; ++i) {
+        const float a0 = 2 * kPi * (float)i / 10.0f, a1 = 2 * kPi * (float)(i + 1) / 10.0f, rr = k * 0.16f;
+        r.fxVertex(true, mzWorld, 1, 1, 1, fade);
+        r.fxVertex(true, mzWorld + (R * std::cos(a0) + U * std::sin(a0)) * rr, col.x, col.y, col.z, 0);
+        r.fxVertex(true, mzWorld + (R * std::cos(a1) + U * std::sin(a1)) * rr, col.x, col.y, col.z, 0);
+      }
+    }
+  }
+  return mzWorld;
+}
+
 Vec3 drawViewmodel(Renderer& r, const Mat4& c2w, const ViewmodelParams& p) {
   if (!p.def) return {0, 0, 0};
+  if (p.wm && p.wm->gpu >= 0) return viewmodelGlb(r, c2w, p);
   const WeaponDef& def = *p.def;
   const Model& md = modelOf(def);
   const float ads = smooth(p.ads);

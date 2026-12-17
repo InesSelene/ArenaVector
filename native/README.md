@@ -35,7 +35,7 @@ Exportación de datos, render del mapa estático con niebla y luces del `ENV`, c
 ## Hecho (N2 disparo)
 - Armas desde `data/weapons.json` (`engine/weapon.*`): auto, semi, ráfaga, carga (riel), haz con calor (arco), proyectil con daño en área (Nova), perdigones (escopeta), recarga, retroceso `RC_PAT`, dispersión, apuntar (zoom `adsZoom`).
 - Disparo por rayo contra el mapa (rejilla de aceleración en `collision.cpp`) y muñecos de prueba con vida en los spawns; marcas de impacto, fogonazo y trazadoras (`game/fx.*`).
-- Arma en pantalla procedural por arma (`game/viewmodel.*`): se sustituirá por los .glb del hilo de armas.
+- Arma en pantalla: desde N5 usa los `.glb` de `data/weapons/` (ver «N5 modelos»); los modelos procedurales de `game/viewmodel.cpp` quedan como reserva si falta un glb.
 - Recogida de armas en los puntos `PICKS` (E en PC, RECOGER en Android) y HUD (`game/hud.*`): munición, retícula, calor/carga, marcador de impacto.
 - Android: joystick a la izquierda; FUEGO (arrastrar sobre él también mira), MIRA (alterna), RECARGA, CAMBIO, RECOGER y SALTO a la derecha.
 - PC: clic izq. disparar, der. apuntar, R recargar, Q/rueda cambiar, E recoger. Pruebas de captura: `--weapon rifle --fire 30 --ads --reload N --touch`.
@@ -46,13 +46,21 @@ Exportación de datos, render del mapa estático con niebla y luces del `ENV`, c
 
 **Dia/noche y clima** (`game/ambience.*`, `game/weather.*`): port de `client/src/game/maps/ambience.js`. Ciclo de 300 s, tramos de clima de 70 s con transiciones de 8 s, clima aleatorio por mapa con los pesos de la web (lluvia, nieve, ceniza, niebla), sin opciones de usuario. Vision nocturna automatica con histeresis cuando oscurece (velo verde y vineta, "VISION NOCTURNA"). Particulas sin estado (posicion = f(tiempo, camara)), un solo VBO dinamico: 140/260/420 por calidad. En PC: `--time 0..1` (0 mediodia, 0.5 medianoche) y `--weather rain|snow|ash|fog|clear`.
 
-**Bots** (`game/nav.*`, `game/game_bots.cpp`, `game/bots.h`): port de `nav.js` (grafo de `navNodes` + armas, aristas validadas con rayos, pads y LINKS, A* con buferes reservados) y de `bots.js` con la dificultad "Veterano" fija (sin selector): patrulla, persecucion, combate y cobertura, reaccion, imprecision, flanqueo, recogida de armas, reserva infinita como en la web. No se porto la granada (el nativo no tiene). Todos contra todos: 5 bots por defecto (`--bots N`, maximo 7), marcador de bajas, reaparicion; `--dummies` vuelve a los munecos inmoviles (pruebas). Soldados procedurales con el color del equipo.
+**Bots** (`game/nav.*`, `game/game_bots.cpp`, `game/bots.h`): port de `nav.js` (grafo de `navNodes` + armas, aristas validadas con rayos, pads y LINKS, A* con buferes reservados) y de `bots.js` con la dificultad "Veterano" fija (sin selector): patrulla, persecucion, combate y cobertura, reaccion, imprecision, flanqueo, recogida de armas, reserva infinita como en la web. Granadas: ver N5. Todos contra todos: 5 bots por defecto (`--bots N`, maximo 7), marcador de bajas, reaparicion; `--dummies` vuelve a los munecos inmoviles (pruebas). Soldados procedurales con el color del equipo.
 
 **Vida y escudo** (`game/rules.h`, port de `rules.js`): escudo 100 + vida 100, regeneracion tras 4 s sin dano (escudo +40/s y luego vida +12/s), autodano al 50 %, reaparicion a los 3,5 s. HUD con barras, vineta roja, indicador de direccion del dano, pantalla "ELIMINADO", marcador y registro de bajas.
 
 **Pruebas** (`ctest`): `datos_y_colision`, `armas_y_disparo`, `bots_y_reglas` (regeneracion de escudo, camino A* entre todos los pares de spawns de los 4 mapas, simulacion en la que un bot mata al jugador quieto). Capturas: `--shot out.png --frames N --map id --time T --weather W --bots N [--lookbot]` (`--lookbot` coloca la camara delante de un bot).
 
 Herramienta de referencia web: `NODE_PATH=/opt/node22/lib/node_modules node tools/web-shot.mjs out.png mapa x,y,z yawGrados pitchGrados [fase semilla t]` saca la misma vista con el motor web para comparar.
+
+## Hecho (N5: bots letales, granadas y modelos)
+
+**Bots tryhard** (`game/bots.h`, `BotDiff`): entre Veterano y Leyenda de la web (reaccion 0,13-0,2 s, dispersion x0,22, giro 12, dano x1,2, 35 % a la cabeza). Prueba `bots_y_reglas`: un bot mata a un jugador quieto a 22-28 m en menos de 8 s en los 4 mapas (media 3-6 s). `botSafe` mira 3 rayos al suelo (evita lava).
+
+**Granadas** (`game/game_grenade.cpp`): port de grenade.js: mecha 1,8 s, gravedad 19, lanzamiento `dir*17 + (0,3.5,0)`, radio 6, dano `115*(1-d/6)+10` con linea de vision. PC: G; Android: boton GRANADA. 2 por vida; los bots tambien las lanzan (9-26 m, enfriamiento 14-22 s).
+
+**N5 modelos** (`engine/model.*`, `game/soldier_rig.*`, `engine/renderer.*` `createModel/cloneModel/drawModel`): armas y soldado vienen de `data/weapons/<k>.glb` y `data/soldier.glb` (`npm run export:data`). Los datos se mantienen en el sistema izquierdo de Babylon y se dibujan con una matriz que ya incluye el espejo en z (se invierte el sentido de los triangulos al cargar). Un solo programa (`kModVS` + `kObjFS`) con piel rigida de 16 huesos (`uBones[16]`), paleta de 8 colores por ranura de material (`uPal`) y tinte de golpe. Cada bot es 1 dibujo (soldado, IBO propio con casco/pecho/hombreras/rodilleras/mochila segun su indice, VBO compartido) + 1 dibujo del arma que lleva; LOD 0 (pocos triangulos) en calidad Baja, LOD 1 en el resto. La animacion (andar, apuntar, recargar, caer al morir, IK de brazos `solveArm`) es un port de `soldier.js`/`soldierModel.js` sin asignaciones por fotograma. Arma en pantalla con los mismos desplazamientos que `viewmodel.js` (SC 0,52; ADS lleva `optic_eye` al centro), cargador y cerrojo animados en la recarga, manos de guante, ocular del ACOG (`ringPx` en el HUD) y telescopio del riel. Prueba `modelos_glb`.
 
 ## Siguientes pasos
 

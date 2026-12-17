@@ -9,6 +9,8 @@
 #include "data.h"
 #include "ambience.h"
 #include "bots.h"
+#include "model.h"
+#include "soldier_rig.h"
 #include "entities.h"
 #include "fx.h"
 #include "gltf_loader.h"
@@ -134,7 +136,7 @@ class Game {
   void botReposition(Bot& b);
   void botSafe(const Bot& b, float& wx, float& wz, float dist) const;
   void botAlert(Bot& b, const Vec3& from);
-  void drawBot(const Bot& b);
+  void drawBot(const Bot& b, int bi);
   void addFeed(const char* text);
   void applyPads(PlayerState& s);
   float rnd() { return brng_.uni(); }
@@ -183,6 +185,18 @@ class Game {
   bool hasPrompt_ = false;
   Vec3 muzzle_;
   bool glReady_ = false;
+  // --- modelos .glb (armas y soldado) ---
+  std::vector<WeaponModel> wmods_;
+  SoldierModel soldier_;
+  bool soldierOk_ = false;
+  SoldierRig rigs_[kMaxBots];
+  SoldierOut sout_;
+  int botGpu_[kMaxBots] = {};
+  int botLod_ = -1;
+  const WeaponModel* wmodel(const WeaponDef* d) const;
+  void uploadModels();
+  void rebuildBotModels();
+  float botDead_[kMaxBots] = {};
 };
 
 }  // namespace av

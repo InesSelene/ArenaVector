@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync, rmSync, statSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildNativeSoldier } from './export/soldier-native.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'data');
@@ -16,7 +17,7 @@ let chromium;
 for (const m of ['playwright', 'playwright-core', '@playwright/test']) { try { ({ chromium } = require(m)); break; } catch (e) { /* siguiente */ } }
 if (!chromium) { console.error('No se encuentra Playwright. Instálalo (npm i -D playwright) o define NODE_PATH.'); process.exit(1); }
 
-const DATA_VERSION = 2; // 2: materiales en el JSON del mapa (mats), texturas PNG, cielo, AMB
+const DATA_VERSION = 3; // 3: weapons/<arma>.glb y soldier.glb; 2: materiales en el JSON del mapa (mats), texturas PNG, cielo, AMB
 const pretty = (o) => JSON.stringify(o, null, 1) + '\n';
 
 const server = await createServer({ root, configFile: false, logLevel: 'error', server: { port: 5199, strictPort: false, host: '127.0.0.1' }, optimizeDeps: { include: ['babylonjs', 'babylonjs-serializers'] } });
@@ -39,13 +40,24 @@ try {
   const put = (rel, data) => { writeFileSync(path.join(out, rel), data); files.push({ path: rel, bytes: statSync(path.join(out, rel)).size }); };
 
   let page = await open();
-  put('weapons.json', pretty(await page.evaluate(() => window.AVEXPORT.weapons())));
+  const wjson = await page.evaluate(() => window.AVEXPORT.weapons());
+  put('weapons.json', pretty(wjson));
   const ids = await page.evaluate(() => window.AVEXPORT.ids());
   rmSync(path.join(out, 'textures'), { recursive: true, force: true });
   mkdirSync(path.join(out, 'textures'), { recursive: true });
   const texs = await page.evaluate(() => window.AVEXPORT.textures());
   for (const k of Object.keys(texs).sort()) put(`textures/${k}.png`, Buffer.from(texs[k], 'base64'));
   await page.close();
+  // armas en primera persona (.glb con accesorios de fábrica; una página por arma: la caché de materiales del juego es global)
+  rmSync(path.join(out, 'weapons'), { recursive: true, force: true });
+  mkdirSync(path.join(out, 'weapons'), { recursive: true });
+  for (const k of Object.keys(wjson.WEAPONS)) {
+    const wp = await open();
+    put(`weapons/${k}.glb`, Buffer.from(await wp.evaluate((key) => window.AVEXPORT.weaponGlb(key), k), 'base64'));
+    await wp.close();
+  }
+  // soldado con esqueleto (LOD 0 y 1, todas las variantes de armadura): se recorta del modelo de la web
+  put('soldier.glb', buildNativeSoldier(path.join(root, 'client/public/models/soldier.glb')));
   for (const id of ids) {
     // una página nueva por mapa: la caché de materiales del juego (mat()) es global y mezclaría mapas
     page = await open();

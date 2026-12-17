@@ -6,6 +6,7 @@
 
 #include "data.h"
 #include "gltf_loader.h"
+#include "model.h"
 #include "vmath.h"
 
 namespace av {
@@ -61,6 +62,13 @@ class Renderer {
   /// Pasada del arma en pantalla: borra la profundidad y usa su propio FOV y planos (el arma no atraviesa paredes).
   void beginViewmodel(const CameraView& cam, float fovY, float zn, float zf);
   void flushViewmodel();
+  // --- Modelos con huesos rígidos (soldado, armas): VBO/IBO en GPU, un dibujo por modelo ---
+  /// Sube un modelo (vértices + índices uint32). Devuelve su id o -1. `cloneModel` comparte el VBO y tiene IBO propio (un atuendo por soldado).
+  int createModel(const ModelVert* v, int nv, const uint32_t* idx, int ni);
+  int cloneModel(int base);
+  void setModelIndices(int id, const uint32_t* idx, int ni);
+  /// Dibuja ahora (pasada actual: mundo o arma en pantalla). bones: matrices completas (modelo -> mundo), máx. 16. tint: mezcla con un color (destello de daño).
+  void drawModel(int id, const Mat4* bones, int nBones, const ModelPal* pal, int nPal, const Vec3& tint = {0, 0, 0}, float tintAmt = 0);
   /// Proyecta un punto del mundo a píxeles de pantalla (con la vista del mundo). false si queda detrás de la cámara.
   bool project(const Vec3& p, float& sx, float& sy) const;
   /// Ejes de la cámara del último beginFrame (para billboards).
@@ -97,6 +105,13 @@ class Renderer {
   Quality quality_ = Quality::Alta;
   int w_ = 0, h_ = 0, rw_ = 0, rh_ = 0;
   unsigned progScene_ = 0, progHud_ = 0, progBlit_ = 0, progObj_ = 0, progFx_ = 0;
+  struct GpuModel { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool owner = false, used = false; };
+  std::vector<GpuModel> models_;
+  unsigned progMod_ = 0;
+  int umVP_ = -1, umShVP_ = -1, umShOn_ = -1, umShTex_ = -1, umEye_ = -1, umHemiS_ = -1, umHemiG_ = -1, umSunDir_ = -1, umSunCol_ = -1, umFogCol_ = -1, umFogDen_ = -1, umBones_ = -1, umPal_ = -1, umTint_ = -1;
+  Mat4 curVP_{};
+  float curFog_ = 0;
+  bool curShadows_ = true;
   unsigned progSky_ = 0, progShadow_ = 0, whiteTex_ = 0, skyTex_ = 0, shadowFbo_ = 0, shadowTex_ = 0;
   int shadowSize_ = 0;
   bool shadowDirty_ = false, hasSky_ = false;

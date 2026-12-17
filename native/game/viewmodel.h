@@ -2,6 +2,7 @@
 // NOTA: son modelos provisionales. Los .glb reales de armas (hilo de armas) sustituirán esta tabla; la interfaz (drawWeaponModel / drawViewmodel) se mantiene.
 #pragma once
 #include "data.h"
+#include "model.h"
 #include "renderer.h"
 #include "vmath.h"
 #include "weapon.h"
@@ -21,7 +22,14 @@ struct ViewmodelParams {
   float ads = 0, swapT = 1, reloadP = 0, kick = 0, speed = 0, time = 0, flash = 0, flashRot = 0;
   bool grounded = true;
   float heat = 0;  // 0..1 (arma de haz: brillo)
+  const WeaponModel* wm = nullptr;  // modelo .glb del arma (si falta se usa el procedural)
 };
+
+/// Dibuja un arma .glb. `base` = modelo (espacio de Babylon, +z = cañón) -> mundo SIN el espejo en z (se añade aquí).
+/// magY: desplazamiento del cargador (m del modelo), magHide: lo oculta, slideZ: retroceso de corredera/cerrojo, team: color de la pieza «tcPrev».
+void drawWeaponGlb(Renderer& r, const WeaponModel& w, const Mat4& base, const Vec3& team, float magY, bool magHide, float slideZ, float emitBoost = 0.0f, const Vec3& tint = {0, 0, 0}, float tintAmt = 0);
+/// Animación del cargador/cerrojo durante la recarga (t 0..1) y el retroceso (kick 0..1).
+void weaponAnim(float reloadT, float kick, float& magY, bool& magHide, float& slideZ);
 
 /// Pasada del arma: llamar tras `Renderer::beginViewmodel`. `camToWorld` = transformación cámara -> mundo.
 /// Devuelve la posición del cañón en el mundo (origen de los trazadores).

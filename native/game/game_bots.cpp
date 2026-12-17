@@ -592,8 +592,47 @@ void Game::botThink(Bot& b, int id, float dt) {
 
 static Vec3 mix3(const Vec3& a, const Vec3& b, float t) { return a + (b - a) * t; }
 
-void Game::drawBot(const Bot& b) {
+/// Color «#rrggbb» del visor de cada bot (Game.js).
+static const Vec3 kVisor[6] = {{1.0f, 0.353f, 0.353f}, {0.361f, 1.0f, 0.616f}, {1.0f, 0.69f, 0.322f}, {1.0f, 0.353f, 0.851f}, {0.247f, 0.847f, 0.949f}, {1.0f, 0.89f, 0.42f}};
+static const Vec3 kTeam1[6] = {{0.784f, 0.196f, 0.235f}, {0.122f, 0.616f, 0.455f}, {0.89f, 0.604f, 0.122f}, {0.482f, 0.31f, 0.816f}, {0.937f, 0.435f, 0.357f}, {0.184f, 0.498f, 0.816f}};
+
+void Game::drawBot(const Bot& b, int bi) {
   Renderer& r = renderer_;
+  if (soldierOk_ && botGpu_[bi] >= 0) {
+    // animación procedural (port de soldier.js) y un dibujo para el soldado + otro para el arma
+    SoldierRig& rg = rigs_[bi];
+    const float dt = clampf(time_ - botDead_[bi], 0.001f, 0.1f);
+    botDead_[bi] = time_;
+    const WeaponDef* wd = b.wpn.cur().def;
+    const WeaponModel* wm = wmodel(wd);
+    SoldierPose sp;
+    sp.vx = b.ps.vel.x; sp.vz = b.ps.vel.z; sp.speed = std::hypot(b.ps.vel.x, b.ps.vel.z);
+    sp.pitchUp = b.ps.pitch; sp.air = !b.ps.grounded; sp.dead = b.vit.dead;
+    sp.reload = b.wpn.reloadProgress(); sp.kick = b.muzzle > 0 ? 1.0f : b.wpn.kick(); sp.hit = clampf(b.flash / 0.12f, 0, 1);
+    sp.ads = (b.st == Bot::Combat) ? 0.5f : 0.0f;
+    animateSoldier(rg, soldier_, wm, wd ? wd->key.c_str() : "rifle", dt, b.ps.pos, b.ps.yaw, sp, sout_);
+    const int ci = bi % 6;
+    const Vec3 c1 = kTeam1[ci], vz = kVisor[ci];
+    ModelPal pal[8];
+    pal[0] = {c1.x, c1.y, c1.z, 0};                       // A: armadura del color del bot
+    pal[1] = {0.165f * 0.7f, 0.184f * 0.7f, 0.212f * 0.7f, 0};  // A2: secundario oscuro
+    pal[2] = {0.212f, 0.235f, 0.267f, 0};                 // D: placas oscuras
+    pal[3] = {0.169f, 0.188f, 0.216f, 0};                 // Su: traje
+    pal[4] = {vz.x, vz.y, vz.z, 1.0f};                    // G: brillo
+    pal[5] = {vz.x * 0.75f, vz.y * 0.75f, vz.z * 0.75f, 1.0f};  // Vz: visor
+    pal[6] = {vz.x, vz.y, vz.z, 1.0f};                    // E: emblema
+    pal[7] = pal[0];
+    const float hit = clampf(b.flash / 0.12f, 0, 1);
+    r.drawModel(botGpu_[bi], sout_.bones, SoldierModel::kJoints, pal, 8, {1.0f, 0.25f, 0.2f}, hit * 0.6f);
+    if (wm && !b.vit.dead) {
+      float magY, slideZ; bool magHide;
+      weaponAnim(sp.reload, b.muzzle > 0 ? 1.0f : 0.0f, magY, magHide, slideZ);
+      // la matriz del arma ya incluye el espejo en z: se le quita para reutilizar drawWeaponGlb
+      Mat4 Z = Mat4::identity(); Z.m[10] = -1;
+      drawWeaponGlb(r, *wm, mul(sout_.weapon, Z), c1, magY, magHide, slideZ, 0, {1.0f, 0.25f, 0.2f}, hit * 0.6f);
+    }
+    return;
+  }
   const Vec3 fl{1.0f, 0.25f, 0.2f};
   const float hit = clampf(b.flash / 0.12f, 0, 1);
   const Vec3 armor = mix3(b.color, fl, hit), suit = mix3({0.17f, 0.19f, 0.23f}, fl, hit), skin = mix3({0.30f, 0.33f, 0.38f}, fl, hit);

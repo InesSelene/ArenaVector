@@ -23,6 +23,13 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
   if (!loadGlbAsset("maps/" + mapId + ".glb", scene_, err)) return false;
   world_.build(scene_);
   wpn_.init(weapons_);
+  // modelos .glb (solo CPU); si falta alguno se dibuja el modelo procedural de reserva
+  wmods_.clear();
+  for (const WeaponDef& d : weapons_.list) {
+    WeaponModel wm; std::string e2;
+    if (loadWeaponModel(d.key, wm, e2)) wmods_.push_back(std::move(wm)); else std::printf("[arena] aviso: %s\n", e2.c_str());
+  }
+  { std::string e2; soldierOk_ = loadSoldierModel(soldier_, e2); if (!soldierOk_) std::printf("[arena] aviso: %s\n", e2.c_str()); }
   setupObjects();
   setAmbience(ambPhase_, ambWeather_);
   fx_.clear();
@@ -76,8 +83,43 @@ bool Game::initGL(int w, int h) {
   if (!renderer_.init()) return false;
   renderer_.resize(w, h);
   renderer_.uploadMap(scene_, map_);
+  uploadModels();
   glReady_ = true;
   return true;
+}
+
+const WeaponModel* Game::wmodel(const WeaponDef* d) const {
+  if (!d) return nullptr;
+  for (const WeaponModel& w : wmods_) if (w.key == d->key && w.gpu >= 0) return &w;
+  return nullptr;
+}
+
+void Game::uploadModels() {
+  for (WeaponModel& w : wmods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
+  if (soldierOk_) {
+    soldier_.gpu = renderer_.createModel(soldier_.v.data(), (int)soldier_.v.size(), nullptr, 0);
+    for (int i = 0; i < kMaxBots; ++i) botGpu_[i] = soldier_.gpu >= 0 ? renderer_.cloneModel(soldier_.gpu) : -1;
+  }
+  botLod_ = -1;
+  rebuildBotModels();
+}
+
+/// Atuendo de cada bot (variantes como en Game.js: casco i%5, pecho (i+1)%4, hombreras, rodilleras y mochila i%3). LOD 0 (simple) en calidad Baja.
+void Game::rebuildBotModels() {
+  if (!soldierOk_ || soldier_.gpu < 0) return;
+  const int lod = renderer_.quality() == Quality::Baja ? 0 : 1;  // en el glb LOD 0 = pocos triángulos, LOD 1 = detalle
+  if (lod == botLod_) return;
+  botLod_ = lod;
+  std::vector<uint32_t> ix;
+  for (int i = 0; i < kMaxBots; ++i) {
+    char n[6][16];
+    std::snprintf(n[0], 16, "helmet%d", i % 5); std::snprintf(n[1], 16, "chest%d", (i + 1) % 4);
+    std::snprintf(n[2], 16, "shoulderR%d", (i + 1) % 4); std::snprintf(n[3], 16, "shoulderL%d", (i + 2) % 4);
+    std::snprintf(n[4], 16, "knee%d", i % 3); std::snprintf(n[5], 16, "pack%d", i % 3);
+    const char* names[7] = {"base", n[0], n[1], n[2], n[3], n[4], n[5]};
+    soldier_.gather(names, 7, lod, ix);
+    renderer_.setModelIndices(botGpu_[i], ix.data(), (int)ix.size());
+  }
 }
 
 void Game::shutdownGL() {
@@ -458,11 +500,13 @@ void Game::render(const InputState& in) {
     if (dot(dv, dv) > 90.0f * 90.0f || dot(dv, fwd) < -3.0f) continue;
     drawDummy(renderer_, m);
   }
-  for (const Bot& b : bots_) {
-    if (b.vit.dead) continue;
+  rebuildBotModels();
+  for (size_t bi = 0; bi < bots_.size(); ++bi) {
+    const Bot& b = bots_[bi];
+    if (b.vit.dead && !(soldierOk_ && rigs_[bi].deadT < 2.4f)) continue;
     const Vec3 dv = b.ps.pos - cam.eye;
     if (dot(dv, dv) > 110.0f * 110.0f || dot(dv, fwd) < -3.0f) continue;
-    drawBot(b);
+    drawBot(b, (int)bi);
   }
   for (int i = 0; i < (int)picks_.size(); ++i) {
     const PickSpot& s = picks_[(size_t)i];
@@ -472,8 +516,16 @@ void Game::render(const InputState& in) {
     if (d2 > 70.0f * 70.0f || dot(dv, fwd) < -3.0f) continue;
     if (s.drop && s.ttl < 5.0f && ((int)(s.ttl * 5.0f) & 1)) continue;  // parpadea antes de desaparecer
     const float bob = std::sin(time_ * 2.0f + (float)i) * 0.06f;
-    const Mat4 base = makeTRS({s.pos.x, s.pos.y + 0.9f + bob, s.pos.z}, 0, time_ * 1.5f + (float)i, 0, 1.15f);
-    drawWeaponModel(renderer_, *s.def, base, 0, false, 0.12f);
+    const WeaponModel* pw = wmodel(s.def);
+    if (pw) {
+      // el arma del suelo gira; el modelo mide ~0.6 m de largo, se centra en su punto medio
+      Mat4 base = makeTRS({s.pos.x, s.pos.y + 0.9f + bob, s.pos.z}, 0, time_ * 1.5f + (float)i, 0, 1.4f);
+      base = mul(base, makeTRS({0, 0, 0}, 0, 1.5708f, 0, 1.0f));
+      drawWeaponGlb(renderer_, *pw, mul(base, makeTRS({0, 0, -0.1f}, 0, 0, 0, 1)), s.def->rgb(), 0, false, 0);
+    } else {
+      const Mat4 base = makeTRS({s.pos.x, s.pos.y + 0.9f + bob, s.pos.z}, 0, time_ * 1.5f + (float)i, 0, 1.15f);
+      drawWeaponModel(renderer_, *s.def, base, 0, false, 0.12f);
+    }
     renderer_.objPrism(makeTRS({s.pos.x, s.pos.y + 0.05f, s.pos.z}, 1.5708f, 0, 0, 1), 0.55f, 0.015f, 14, s.def->rgb(), 1.0f);
   }
   for (const auto& p : proj_) {
@@ -491,7 +543,7 @@ void Game::render(const InputState& in) {
     vp.def = wpn_.cur().def;
     vp.ads = wpn_.ads(); vp.swapT = wpn_.swapProgress(); vp.reloadP = wpn_.reloadProgress(); vp.kick = wpn_.kick();
     vp.speed = std::sqrt(player_.vel.x * player_.vel.x + player_.vel.z * player_.vel.z); vp.time = time_; vp.grounded = player_.grounded;
-    vp.flash = flashT_ / 0.06f; vp.flashRot = flashRot_; vp.heat = wpn_.cur().heat;
+    vp.wm = wmodel(vp.def); vp.flash = flashT_ / 0.06f; vp.flashRot = flashRot_; vp.heat = wpn_.cur().heat;
     renderer_.beginViewmodel(cam, kViewmodelFov, 0.02f, 6.0f);
     muzzle_ = drawViewmodel(renderer_, camToWorldMatrix(cam.eye, cam.yaw, cam.pitch), vp);
     renderer_.flushViewmodel();
@@ -509,6 +561,12 @@ void Game::render(const InputState& in) {
   hs.touch = in.touch.enabled;
   hs.nv = amb_.nightVision();
   hs.grenades = grenades_;
+  if (wpn_.cur().def && wpn_.ads() > 0.8f) {  // aro de la óptica: radio = (r/d)/tan(fov/2) * alto/2
+    const std::string& wk = wpn_.cur().def->key;
+    const float rd = wk == "carbine" ? 0.0285f / 0.15f : 0.0f;
+    hs.ringPx = wk == "rail" ? H * 0.42f : rd * (H * 0.5f) / std::tan(kViewmodelFov * 0.5f);  // acog: el arma se dibuja con su propio FOV fijo; el telescopio oculta el modelo
+    hs.ringKind = wk == "rail" ? 2 : 1;
+  }
   hs.hp = pv_.hp; hs.sh = pv_.sh; hs.dead = pv_.dead; hs.respawnIn = std::max(0.0f, pv_.respawnAt - time_);
   hs.hurt = hurtFlash_ / 0.16f;
   for (int i = 0; i < 4; ++i) {

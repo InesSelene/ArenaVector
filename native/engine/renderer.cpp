@@ -173,6 +173,36 @@ void main() {
 }
 )";
 
+static const char* kModVS = SHADER_HEAD R"(
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aNrm;
+layout(location=2) in vec4 aJS;   // x = hueso, y = entrada de la paleta
+uniform mat4 uVP, uShVP;
+uniform mat4 uBones[16];
+uniform vec4 uPal[8];
+uniform vec3 uHemiS, uHemiG, uSunDir;
+uniform vec4 uTint;
+out vec3 vHemi;
+out float vNdl;
+out vec3 vPos;
+out vec3 vCol;
+out vec3 vSh;
+out float vEm;
+void main() {
+  mat4 B = uBones[int(aJS.x + 0.5)];
+  vec4 pal = uPal[int(aJS.y + 0.5)];
+  vec3 wp = (B * vec4(aPos, 1.0)).xyz;
+  vec3 n = normalize(mat3(B) * aNrm.xyz);
+  vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
+  vNdl = max(dot(n, -uSunDir), 0.0);
+  vEm = pal.a;
+  vCol = mix(pal.rgb, uTint.rgb, uTint.a);
+  vPos = wp;
+  vSh = (uShVP * vec4(wp + n * 0.05, 1.0)).xyz * 0.5 + 0.5;
+  gl_Position = uVP * vec4(wp, 1.0);
+}
+)";
+
 static const char* kFxVS = SHADER_HEAD R"(
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec4 aCol;
@@ -254,6 +284,8 @@ bool Renderer::init() {
   progFx_ = program(kFxVS, kFxFS);
   progSky_ = program(kSkyVS, kSkyFS);
   progShadow_ = program(kShadowVS, kShadowFS);
+  progMod_ = program(kModVS, kObjFS);
+  if (!progMod_) return false;
   if (!progScene_ || !progHud_ || !progBlit_ || !progObj_ || !progFx_ || !progSky_ || !progShadow_) return false;
   auto U = [](unsigned p, const char* n) { return glGetUniformLocation(p, n); };
   uVP_ = U(progScene_, "uVP"); uEye_ = U(progScene_, "uEye"); uHemiS_ = U(progScene_, "uHemiS"); uHemiG_ = U(progScene_, "uHemiG");
@@ -267,6 +299,9 @@ bool Renderer::init() {
   uoVP_ = U(progObj_, "uVP"); uoEye_ = U(progObj_, "uEye"); uoHemiS_ = U(progObj_, "uHemiS"); uoHemiG_ = U(progObj_, "uHemiG");
   uoSunDir_ = U(progObj_, "uSunDir"); uoSunCol_ = U(progObj_, "uSunCol"); uoFogCol_ = U(progObj_, "uFogCol"); uoFogDen_ = U(progObj_, "uFogDen");
   ufVP_ = U(progFx_, "uVP");
+  umVP_ = U(progMod_, "uVP"); umShVP_ = U(progMod_, "uShVP"); umShOn_ = U(progMod_, "uShCfg"); umShTex_ = U(progMod_, "uShTex"); umEye_ = U(progMod_, "uEye");
+  umHemiS_ = U(progMod_, "uHemiS"); umHemiG_ = U(progMod_, "uHemiG"); umSunDir_ = U(progMod_, "uSunDir"); umSunCol_ = U(progMod_, "uSunCol");
+  umFogCol_ = U(progMod_, "uFogCol"); umFogDen_ = U(progMod_, "uFogDen"); umBones_ = U(progMod_, "uBones[0]"); umPal_ = U(progMod_, "uPal[0]"); umTint_ = U(progMod_, "uTint");
 
   glGenVertexArrays(1, &objVao_);
   glGenBuffers(1, &objVbo_);
@@ -591,6 +626,7 @@ void Renderer::beginFrame(const CameraView& cam) {
   vp_ = mul(perspective(cam.fovY, aspect, 0.08f, 600.0f), viewFromAngles(cam.eye, cam.yaw, cam.pitch));
   glUseProgram(progScene_);
   worldVP_ = vp_;
+  curVP_ = vp_; curFog_ = env.density; curShadows_ = true;
   glUniformMatrix4fv(uVP_, 1, GL_FALSE, vp_.m);
   glUniformMatrix4fv(uShVP_, 1, GL_FALSE, shadowVP_.m);
   glUniform3f(uEye_, eye_.x, eye_.y, eye_.z);
@@ -780,11 +816,91 @@ void Renderer::beginViewmodel(const CameraView& cam, float fovY, float zn, float
   glClear(GL_DEPTH_BUFFER_BIT);
   float aspect = h_ > 0 ? (float)w_ / (float)h_ : 1.0f;
   vp_ = mul(perspective(fovY, aspect, zn, zf), viewFromAngles(cam.eye, cam.yaw, cam.pitch));
+  curVP_ = vp_; curFog_ = 0.0f; curShadows_ = false;
 }
 
 void Renderer::flushViewmodel() {
   if (!mapReady_) { objN_ = fxAN_ = fxBN_ = 0; return; }
   drawDyn(vp_, 0.0f, false);
+}
+
+static void modelAttribs(unsigned vbo) {
+  glBindBuffer(GL_ARRAY_BUFFER, vbo);
+  glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(ModelVert), (void*)0);
+  glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, sizeof(ModelVert), (void*)12);       // nx,ny,nz,joint (el cuarto no se usa como normal)
+  glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_FALSE, sizeof(ModelVert), (void*)15);  // joint, slot, 0, 0
+}
+
+int Renderer::createModel(const ModelVert* v, int nv, const uint32_t* idx, int ni) {
+  GpuModel m;
+  m.owner = true; m.used = true; m.count = ni;
+  glGenVertexArrays(1, &m.vao); glGenBuffers(1, &m.vbo); glGenBuffers(1, &m.ibo);
+  glBindVertexArray(m.vao);
+  glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
+  glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)nv * sizeof(ModelVert)), v, GL_STATIC_DRAW);
+  modelAttribs(m.vbo);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ibo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)((size_t)ni * sizeof(uint32_t)), idx, GL_STATIC_DRAW);
+  glBindVertexArray(0);
+  for (size_t i = 0; i < models_.size(); ++i) if (!models_[i].used) { models_[i] = m; return (int)i; }
+  models_.push_back(m);
+  return (int)models_.size() - 1;
+}
+
+int Renderer::cloneModel(int base) {
+  if (base < 0 || base >= (int)models_.size() || !models_[(size_t)base].used) return -1;
+  GpuModel m;
+  m.owner = false; m.used = true; m.vbo = models_[(size_t)base].vbo; m.count = 0;
+  glGenVertexArrays(1, &m.vao); glGenBuffers(1, &m.ibo);
+  glBindVertexArray(m.vao);
+  modelAttribs(m.vbo);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ibo);
+  glBindVertexArray(0);
+  models_.push_back(m);
+  return (int)models_.size() - 1;
+}
+
+void Renderer::setModelIndices(int id, const uint32_t* idx, int ni) {
+  if (id < 0 || id >= (int)models_.size()) return;
+  GpuModel& m = models_[(size_t)id];
+  glBindVertexArray(m.vao);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ibo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)((size_t)ni * sizeof(uint32_t)), idx, GL_STATIC_DRAW);
+  m.count = ni;
+  glBindVertexArray(0);
+}
+
+void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* pal, int nPal, const Vec3& tint, float tintAmt) {
+  if (!mapReady_ || id < 0 || id >= (int)models_.size() || !models_[(size_t)id].count) return;
+  const GpuModel& m = models_[(size_t)id];
+  const MapEnv& env = look_.env;
+  glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glEnable(GL_CULL_FACE);
+  glUseProgram(progMod_);
+  glUniformMatrix4fv(umVP_, 1, GL_FALSE, curVP_.m);
+  glUniformMatrix4fv(umShVP_, 1, GL_FALSE, shadowVP_.m);
+  glUniform1i(umShTex_, 1);
+  glUniform2f(umShOn_, curShadows_ && shadowSize_ ? (quality_ == Quality::Alta ? 2.0f : 1.0f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
+  glActiveTexture(GL_TEXTURE0);
+  glUniform3f(umEye_, eye_.x, eye_.y, eye_.z);
+  glUniform3f(umHemiS_, env.hemiSky.x, env.hemiSky.y, env.hemiSky.z);
+  glUniform3f(umHemiG_, env.hemiGround.x, env.hemiGround.y, env.hemiGround.z);
+  glUniform3f(umSunDir_, env.sunDir.x, env.sunDir.y, env.sunDir.z);
+  glUniform3f(umSunCol_, env.sunColor.x, env.sunColor.y, env.sunColor.z);
+  glUniform3f(umFogCol_, env.fog.x, env.fog.y, env.fog.z);
+  glUniform1f(umFogDen_, curFog_);
+  glUniform4f(umTint_, tint.x, tint.y, tint.z, tintAmt);
+  glUniformMatrix4fv(umBones_, nBones < 16 ? nBones : 16, GL_FALSE, bones[0].m);
+  float p4[32];
+  for (int i = 0; i < 8; ++i) {
+    const ModelPal& q = pal[i < nPal ? i : 0];
+    p4[i * 4] = q.r; p4[i * 4 + 1] = q.g; p4[i * 4 + 2] = q.b; p4[i * 4 + 3] = q.emit;
+  }
+  glUniform4fv(umPal_, 8, p4);
+  glBindVertexArray(m.vao);
+  glDrawElements(GL_TRIANGLES, m.count, GL_UNSIGNED_INT, nullptr);
+  glBindVertexArray(0);
 }
 
 bool Renderer::project(const Vec3& p, float& sx, float& sy) const {
@@ -834,6 +950,10 @@ void Renderer::destroy() {
   for (auto& b : batches_) { glDeleteBuffers(1, &b.vbo); glDeleteBuffers(1, &b.ibo); glDeleteVertexArrays(1, &b.vao); }
   batches_.clear();
   destroyTargets();
+  for (auto& m : models_) if (m.used) { if (m.owner) glDeleteBuffers(1, &m.vbo); glDeleteBuffers(1, &m.ibo); glDeleteVertexArrays(1, &m.vao); }
+  models_.clear();
+  if (progMod_) glDeleteProgram(progMod_);
+  progMod_ = 0;
   if (objVbo_) glDeleteBuffers(1, &objVbo_);
   if (objVao_) glDeleteVertexArrays(1, &objVao_);
   if (fxVbo_) glDeleteBuffers(1, &fxVbo_);

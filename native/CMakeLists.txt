@@ -38,6 +38,7 @@ endif()
 add_library(arena_core STATIC
   engine/assets.cpp
   engine/gltf_loader.cpp
+  engine/model.cpp
   engine/data.cpp
   engine/weapon.cpp
   engine/collision.cpp
@@ -60,7 +61,7 @@ if(ANDROID)
 endif()
 
 # --- Juego (independiente de la plataforma) ---
-add_library(arena_game STATIC game/game.cpp game/game_bots.cpp game/game_grenade.cpp game/nav.cpp game/viewmodel.cpp game/fx.cpp game/hud.cpp game/ambience.cpp game/weather.cpp)
+add_library(arena_game STATIC game/game.cpp game/game_bots.cpp game/game_grenade.cpp game/soldier_rig.cpp game/nav.cpp game/viewmodel.cpp game/fx.cpp game/hud.cpp game/ambience.cpp game/weather.cpp)
 target_include_directories(arena_game PUBLIC game)
 target_include_directories(arena_game SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_link_libraries(arena_game PUBLIC arena_render)
@@ -94,5 +95,9 @@ else()
     target_compile_definitions(arena_bot_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
     target_link_libraries(arena_bot_tests PRIVATE arena_game)
     add_test(NAME bots_y_reglas COMMAND arena_bot_tests)
+    add_executable(arena_model_tests tests/test_models.cpp)
+    target_compile_definitions(arena_model_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
+    target_link_libraries(arena_model_tests PRIVATE arena_game)
+    add_test(NAME modelos_glb COMMAND arena_model_tests)
   endif()
 endif()

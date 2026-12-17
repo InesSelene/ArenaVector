@@ -110,14 +110,25 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
     hudTextCentered(r, cx, 62 * k, 2.2f * k, "VISION NOCTURNA", 0.6f, 1.0f, 0.67f, 0.75f * a);
   }
 
-  // mira telescópica (rifle de riel al apuntar)
-  if (d.scope && ads > 0.8f) {
-    const float a = clampf((ads - 0.8f) * 5, 0, 1), R = H * 0.42f, far = std::sqrt(W * W + H * H) * 0.5f + 4;
-    r.hudRing(cx, cy, R, far, 72, 0, 6.2832f, 0, 0, 0, 0.97f * a);
-    r.hudRect(cx - R, cy - 0.7f * k, R * 2, 1.4f * k, 0, 0, 0, 0.8f * a);
-    r.hudRect(cx - 0.7f * k, cy - R, 1.4f * k, R * 2, 0, 0, 0, 0.8f * a);
-    r.hudRing(cx, cy, R - 2 * k, R, 72, 0, 6.2832f, 0.1f, 0.1f, 0.1f, a);
-    r.hudRing(cx, cy, 0, 2.2f * k, 8, 0, 6.2832f, 1, 0.2f, 0.4f, a);
+  // ocular de la mira (ACOG/telescopio): el círculo coincide con el aro 3D de la óptica (como scopeOverlay.js)
+  if (h.ringPx > 4 && ads > 0.8f) {
+    const float a = clampf((ads - 0.8f) / 0.18f, 0, 1), R = h.ringPx, far = std::sqrt(W * W + H * H) * 0.5f + 4;
+    r.hudRing(cx, cy, R, far, 72, 0, 6.2832f, 0.02f, 0.025f, 0.03f, 0.96f * a);
+    if (h.ringKind == 2) {
+      r.hudRect(cx - R, cy - 0.5f * k, R * 2, 1.0f * k, 0.03f, 0.03f, 0.04f, 0.85f * a);
+      r.hudRect(cx - 0.5f * k, cy - R, 1.0f * k, R * 2, 0.03f, 0.03f, 0.04f, 0.85f * a);
+      r.hudRing(cx, cy, 0, 2.0f * k, 8, 0, 6.2832f, 1, 0.29f, 0.23f, a);
+    } else {
+      r.hudRect(cx - R, cy - 0.3f * k, R - 10 * k, 0.6f * k, 0.04f, 0.06f, 0.08f, 0.8f * a);
+      r.hudRect(cx + 10 * k, cy - 0.3f * k, R - 10 * k, 0.6f * k, 0.04f, 0.06f, 0.08f, 0.8f * a);
+      r.hudRect(cx - 0.3f * k, cy + 10 * k, 0.6f * k, R - 10 * k, 0.04f, 0.06f, 0.08f, 0.8f * a);
+      for (int i = 0; i < 6; ++i) {  // chevron luminoso
+        const float t = (float)i / 5.0f;
+        r.hudRect(cx - (9 - 9 * t) * k - 0.7f * k, cy + (12 - 13 * t) * k, 1.6f * k, 1.6f * k, 1.0f, 0.29f, 0.23f, a);
+        r.hudRect(cx + (9 - 9 * t) * k - 0.9f * k, cy + (12 - 13 * t) * k, 1.6f * k, 1.6f * k, 1.0f, 0.29f, 0.23f, a);
+      }
+      r.hudRing(cx, cy, 0, 1.2f * k, 8, 0, 6.2832f, 1, 0.29f, 0.23f, a);
+    }
   } else {
     // mira de cadera (se atenúa al apuntar)
     const float a = (1 - clampf(ads * 1.6f, 0, 1)) * 0.95f;
