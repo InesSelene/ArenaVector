@@ -35,7 +35,7 @@ struct RayResult {
 class Game {
  public:
   static constexpr float kBaseFov = 72.0f * kDeg;
-  static constexpr int kMaxProjectiles = 8, kMaxDrops = 8, kMaxDummies = 8, kMaxBots = 7, kMaxActors = kMaxBots + 1, kPlayerId = 0;
+  static constexpr int kMaxGrenades = 16, kMaxProjectiles = 8, kMaxDrops = 8, kMaxDummies = 8, kMaxBots = 7, kMaxActors = kMaxBots + 1, kPlayerId = 0;
 
   /// Carga data/weapons.json y el mapa (CPU). No toca GL.
   bool loadData(const std::string& mapId, std::string& err);
@@ -59,12 +59,17 @@ class Game {
   const MapData& map() const { return map_; }
   Renderer& renderer() { return renderer_; }
   const PlayerState& player() const { return player_; }
+  PlayerState& playerMut() { return player_; }  // pruebas
   const CollisionWorld& world() const { return world_; }
   WeaponState& weaponState() { return wpn_; }
   const std::vector<Dummy>& dummies() const { return dummies_; }
   std::vector<Dummy>& dummiesMut() { return dummies_; }
   const std::vector<PickSpot>& picks() const { return picks_; }
   int kills() const { return pv_.kills; }
+  /// Lanza una granada (jugador = 0, bots = 1..). Pública para pruebas.
+  void throwGrenade(int owner, const Vec3& o, const Vec3& v);
+  int grenadesLeft() const { return grenades_; }
+  int liveGrenades() const { int n = 0; for (const Grenade& g : gren_) n += g.on; return n; }
   // --- partida: todos contra todos con bots (dificultad fija alta, sin selector) ---
   /// Número de bots (0..7; por defecto 5). Llamar antes de loadData.
   void setBots(int n) { botCount_ = n < 0 ? 0 : (n > kMaxBots ? kMaxBots : n); }
@@ -99,6 +104,11 @@ class Game {
   void spawnProjectile(const Vec3& o, const Vec3& dir);
   void updateProjectiles(float dt);
   void explode(const Projectile& p, const Vec3& c);
+  // --- granadas (game_grenade.cpp) ---
+  void updateGrenades(float dt);
+  void explodeGrenade(const Grenade& g);
+  bool botThrowGrenade(Bot& b, int id, const Vec3& tgt, float td, const Vec3& eye);
+  void drawGrenades(const Vec3& eye, const Vec3& fwd);
   bool damageDummy(int i, float dmg, bool head);
   void updatePickups(float dt, InputState& in, bool pressPickup);
   void spawnDrop(const WeaponSlot& s);
@@ -148,6 +158,9 @@ class Game {
   std::vector<Dummy> dummies_;
   std::vector<PickSpot> picks_;
   Projectile proj_[kMaxProjectiles];
+  Grenade gren_[kMaxGrenades];
+  int grenades_ = 2;      // granadas del jugador
+  float throwT_ = 0;      // >0: animación de lanzar en curso (la granada sale al llegar a 0)
   float acc_ = 0, time_ = 0, fov_ = kBaseFov, flashT_ = 0, flashRot_ = 0, hitT_ = 0, killT_ = 0, tipT_ = 0, pickCd_ = 0, ammoReq_ = 0, fps_ = 60;
   bool hitHead_ = false, enemyAimed_ = false;
   int nearPick_ = -1, spawnIndex_ = 0;

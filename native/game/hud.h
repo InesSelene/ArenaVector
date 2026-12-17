@@ -21,6 +21,7 @@ struct HudState {
   float nv = 0;             // visión nocturna 0..1 (capa verde)
   float hp = 100, sh = 100; // vida y escudo (0..100)
   bool dead = false;
+  int grenades = 0;         // granadas que le quedan al jugador
   float respawnIn = 0;      // s hasta reaparecer (si dead)
   float hurt = 0;           // destello rojo 0..1
   struct Ind { float ang = 0, a = 0; };  // indicador de dirección del daño: ángulo en pantalla (0 = delante, + = derecha) y opacidad

@@ -8,18 +8,19 @@
 
 namespace av {
 
-/// Dificultad (web: DIFFS[3] «Veterano», fija en Game.js: BOT_DIFF = 3). El dueño no quiere selector.
+/// Dificultad fija «tryhard» (el dueño no quiere selector): entre «Veterano» (web: DIFFS[3], BOT_DIFF = 3) y «Leyenda» (DIFFS[4]).
 struct BotDiff {
-  float react0 = 0.17f, react1 = 0.25f;  // reacción al ver a un enemigo (s)
-  float acc = 0.38f;                     // multiplicador de dispersión
-  float turn = 10.0f;                    // velocidad de giro
-  float dmg = 1.0f;                      // multiplicador de daño
-  float head = 0.28f;                    // probabilidad de apuntar a la cabeza
-  float hear = 55.0f;                    // radio al que oyen disparos (m)
-  float flank = 0.6f;                    // probabilidad de flanquear
+  float react0 = 0.13f, react1 = 0.2f;   // reacción al ver a un enemigo (s)   (web Veterano 0.17-0.25)
+  float acc = 0.22f;                     // multiplicador de dispersión        (0.38; Leyenda 0.26)
+  float turn = 12.0f;                    // velocidad de giro                  (10)
+  float dmg = 1.2f;                      // multiplicador de daño             (1.0)
+  float head = 0.35f;                    // probabilidad de apuntar a la cabeza (0.28)
+  float hear = 60.0f;                    // radio al que oyen disparos (m)     (55)
+  float flank = 0.65f;                   // probabilidad de flanquear          (0.6)
   float retreat = 45.0f;                 // escudo bajo el que se retiran a cubrirse
-  float agg = 0.85f;                     // agresividad 0..1
-  float scan = 0.14f;                    // s entre miradas
+  float agg = 0.9f;                      // agresividad 0..1                   (0.85)
+  float scan = 0.12f;                    // s entre miradas                    (0.14)
+  float gren = 0.55f;                    // probabilidad de lanzar granada     (0.5)
 };
 
 struct Bot {
@@ -40,6 +41,8 @@ struct Bot {
   bool hasLast = false, hasThreat = false;
   Vec3 lastSeen, threat;
   float think = 0, scan = 0, react = 0, seenT = 0, lostT = 0, chaseT = 0, lookT = 0, coverT = 0, coverCd = 0, hurtAt = -99;
+  int grens = 2;
+  float grenCd = 0;
   float strafeT = 0, jumpT = 2, pauseT = 0, pulseT = 0, refT = 0, rpT = 0, lost = 0, animT = 0, flash = 0, muzzle = 0, deadT = 0;
   int strafe = 1, stuck = 0;
   bool flanked = false;

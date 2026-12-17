@@ -29,6 +29,8 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
   hitT_ = killT_ = tipT_ = flashT_ = 0; fov_ = kBaseFov;
   time_ = 0;
   for (auto& p : proj_) p.on = false;
+  for (auto& q : gren_) q.on = false;
+  grenades_ = 2; throwT_ = 0;
   for (auto& f : feed_) f.t = 0;
   for (auto& h : hitInd_) h.t = 0;
   respawn(0);
@@ -354,8 +356,17 @@ void Game::stepFixed(InputState& in, bool first) {
   if (player_.pos.y < params_.fallLimit) { if (!dead) damageActor(kPlayerId, 999.0f, kPlayerId, false, player_.pos, "vacio"); else respawn(spawnIndex_ + 1); }
   WeaponInput wi;
   if (!dead) {
-    wi.fire = in.fire; wi.firePressed = first && in.firePress; wi.ads = in.ads;
+    wi.fire = in.fire && throwT_ <= 0; wi.firePressed = first && in.firePress; wi.ads = in.ads;
     wi.reload = first && in.reloadPress; wi.swap = first && in.switchPress;
+  }
+  // granada del jugador: pulsar (G / GRANADA) arranca el lanzamiento; la granada sale 0,3 s después (animación de la web: gr_release)
+  if (!dead && first && in.grenadePress && grenades_ > 0 && throwT_ <= 0 && !wpn_.reloading()) { --grenades_; throwT_ = 0.3f; }
+  if (throwT_ > 0 && (throwT_ -= kStep) <= 0) {
+    throwT_ = 0;
+    if (!dead) {
+      const Vec3 d = forwardFromAngles(player_.yaw, player_.pitch), right = normalize(cross(d, Vec3{0, 1, 0}));
+      throwGrenade(kPlayerId, eye() + d * 0.6f - right * 0.12f + Vec3{0, -0.12f, 0}, d * 17.0f + Vec3{0, 3.5f, 0});
+    }
   }
   wpn_.step(kStep, wi, ev_);
   if (ev_.swapped && wpn_.cur().def) setTip(wpn_.cur().def->name.c_str());
@@ -363,6 +374,7 @@ void Game::stepFixed(InputState& in, bool first) {
   if (!dead) updatePickups(kStep, in, first && in.pickupPress);
   else hasPrompt_ = false;
   updateProjectiles(kStep);
+  updateGrenades(kStep);
   for (auto& m : dummies_) {
     m.flash = std::max(0.0f, m.flash - kStep);
     if (m.dead && (m.respawnT -= kStep) <= 0) { m.dead = false; m.hp = m.maxHp; }
@@ -403,7 +415,7 @@ void Game::update(float dt, InputState& in) {
     first = false; ran = true;
     acc_ -= kStep;
   }
-  if (ran) in.firePress = in.reloadPress = in.switchPress = in.pickupPress = false;
+  if (ran) in.firePress = in.reloadPress = in.switchPress = in.pickupPress = in.grenadePress = false;
   hitT_ = std::max(0.0f, hitT_ - dt); killT_ = std::max(0.0f, killT_ - dt); tipT_ = std::max(0.0f, tipT_ - dt);
   in.touch.btn[BtnPickup].visible = hasPrompt_;
 }
@@ -468,6 +480,7 @@ void Game::render(const InputState& in) {
     if (!p.on) continue;
     renderer_.objBox(makeTRS(p.pos, 0.4f, time_ * 9.0f, 0.2f, 1), {0.09f, 0.09f, 0.09f}, {1.0f, 0.55f, 0.15f}, 1.0f);
   }
+  drawGrenades(cam.eye, fwd);
   fx_.draw(renderer_, cam.eye);
   weather_.draw(renderer_, cam.eye, time_, amb_.fx(), amb_.fxIntensity(), Weather::countFor(renderer_.quality()));
   renderer_.flushWorld();
@@ -495,6 +508,7 @@ void Game::render(const InputState& in) {
   hs.tip = tip_; hs.tipT = tipT_;
   hs.touch = in.touch.enabled;
   hs.nv = amb_.nightVision();
+  hs.grenades = grenades_;
   hs.hp = pv_.hp; hs.sh = pv_.sh; hs.dead = pv_.dead; hs.respawnIn = std::max(0.0f, pv_.respawnAt - time_);
   hs.hurt = hurtFlash_ / 0.16f;
   for (int i = 0; i < 4; ++i) {

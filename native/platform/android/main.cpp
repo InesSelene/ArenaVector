@@ -163,6 +163,7 @@ void layoutTouch() {
   set(BtnReload, W - u * 0.40f, u * 0.50f, u * 0.06f);
   set(BtnSwitch, W - u * 0.14f, u * 0.36f, u * 0.06f);
   set(BtnPickup, W - u * 0.55f, u * 0.32f, u * 0.07f);
+  set(BtnGrenade, W - u * 0.33f, u * 0.25f, u * 0.062f);
 }
 
 /// Botón bajo (x, y) o -1. Se usa un radio algo mayor que el dibujado para que sea fácil de pulsar.
@@ -187,6 +188,7 @@ void pressButton(int b, bool down) {
     case BtnReload: if (down) g.in.reloadPress = true; break;
     case BtnSwitch: if (down) g.in.switchPress = true; break;
     case BtnPickup: if (down) g.in.pickupPress = true; break;
+    case BtnGrenade: if (down) g.in.grenadePress = true; break;
     default: break;
   }
 }

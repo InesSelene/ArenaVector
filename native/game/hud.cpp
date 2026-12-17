@@ -162,6 +162,10 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
       std::snprintf(buf, sizeof buf, "/ %d", s.reserve);
       hudText(r, px + aw + 8 * k, py + 48 * k, 2.6f * k, buf, 0.75f, 0.8f, 0.85f, 1);
     }
+    if (h.grenades > 0) {  // granadas: tantos puntos como quedan, en el color de la mecha
+      for (int i = 0; i < h.grenades && i < 4; ++i) r.hudRect(px + (float)i * 18 * k, py + 118 * k, 12 * k, 12 * k, 1.0f, 0.5f, 0.17f, 0.95f);
+      hudText(r, px + (float)std::min(h.grenades, 4) * 18 * k + 6 * k, py + 116 * k, 2.0f * k, h.touch ? "GRANADA" : "G GRANADA", 0.75f, 0.8f, 0.85f, 1);
+    }
     const WeaponSlot& o = w.other();
     if (o.def) {
       if (o.def->hasHeat) std::snprintf(buf, sizeof buf, "%s  CALOR %d%%", o.def->shortName.c_str(), (int)std::lround(o.heat * 100));
@@ -242,6 +246,7 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
     button(r, t.btn[BtnSwitch], "CAMBIO", 1, 1, 1);
     button(r, t.btn[BtnPickup], "RECOGER", 1.0f, 0.9f, 0.3f);
     button(r, t.btn[BtnJump], "SALTO", 1, 1, 1);
+    button(r, t.btn[BtnGrenade], "GRANADA", 1.0f, 0.55f, 0.2f);
   }
 }
 

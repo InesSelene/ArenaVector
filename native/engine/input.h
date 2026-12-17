@@ -4,7 +4,7 @@
 namespace av {
 
 /// Botones táctiles del lado derecho (posición y radio en píxeles de pantalla).
-enum TouchBtn { BtnFire = 0, BtnAds, BtnReload, BtnSwitch, BtnPickup, BtnJump, BtnCount };
+enum TouchBtn { BtnFire = 0, BtnAds, BtnReload, BtnSwitch, BtnPickup, BtnJump, BtnGrenade, BtnCount };
 struct TouchButton { float x = 0, y = 0, r = 0; bool down = false, visible = true; };
 
 struct TouchHud {            // lo que el HUD dibuja para el control táctil (Android)
@@ -23,7 +23,7 @@ struct InputState {
   bool fire = false;    // mantenido
   bool ads = false;     // mantenido (apuntar)
   // Flancos: la plataforma los pone a true al pulsar; el juego los consume (los pone a false) en update().
-  bool firePress = false, reloadPress = false, switchPress = false, pickupPress = false;
+  bool firePress = false, reloadPress = false, switchPress = false, pickupPress = false, grenadePress = false;
   TouchHud touch;
 };
 

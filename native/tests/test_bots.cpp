@@ -2,7 +2,9 @@
 // sin GL en la que un bot acaba matando al jugador (que está quieto).
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <vector>
 
 #include "assets.h"
 #include "data.h"
@@ -62,6 +64,67 @@ int main(int argc, char** argv) {
       }
     CHECK(tot > 0 && ok == tot, "%s: camino entre spawns %d/%d", id, ok, tot);
     std::printf("%s: nav %d nodos %d aristas %d comp., caminos entre spawns %d/%d\n", id, nav.nodeCount(), nav.edgeCount(), nav.components(), ok, tot);
+  }
+
+
+  // --- letalidad: un bot contra un jugador quieto a ~25 m con línea de visión debe matarlo en < 8 s ---
+  for (const char* id : maps) {
+    Game g;
+    g.setBots(1);
+    CHECK(g.loadData(id, err), "%s", err.c_str());
+    const NavGraph& nav = g.nav();
+    // pares de nodos del grafo a 22..28 m con visión directa a la altura del pecho
+    struct Pair { int a, b; };
+    std::vector<Pair> pairs;
+    for (int i = 0; i < nav.nodeCount() && pairs.size() < 6; ++i)
+      for (int j = i + 1; j < nav.nodeCount() && pairs.size() < 6; ++j) {
+        const Vec3 &a = nav.node(i), &b = nav.node(j);
+        const float d = std::hypot(a.x - b.x, a.z - b.z);
+        if (d < 22 || d > 28 || std::fabs(a.y - b.y) > 1.0f) continue;
+        const Vec3 o{a.x, a.y + 1.3f, a.z}, t{b.x, b.y + 1.3f, b.z}, dir = normalize(t - o);
+        if (g.world().raycast(o, dir, length(t - o)) >= 0) continue;
+        if (!pairs.empty() && std::hypot(pairs.back().a - i, 0.0f) < 3) continue;  // variedad
+        pairs.push_back({i, j});
+      }
+    CHECK(!pairs.empty(), "%s: sin pares a 25 m con visión", id);
+    float worst = 0, sum = 0;
+    int n = 0;
+    for (const Pair& pr : pairs) {
+      Game h;
+      h.setBots(1);
+      h.loadData(id, err);
+      const Vec3 pa = h.nav().node(pr.a), pb = h.nav().node(pr.b);
+      h.playerMut().pos = {pa.x, pa.y + 0.05f, pa.z};
+      h.playerMut().vel = {0, 0, 0};
+      Bot& bt = h.botsMut()[0];
+      bt.ps.pos = {pb.x, pb.y + 0.05f, pb.z};
+      bt.ps.yaw = std::atan2(-(pa.x - pb.x), -(pa.z - pb.z));
+      InputState in;
+      float t = 0;
+      while (t < 30.0f && h.vitals().deaths == 0) { h.update(kDt, in); t += kDt; if (std::getenv("DBG") && (int)(t * 60) % 30 == 0) std::printf("  t=%.1f st=%d bhp=%.0f tid=%d d=%.1f sh=%.0f hp=%.0f ammo=%d grens=%d live=%d\n", t, (int)bt.st, bt.vit.hp, bt.tid, std::hypot(bt.ps.pos.x - h.player().pos.x, bt.ps.pos.z - h.player().pos.z), h.vitals().sh, h.vitals().hp, bt.wpn.cur().ammo, bt.grens, h.liveGrenades()); }
+      std::printf("%s: bot (%s, %d disparos) a %.0f m mata al jugador quieto en %.2f s\n", id, bt.wpn.cur().def->key.c_str(), bt.wpn.totalShots(), std::hypot(pa.x - pb.x, pa.z - pb.z), t);
+      CHECK(h.vitals().deaths > 0 && t < 8.0f, "%s: el bot tarda %.1f s en matar a un jugador quieto a ~25 m", id, t);
+      worst = std::max(worst, t); sum += t; ++n;
+    }
+    if (n) std::printf("%s: tiempo para matar: medio %.2f s, peor %.2f s\n", id, sum / (float)n, worst);
+  }
+
+  // --- granadas: mecha de 1,8 s y daño por distancia con visión (muñecos inmóviles) ---
+  {
+    Game g;
+    g.setBots(0);
+    g.setDummies(true);
+    CHECK(g.loadData("kepler", err), "%s", err.c_str());
+    Dummy& d0 = g.dummiesMut()[0];
+    const Vec3 p = d0.pos;
+    InputState in;
+    g.throwGrenade(Game::kPlayerId, {p.x, p.y + 0.5f, p.z}, {0, 0, 0});
+    CHECK(g.liveGrenades() == 1, "la granada debe estar en vuelo");
+    for (float t = 0; t < 1.6f; t += kDt) g.update(kDt, in);
+    CHECK(g.liveGrenades() == 1 && d0.hp == 100.0f, "no explota antes de 1,8 s (hp=%.0f)", d0.hp);
+    for (float t = 0; t < 0.4f; t += kDt) g.update(kDt, in);
+    CHECK(g.liveGrenades() == 0, "explota a los 1,8 s");
+    CHECK(d0.dead || d0.hp < 20.0f, "una granada a los pies casi mata (hp=%.0f)", d0.hp);
   }
 
   // --- simulación: 1 bot contra un jugador quieto; algún bot lo mata ---

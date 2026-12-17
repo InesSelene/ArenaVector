@@ -15,7 +15,7 @@ constexpr float kPickRespawn = 30.0f;
 const BotDiff D;
 const char* const kBotNames[Game::kMaxBots] = {"Kestrel", "Orion", "Vega", "Talos", "Nova", "Rook", "Zeta"};
 const Vec3 kBotColors[Game::kMaxBots] = {{1.0f, 0.3f, 0.28f}, {1.0f, 0.65f, 0.15f}, {0.35f, 0.9f, 0.4f}, {0.85f, 0.35f, 0.95f}, {1.0f, 0.9f, 0.25f}, {0.2f, 0.9f, 0.85f}, {0.95f, 0.95f, 0.95f}};
-const char* const kBotWeapons[] = {"rifle", "rifle", "smg", "carbine", "pistol", "shotgun"};
+const char* const kBotWeapons[] = {"rifle", "rifle", "smg", "carbine", "rifle", "carbine"};  // tryhard: sin pistola ni escopeta de inicio (las recogen del suelo)
 /// Armas que un bot sabe usar (el lanzacohetes y el arco no).
 int wantOf(const std::string& k) {
   if (k == "rail" || k == "rifle" || k == "carbine") return 4;
@@ -90,6 +90,7 @@ void Game::respawnActor(int id) {
   if (id == kPlayerId) {
     respawn(si);
     pv_.reset();
+    grenades_ = 2; throwT_ = 0;
     wpn_.init(weapons_);
     deadT_ = 0;
     return;
@@ -106,6 +107,7 @@ void Game::respawnActor(int id) {
   if (d) b.wpn.equip(0, d, d->mag, d->reserve);
   b.st = Bot::Patrol; b.plen = 0; b.pi = 0; b.goal = -1; b.tid = -1; b.hasLast = b.hasThreat = false; b.gk = 0;
   b.react = 0; b.pauseT = b.pulseT = 0; b.coverCd = 0; b.think = 0.2f;
+  b.grens = 2; b.grenCd = 6.0f + rr(0, 8.0f);
 }
 
 /* ---------- daño y bajas ---------- */
@@ -314,8 +316,13 @@ void Game::botReposition(Bot& b) {
 void Game::botSafe(const Bot& b, float& wx, float& wz, float dist) const {
   if (!(wx || wz) || !b.ps.grounded) return;
   const float l = std::hypot(wx, wz);
-  const Vec3 o{b.ps.pos.x + wx / l * dist, b.ps.pos.y + 0.7f, b.ps.pos.z + wz / l * dist};
-  if (world_.raycast(o, {0, -1, 0}, 2.4f) >= 0) return;  // hay suelo a <= 1,7 m de caída (bajar de una plataforma está bien; la lava no tiene suelo)
+  const float ux = wx / l, uz = wz / l;
+  bool ok = true;  // hay suelo a <= 1,7 m de caída (bajar de una plataforma está bien; la lava no tiene suelo) bajo el punto y a sus lados (cuerpo ancho)
+  for (int k = -1; k <= 1 && ok; ++k) {
+    const Vec3 o{b.ps.pos.x + ux * dist - uz * 0.4f * (float)k, b.ps.pos.y + 0.7f, b.ps.pos.z + uz * dist + ux * 0.4f * (float)k};
+    ok = world_.raycast(o, {0, -1, 0}, 2.4f) >= 0;
+  }
+  if (ok) return;
   wx = wz = 0;
 }
 
@@ -395,7 +402,7 @@ void Game::botThink(Bot& b, int id, float dt) {
   const WeaponDef* W = b.wpn.cur().def;
   if (!W) return;
   const Vec3 pos = b.ps.pos, eye{pos.x, pos.y + 1.6f, pos.z};
-  b.think -= dt; b.scan -= dt; b.goalT -= dt; b.react -= dt; b.strafeT -= dt; b.jumpT -= dt; b.lostT += dt; b.pauseT -= dt; b.pulseT -= dt;
+  b.think -= dt; b.scan -= dt; b.grenCd -= dt; b.goalT -= dt; b.react -= dt; b.strafeT -= dt; b.jumpT -= dt; b.lostT += dt; b.pauseT -= dt; b.pulseT -= dt;
   const bool navReady = nav_.nodeCount() > 0;
 
   // --- percepción
@@ -457,6 +464,12 @@ void Game::botThink(Bot& b, int id, float dt) {
       if (!(gi >= 0 && botSetGoal(b, gi))) b.chaseT = 0;
     }
     if (b.hasLast && W->reload > 0 && b.wpn.cur().ammo < W->mag / 2) wantReload = true;  // recarga táctica mientras busca
+    // granada a donde se escondió
+    if (b.hasLast && b.grens > 0 && b.grenCd <= 0 && D.gren >= 0.3f) {
+      b.grenCd = 1.5f;
+      const float d = std::hypot(ls.x - pos.x, ls.z - pos.z);
+      if (d > 9 && d < 24 && rnd() < D.gren * 0.4f) { if (botThrowGrenade(b, id, ls, d, eye)) b.grenCd = (14.0f + rnd() * 8.0f) * (1.2f - D.agg * 0.6f); }
+    }
     float f[2];
     if (botFollow(b, f)) { wx = f[0]; wz = f[1]; }
     else if (b.gk == 1) { b.gk = 0; b.plen = 0; b.chaseT = std::max(b.chaseT, 5.0f); }  // en posición de flanqueo: ahora a por él
@@ -509,6 +522,12 @@ void Game::botThink(Bot& b, int id, float dt) {
   if (!hasTgt) b.ps.pitch *= 0.9f;
   else b.ps.pitch = std::atan2(tgt.y + 1.25f - (pos.y + 1.6f), hdist(tgt, pos)) * 0.6f;
 
+  // granada contra el objetivo a la vista
+  if (hasTgt && b.grens > 0 && b.grenCd <= 0 && td > 9 && td < 26 && b.react <= 0) {
+    b.grenCd = 1.0f;
+    if (rnd() < D.gren) { if (botThrowGrenade(b, id, tgt, td, eye)) b.grenCd = (14.0f + rnd() * 8.0f) * (1.2f - D.agg * 0.6f); }
+  }
+
   // --- disparo (mismo WeaponState que el jugador)
   WeaponInput wi;
   const std::string& type = W->type;
@@ -528,7 +547,7 @@ void Game::botThink(Bot& b, int id, float dt) {
   const float calm = 1.2f - D.agg * 0.6f;  // los agresivos hacen menos pausas
   for (int s = 0; s < ev.shots; ++s) {
     botShoot(b, id);
-    if (type == "auto" || type == "beam") { if (rnd() < 0.12f * calm) b.pauseT = 0.6f; b.pulseT = std::max(b.pulseT, 0.12f - W->rate); }
+    if (type == "auto" || type == "beam") { if (rnd() < 0.035f * calm) b.pauseT = 0.45f;  /* tryhard: pocas pausas (web: 0.12 y 0.6 s) */ b.pulseT = std::max(b.pulseT, 0.12f - W->rate); }
     else if (type == "charge") b.pulseT = 0.6f + rnd() * 0.3f;
     else b.pulseT = (0.15f + rnd() * 0.15f) * calm + std::max(0.0f, 0.12f - W->rate);
   }

@@ -109,7 +109,8 @@ int main(int argc, char** argv) {
     t.enabled = true; t.joyRadius = u * 0.14f; t.joyActive = true;
     t.joyBaseX = t.joyKnobX = Wf * 0.16f; t.joyBaseY = t.joyKnobY = u * 0.72f;
     const float pos[BtnCount][3] = {{Wf - u * 0.20f, u * 0.62f, u * 0.115f}, {Wf - u * 0.43f, u * 0.76f, u * 0.075f}, {Wf - u * 0.40f, u * 0.50f, u * 0.06f},
-                                    {Wf - u * 0.14f, u * 0.36f, u * 0.06f}, {Wf - u * 0.55f, u * 0.32f, u * 0.07f}, {Wf - u * 0.15f, u * 0.88f, u * 0.075f}};
+                                    {Wf - u * 0.14f, u * 0.36f, u * 0.06f}, {Wf - u * 0.55f, u * 0.32f, u * 0.07f}, {Wf - u * 0.15f, u * 0.88f, u * 0.075f},
+                                    {Wf - u * 0.33f, u * 0.25f, u * 0.062f}};
     for (int b = 0; b < BtnCount; ++b) { t.btn[b].x = pos[b][0]; t.btn[b].y = pos[b][1]; t.btn[b].r = pos[b][2]; }
   }
   bool keys[SDL_NUM_SCANCODES] = {false};
@@ -133,6 +134,7 @@ int main(int argc, char** argv) {
           if (e.key.keysym.scancode == SDL_SCANCODE_R) in.reloadPress = true;
           if (e.key.keysym.scancode == SDL_SCANCODE_Q) in.switchPress = true;
           if (e.key.keysym.scancode == SDL_SCANCODE_E) in.pickupPress = true;
+          if (e.key.keysym.scancode == SDL_SCANCODE_G) in.grenadePress = true;
         }
       } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
         const bool down = e.type == SDL_MOUSEBUTTONDOWN;
