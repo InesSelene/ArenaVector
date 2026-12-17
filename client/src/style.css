@@ -417,3 +417,22 @@ input[type=range],input[type=checkbox]{accent-color:#cfe3ee}
 body.nv #hud::before{content:"VISIÓN NOCTURNA";position:absolute;inset:0;z-index:-1;padding:calc(var(--st,8px) + 4.2em) 0 0;text-align:center;font:700 .75em var(--f);letter-spacing:.3em;color:rgba(150,255,170,.75);
   background:radial-gradient(ellipse at center,rgba(60,255,110,.07) 45%,rgba(0,30,8,.55) 100%),repeating-linear-gradient(0deg,rgba(0,0,0,.08) 0 1px,transparent 1px 3px);animation:nvOn .5s ease-out}
 @keyframes nvOn{0%{opacity:0;filter:brightness(3)}100%{opacity:1}}
+
+/* ======== v3.4: HUD y botones que escalan con la pantalla (cualquier relación de aspecto, notch incluido) ======== */
+:root{--vs:1}
+@media (max-height:370px){:root{--vs:.9}}
+@media (min-height:470px){:root{--vs:1.15}}
+@media (min-height:600px){:root{--vs:1.35}}
+@media (min-height:760px){:root{--vs:1.55}}
+body.touch #hud{font-size:calc(12.5px * var(--vs))}
+#tcl{transform:scale(calc(var(--bs,1) * var(--vs)))}
+#joyHint{transform:scale(var(--vs));transform-origin:left bottom}
+#tBoard,#tPause{width:calc(44px * var(--vs));height:calc(44px * var(--vs))}
+#tBoard{right:calc(var(--sr) + 52px * var(--vs))}
+body.touch #topc{right:calc(var(--sr) + 108px * var(--vs))}
+/* pantallas muy anchas (21:9 o más): el HUD no se va a los extremos */
+@media (min-aspect-ratio:21/9){#hud{--sl:max(4vw,var(--sa-l));--sr:max(4vw,var(--sa-r))}}
+body.touch #feed{top:calc(var(--st) + 50px * var(--vs))}
+body.touch #vitals{max-width:28vw}
+/* pantallas poco anchas (tabletas 4:3, 16:10): el marcador baja bajo los botones de pausa y el feed debajo */
+@media (max-aspect-ratio:16/10){body.touch #topc{top:calc(var(--st) + 52px * var(--vs));right:var(--sr)}body.touch #feed{top:calc(var(--st) + 100px * var(--vs))}}
