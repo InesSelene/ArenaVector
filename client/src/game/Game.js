@@ -467,8 +467,9 @@ export class Game {
     this.net.broadcast({ t: 'boom', id, p: arr(c), r: R });
   }
   boomAt(c, R, id) {
-    this.fx.boom(c, R); this.audio.play('boom', this.volAt(c) + 0.15);
-    { const dc = V3.Distance(c, this.cam.globalPosition); this.shake = Math.max(this.shake, Math.max(0, 1 - dc / (R * 4.5)) * 1.3); }
+    let gnd = null; { const r = this.ray('x', c.add(new V3(0, 0.6, 0)), new V3(0, -1, 0), 3); if (r.normal) gnd = { p: r.end, n: r.normal }; }
+    this.fx.boom(c, R, gnd); this.audio.play('boom', this.volAt(c) + 0.15);
+    { const dc = V3.Distance(c, this.cam.globalPosition); this.shake = Math.max(this.shake, Math.max(0, 1 - dc / (R * 5)) ** 0.8 * 2.1); if (dc < R * 1.6 && this.audio.ring) this.audio.ring(Math.min(1, 1.2 - dc / (R * 1.6))); }
     if (id) { const j = this.PR.findIndex((p) => p.id === id); if (j >= 0) { this.PR[j].m.dispose(); this.PR.splice(j, 1); } }
     // empuje (salto con cohete) al jugador local
     if (this.me && this.phase === 'play') {

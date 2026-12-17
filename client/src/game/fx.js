@@ -20,7 +20,7 @@ export function kindOf(name) {
 export class Fx {
   constructor(scene) {
     this.scene = scene; this.list = []; this.pool = []; this.lowQ = false; this.light = null;
-    this._initSparks(140); this._initDecals(32); this._initCasings(8);
+    this._initSparks(260); this._initDecals(32); this._initCasings(8);
   }
   /* ---------- trazadores ---------- */
   _box() { const m = this.pool.pop() || MB.CreateBox('tr', { size: 1 }, this.scene); m.setEnabled(true); m.isPickable = false; return m; }
@@ -50,22 +50,53 @@ export class Fx {
     this.list.push({ m, life: 0.05, mf: true });
   }
   spark(p, hex, d = 0.15, life = 0.12) { this.impact(p, null, 'wall'); }
-  /** Explosión: destello, bola de fuego, onda expansiva en anillo, chispas, humo y luz breve. */
-  boom(p, radius = 4.5) {
+  /** Explosión: destello, bola de fuego que se expande y se oscurece en humo, onda en anillo sobre el suelo, chispas + escombros,
+   *  columna de humo, luz breve y marca quemada que se desvanece. Todo de pools (en calidad baja, menos partículas). ground = {p, n} opcional. */
+  boom(p, radius = 4.5, ground = null) {
     if (!this.boomS) {
       this.boomS = MB.CreateSphere('bm', { diameter: 1, segments: 8 }, this.scene); this.boomS.setEnabled(false);
-      this.boomR = MB.CreateTorus('bring', { diameter: 1, thickness: 0.025, tessellation: 28 }, this.scene); this.boomR.setEnabled(false);
+      this.boomR = MB.CreateTorus('bring', { diameter: 1, thickness: 0.05, tessellation: 32 }, this.scene); this.boomR.setEnabled(false);
       this.boomF = MB.CreateSphere('bflash', { diameter: 1, segments: 6 }, this.scene); this.boomF.setEnabled(false);
       this.mFire = mat('boomM', '#000000', { em: '#ff8a2e', noLight: 1 }); this.mRing = mat('boomRing', '#000000', { em: '#ffd9a0', noLight: 1 }); this.mFlash = mat('boomFl', '#000000', { em: '#ffffff', noLight: 1 });
-      this.boomPool = [];
+      this.mSmoke = mat('boomSmoke', '#34302c', { spec: 0, noLight: 1 }); this.mCore = mat('boomCore', '#000000', { em: '#ffc15a', noLight: 1 });
+      this.boomPool = []; this.colQ = [];
     }
+    const lo = this.lowQ;
     const mk = (src, mt) => { const m = (this.boomPool.find((q) => q.src === src && !q.m.isEnabled()) || {}).m || (() => { const c = src.clone('bx'); this.boomPool.push({ src, m: c }); return c; })(); m.setEnabled(true); m.material = mt; m.isPickable = false; m.position.copyFrom(p); m.scaling.setAll(0.2); m.visibility = 1; return m; };
-    const fl = mk(this.boomF, this.mFlash), fb = mk(this.boomS, this.mFire), rg = mk(this.boomR, this.mRing);
-    rg.position.y += 0.15;
-    this.list.push({ m: fl, life: 0.1, max: 0.1, kind: 'flash', r: radius * 0.45 }, { m: fb, life: 0.4, max: 0.4, kind: 'fire', r: radius * 0.85 }, { m: rg, life: 0.45, max: 0.45, kind: 'ring', r: radius * 2.2 });
-    this.impact(p, V3.Up(), 'fire', 34);
-    for (let i = 0; i < 12; i++) this.puff(p.add(new V3((Math.random() - 0.5) * radius * 0.6, 0.3 + Math.random() * radius * 0.4, (Math.random() - 0.5) * radius * 0.6)), new V3((Math.random() - 0.5) * 1.5, 1.2 + Math.random() * 1.6, (Math.random() - 0.5) * 1.5), [0.55, 0.5, 0.46], 0.55 + Math.random() * 0.4, 1.1 + Math.random() * 0.8);
-    this.flashLight(p.add(new V3(0, 1, 0)), '#ffb066', 1.5, 0.22, 12);
+    const fl = mk(this.boomF, this.mFlash), core = mk(this.boomS, this.mCore), fb = mk(this.boomS, this.mFire), sm = mk(this.boomS, this.mSmoke), rg = mk(this.boomR, this.mRing);
+    const gy = ground ? ground.p.y : p.y; rg.position.set(p.x, gy + 0.08, p.z); sm.visibility = 0;
+    this.list.push({ m: fl, life: 0.12, max: 0.12, kind: 'flash', r: radius * 0.6 }, { m: core, life: 0.22, max: 0.22, kind: 'core', r: radius * 0.7 }, { m: fb, life: 0.5, max: 0.5, kind: 'fire', r: radius * 1.0 },
+      { m: sm, life: 1.5, max: 1.5, kind: 'smokeball', r: radius * 1.15 }, { m: rg, life: 0.5, max: 0.5, kind: 'ring', r: radius * 2.6 });
+    // chispas calientes y escombros (misma malla de partículas)
+    const nSp = lo ? 10 : 26, nDb = lo ? 8 : 22;
+    this.impact(p, V3.Up(), 'fire', nSp);
+    for (let i = 0; i < nDb; i++) {
+      const q = this.sp[this.spNext], a = Math.random() * 6.283, v = (4 + Math.random() * 8) * (0.6 + radius * 0.12); this.spNext = (this.spNext + 1) % this.SN;
+      q.x = p.x; q.y = p.y + 0.2; q.z = p.z; q.vx = Math.cos(a) * v; q.vz = Math.sin(a) * v; q.vy = 3 + Math.random() * 7; q.gr = 16; q.puff = 0; q.l = q.m = 0.5 + Math.random() * 0.6; q.s = 0.05 + Math.random() * 0.06;
+      if (i % 3) { q.r = 0.32; q.g = 0.26; q.b = 0.2; } else { q.r = 1; q.g = 0.55; q.b = 0.15; }
+    }
+    // anillo de polvo a ras de suelo que sale disparado hacia fuera
+    for (let i = 0; i < (lo ? 6 : 14); i++) { const a = (i / (lo ? 6 : 14)) * 6.283 + Math.random() * 0.4; this.puff(new V3(p.x, gy + 0.2, p.z), new V3(Math.cos(a) * (5 + Math.random() * 3), 0.3, Math.sin(a) * (5 + Math.random() * 3)), [0.5, 0.45, 0.4], 0.5 + Math.random() * 0.4, 0.9 + Math.random() * 0.3); }
+    // columna de humo: se va soltando durante ~1 s
+    this.colQ.push({ p: p.clone(), t: 0, n: lo ? 6 : 14 });
+    if (ground && ground.n && this.scorchMark) this.scorchMark(ground.p, ground.n, radius);
+    this.flashLight(p.add(new V3(0, 1, 0)), '#ffb066', 2.4, 0.3, 16);
+  }
+  /** Marca quemada en el suelo: pool de 4 discos que se desvanecen. */
+  scorchMark(p, n, radius) {
+    if (!this.scPool) {
+      const t = new B.DynamicTexture('scT', { width: 128, height: 128 }, this.scene, true), g = t.getContext(), r = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+      r.addColorStop(0, 'rgba(6,5,4,.95)'); r.addColorStop(0.45, 'rgba(14,11,9,.7)'); r.addColorStop(0.8, 'rgba(20,16,12,.25)'); r.addColorStop(1, 'rgba(20,16,12,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+      for (let i = 0; i < 14; i++) { const a = i * 0.9, l = 38 + (i % 4) * 7; g.strokeStyle = 'rgba(8,6,5,.5)'; g.lineWidth = 2; g.beginPath(); g.moveTo(64 + Math.cos(a) * 16, 64 + Math.sin(a) * 16); g.lineTo(64 + Math.cos(a) * l, 64 + Math.sin(a) * l); g.stroke(); }
+      t.update(); t.hasAlpha = true;
+      const m = new B.StandardMaterial('scM', this.scene); m.diffuseTexture = t; m.useAlphaFromDiffuseTexture = true; m.disableLighting = true; m.emissiveColor = B.Color3.Black(); m.specularColor = B.Color3.Black(); m.zOffset = -3; m.backFaceCulling = false; m.disableDepthWrite = true; this.scMat = m;
+      this.scPool = []; for (let i = 0; i < 4; i++) { const q = MB.CreatePlane('scorch', { size: 1 }, this.scene); q.material = m; q.isPickable = false; q.setEnabled(false); this.scPool.push(q); }
+      this.scNext = 0;
+    }
+    const q = this.scPool[this.scNext]; this.scNext = (this.scNext + 1) % this.scPool.length;
+    this.list = this.list.filter((f) => f.m !== q);
+    q.setEnabled(true); q.visibility = 1; q.position.copyFrom(p).addInPlace(n.scale(0.025)); q.lookAt(p.add(n)); q.rotation.z = Math.random() * 6.28; q.scaling.setAll(radius * 1.5);
+    this.list.push({ m: q, life: 9, max: 9, scorch: true });
   }
   /** Luz puntual reutilizable (solo calidad media/alta): destello breve que decae. */
   flashLight(p, hex, intensity, life, range = 8) {
@@ -191,11 +222,14 @@ export class Fx {
       }
       f.life -= dt;
       if (f.mf) { if (f.life <= 0) { f.m.setEnabled(false); this.list.splice(i, 1); } continue; }
+      if (f.scorch) { f.m.visibility = Math.max(0, Math.min(1, f.life / 3)); if (f.life <= 0) { f.m.setEnabled(false); this.list.splice(i, 1); } continue; }
       if (f.fade) f.m.visibility = Math.max(0, f.life / f.fade);
       if (f.kind) {
         const t = 1 - f.life / f.max, e = 1 - (1 - t) * (1 - t);
-        if (f.kind === 'ring') { const q = 0.3 + e * f.r; f.m.scaling.set(q, 0.12 * q + 0.3, q); f.m.visibility = (1 - t) * 0.8; }
-        else if (f.kind === 'fire') { f.m.scaling.setAll(0.4 + e * f.r); f.m.visibility = (1 - t) * 0.55; }
+        if (f.kind === 'ring') { const q = 0.3 + e * f.r; f.m.scaling.set(q, 0.2, q); f.m.visibility = (1 - t) * 0.9; }
+        else if (f.kind === 'fire') { f.m.scaling.setAll(0.4 + e * f.r); f.m.visibility = Math.max(0, 1 - t * 1.25) * 0.8; }
+        else if (f.kind === 'core') { f.m.scaling.setAll(0.3 + e * f.r); f.m.visibility = 1 - t; }
+        else if (f.kind === 'smokeball') { f.m.scaling.setAll(0.6 + Math.min(1, t * 2.4) * f.r); f.m.visibility = (t < 0.2 ? t / 0.2 * 0.7 : 0.7 * (1 - (t - 0.2) / 0.8)) * 0.85; }
         else { f.m.scaling.setAll(0.3 + e * f.r); f.m.visibility = 1 - t; }
       }
       if (f.life <= 0) {
@@ -204,6 +238,11 @@ export class Fx {
         else f.m.dispose();
         this.list.splice(i, 1);
       }
+    }
+    if (this.colQ && this.colQ.length) for (let i = this.colQ.length - 1; i >= 0; i--) {
+      const c = this.colQ[i]; c.t += dt;
+      while (c.n > 0 && c.t > (c.k = (c.k || 0)) * 0.07) { c.k++; c.n--; const q = c.k * 0.35; this.puff(c.p.add(new V3((Math.random() - 0.5) * 0.8, 0.5 + q, (Math.random() - 0.5) * 0.8)), new V3((Math.random() - 0.5) * 0.5, 1.6 + Math.random() * 1.2, (Math.random() - 0.5) * 0.5), [0.26, 0.25, 0.24], 0.9 + Math.random() * 0.6, 2.2 + Math.random() * 0.8); }
+      if (c.n <= 0) this.colQ.splice(i, 1);
     }
     this._updSparks(dt); this._updCasings(dt);
     if (this.lt > 0 && this.light) { this.lt -= dt; this.light.intensity = Math.max(0, this.lint * (this.lt / this.lmax)); }

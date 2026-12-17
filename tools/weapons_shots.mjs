@@ -63,6 +63,17 @@ try {
     await shot(`reload_${k}_${Math.round(f * 100)}`);
     await ev(() => { __av.game.reloadT = 0; }); await sleep(250);
   }
+  if (only === 'boom') {
+    // secuencia de la explosión a 0/0.1/0.3/0.8/1.5 s: el bucle del juego deja de avanzar fx y se avanza a mano con pasos de 1/60
+    await ev((y) => { const g = __av.game; g.yaw = y; g.pitch = -0.12; g.shake = 0; }, +(process.env.YAW || 0.3));
+    const D = +(process.env.DIST || 9);
+    await ev((D) => { const g = __av.game, B = g.cam.position.constructor, d = g.cam.getDirection(new B(0, 0, 1)), c = g.cam.globalPosition.add(d.scale(D)); c.y = 0.3; const up = g.fx.update.bind(g.fx); g.fx.update = () => {}; window.__up = up; g.boomAt(c, 6); }, D);
+    let t = 0;
+    for (const T of [0, 0.1, 0.3, 0.8, 1.5]) {
+      await ev((a, b) => { for (let x = a; x < b - 1e-6; x += 1 / 60) window.__up(1 / 60); }, t, T); t = T; await sleep(250); await shot(`boom_${String(T).replace('.', '_')}`);
+    }
+    console.log('errores:', errors.length ? errors.join('\n') : 'ninguno'); throw 0;
+  }
   if (!only || only === 'gren') {
     await setW('rifle', 30);
     await ev(() => { const g = __av.game; g.grenades = 3; g.yaw = 0.3; g.pitch = -0.1; g.throwMine(); }); await sleep(500); await shot('gren_throw');
