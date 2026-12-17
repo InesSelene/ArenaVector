@@ -27,3 +27,18 @@ Levanta Vite con `root` en la raíz del repo y un Chromium sin cabeza (Playwrigh
 - Las estadísticas (armas, etc.) deben ser **datos planos** (números, cadenas, listas, objetos). Si aparece una función en una tabla exportada, el exportador falla a propósito: la lógica no se porta sola.
 - Un mapa nuevo debe exportar los mismos nombres que los actuales (`id, name, desc, size, ENV, SPAWNS, PICKS, PADS, WAYPOINTS, PREVIEW, navNodes(), build()`) y registrarse en `MAPS` de `maps/index.js`: el exportador lo recoge solo.
 - Tras cambiar armas o mapas, ejecutar `npm run export:data` y confirmar `data/`. Si cambia el formato (no solo los valores), subir `dataVersion` en `tools/export-data.mjs`.
+
+## Armas en primera persona (`data/weapons/<arma>.glb`)
+
+Un `.glb` por arma (`rifle, pistol, smg, carbine, shotgun, rail, launcher, arc`), configuración de fábrica, generado desde `buildWeapon()` de `client/src/game/weapons.js`:
+
+```
+node tools/weapons/build-glb.mjs [arma ...]
+```
+
+(Vite + Chrome sin cabeza vía `puppeteer-core`; `CHROME=/ruta` si no está en `/usr/bin/google-chrome`.) No lo regenera `npm run export:data`.
+
+- Origen en el arma, `z` hacia el cañón, `y` arriba (como el modelo web); el exportador de Babylon lo pasa a sistema derecho igual que los mapas.
+- Mallas `mesh_<material>`: una por material (metal oscuro `wSteel`, anodizado `wAnod`, acero claro `wLite`, polímero `wPoly`, vacío `wVoid`, color de equipo `tcPrev`, emisivo `gEm<arma>`); solo color base/emisivo, sin texturas. El color de equipo (`tcPrev`) se debe sustituir en el motor por el del jugador.
+- Nodos con nombre (posiciones locales al arma): `muzzle` (boca), `grip` (mano derecha), `fore` (mano izquierda), `charge` (cerrojo/carga), `optic_eye` (ojo de la mira en ADS). Piezas animables como nodos hijos con su propia malla: `mag` (cargador; en `shotgun`/`launcher`/`rail`/`arc` es el elemento de munición), `bolt` (palanca de carga), `slide` (corredera de la pistola), `fin` ×2 (aletas del arma de arco).
+- Sin cristales ni retículas (solo primera persona dentro del juego web).

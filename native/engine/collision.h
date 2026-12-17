@@ -18,10 +18,16 @@ class CollisionWorld {
   /// `normals` (opcional, máx. `maxN`) recibe las normales de empuje, para saber si hay suelo/techo/pared.
   int pushOutSphere(Vec3& center, float radius, Vec3* normals, int maxN) const;
 
-  /// Rayo contra los triángulos: distancia del primer impacto (o -1). Para disparos y visibilidad de bots (N2/N3).
+  /// Rayo contra los triángulos (dos caras): distancia del primer impacto (o -1). Recorre la rejilla en XZ (DDA), sin recorrer todos los triángulos.
   float raycast(const Vec3& origin, const Vec3& dir, float maxDist) const;
+  /// Igual, y devuelve la normal del triángulo orientada hacia el origen del rayo. `dir` debe estar normalizado.
+  bool raycast(const Vec3& origin, const Vec3& dir, float maxDist, float& dist, Vec3& normal) const;
+  /// Referencia lenta (todos los triángulos): solo para comprobar el DDA en las pruebas.
+  float raycastBrute(const Vec3& origin, const Vec3& dir, float maxDist) const;
 
  private:
+  /// Möller-Trumbore sobre el triángulo i: distancia o -1.
+  float hitTri(size_t i, const Vec3& o, const Vec3& dir) const;
   std::vector<float> tris_;           // 9 floats por triángulo
   std::vector<uint32_t> cellStart_;   // CSR: inicio por celda (size = cells+1)
   std::vector<uint32_t> cellTris_;

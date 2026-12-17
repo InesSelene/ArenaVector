@@ -54,7 +54,7 @@ export class Fx {
   flashLight(p, hex, intensity, life, range = 8) {
     if (this.lowQ) return;
     const L = this.light || (this.light = new B.PointLight('fxl', V3.Zero(), this.scene));
-    L.position.copyFrom(p); L.diffuse = B.Color3.FromHexString(hex); L.specular = L.diffuse; L.range = range; L.intensity = intensity; this.lt = life; this.lmax = life; this.lint = intensity;
+    L.position.copyFrom(p); L.diffuse = B.Color3.FromHexString(hex); L.specular = L.diffuse.scale(0.25); L.range = range; L.intensity = intensity; this.lt = life; this.lmax = life; this.lint = intensity;
   }
   /** Bocanada de humo/vapor (partícula blanda que crece y se desvanece). */
   puff(p, v, col, size = 0.3, life = 0.8) {

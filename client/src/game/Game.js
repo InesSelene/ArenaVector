@@ -13,7 +13,6 @@ import { Pickups } from './pickups.js';
 import { Rules, SHIELD, HEALTH, MELEE } from './rules.js';
 import { Bots, BOTNAMES } from './bots.js';
 import { loadMap, getMap, isMapId, DEFAULT_MAP } from './maps/index.js';
-import { sanitizeAmb, ambKey } from './maps/ambience.js';
 import { arr, jitter } from './util.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
@@ -21,6 +20,7 @@ const EYE = 1.62, GRAV = 19;
 const SUPP = { f: [900, 140], dur: 0.08, vol: 0.1, sfx: 'suppressed' };
 const capOf = (k) => Math.round(WEAPONS[k].reserve * 1.5);
 const now = () => performance.now();
+const BOT_DIFF = 3; // dificultad fija de los bots (Veterano): Ines no quiere elegirla en Ajustes
 
 export class Game {
   constructor(ctx) {
@@ -32,7 +32,7 @@ export class Game {
     this.me = null; this.yaw = 0; this.pitch = 0; this.ads = 0; this.recoil = 0;
     this.inv = null; this.grenades = 2; this.fireT = 0; this.meleeT = 0; this.reloadT = 0; this.reloadDur = 1;
     this.burstLeft = 0; this.burstT = 0; this.chargeT = 0; this.overheated = false; this.useHold = 0; this.pickCd = 0; this.reqT = 0; this.ctr = 1;
-    this.lastFire = {}; this.pending = false; this.paused = false;
+    this.lastFire = {}; this.loud = {}; this.pending = false; this.paused = false;
     this.rcP = 0; this.rcY = 0; this.shotIdx = 0; this.shotIdxT = 0; this.bloom = 0; this.crouchT = 0; this.glowK = 0; this.autoT = 0; this.hostBots = 0; this.shotN = 0;
     this.killLimit = 15; this.timeLeft = 600; this.endUntil = 0; this.winner = '';
     this.sendT = 0; this.psT = 0; this.roomRec = null; this.beatT = 0;
@@ -51,9 +51,9 @@ export class Game {
       physics: this.physics, fx: this.fx, audio: this.audio, pickups: this.pickups,
       posOf: (id) => this.posOf(id), ray: (s, o, d, r) => this.ray(s, o, d, r), ended: () => !!this.rules.matchEnd,
       damage: (...a) => this.damage(...a), volAt: (p) => this.volAt(p),
-      grant: (id, ref, cw) => this.grant(id, ref, cw), diff: () => this.settings.diff ?? 1,
+      grant: (id, ref, cw) => this.grant(id, ref, cw), diff: () => BOT_DIFF, loud: this.loud,
       grenade: (id, o, v) => { this.throwGrenade(id, o, v); this.net.broadcast({ t: 'gr', id, o: arr(o), v: arr(v) }); },
-      onBotFire: (id, wk, o, ends) => { this.lastFire[id] = now(); if (this.net.role === 'host') this.net.broadcast({ t: 'fx', id, w: wk, o: arr(o), e: ends.map(arr) }); },
+      onBotFire: (id, wk, o, ends) => { this.lastFire[id] = now(); this.loud[id] = [this.bots.t, 1]; if (this.net.role === 'host') this.net.broadcast({ t: 'fx', id, w: wk, o: arr(o), e: ends.map(arr) }); },
     });
     this.setMap(DEFAULT_MAP);
     this.rules = new Rules(this.P, {});
@@ -77,14 +77,23 @@ export class Game {
     this.input.sens = s.sens; this.input.sensAds = s.sensAds ?? 1; this.input.invertY = !!s.invertY; this.audio.vol = s.vol;
     document.documentElement.style.setProperty('--bs', String((s.btnScale ?? 100) / 100));
     document.body.classList.toggle('fireleft', !!s.fireLeft);
-    this.baseFov = (s.fov * Math.PI) / 180;
+    this.baseFov = this.fitFov(s.fov);
+    if (!this._fovRs) { this._fovRs = true; addEventListener('resize', () => setTimeout(() => { this.baseFov = this.fitFov(this.settings.fov); }, 50)); }
+  }
+  /**
+   * Campo de visión vertical efectivo. El ajuste es vertical, pero en pantallas muy anchas (móvil 20:9) daba ~115° en
+   * horizontal: los bordes se estiraban y al girar el mapa parecía doblarse. Se limita el horizontal a ajuste + 24° (máx. 110°).
+   */
+  fitFov(deg) {
+    const v = (deg * Math.PI) / 180, a = Math.max(1, innerWidth / Math.max(1, innerHeight)), hMax = (Math.min(110, deg + 24) * Math.PI) / 180;
+    return Math.min(v, 2 * Math.atan(Math.tan(hMax / 2) / a));
   }
 
   /* ---------- mapa ---------- */
   /** Carga el mapa `id` (destruye el anterior). Solo en menú / sala de espera: reinicia puntos de arma, bots y grafo de navegación. */
-  setMap(id, amb = this.amb) {
-    id = isMapId(id) ? id : DEFAULT_MAP; amb = sanitizeAmb(amb);
-    if (this.map && this.map.key === id + '|' + ambKey(amb)) return;
+  setMap(id, amb) {
+    id = isMapId(id) ? id : DEFAULT_MAP;
+    if (this.map && this.map.id === id) { if (amb) this.map.ambience.sync(amb); return; } // mismo mapa: solo se sincroniza el reloj del ambiente
     if (this.map) this.map.dispose();
     this.map = loadMap(id, this.scene, this.renderer, this.TX, amb);
     const d = this.map.def, E = d.ENV;
@@ -362,6 +371,7 @@ export class Game {
   shoot(melee) {
     const s = this.curSlot(), W = melee ? null : this.wOf(s.k);
     const o = this.cam.globalPosition.clone(), dir = this.cam.getDirection(B.Axis.Z);
+    if (W) this.loud[this.myId] = [this.bots.t, W.supp ? 0.3 : 1]; // los bots oyen el disparo (con silenciador, mucho menos)
     if (W && W.projectile) { this.fireProjectile(o, dir, W, s); return; }
     const hits = {}, ends = [], n = melee ? 1 : W.pellets, sp = melee ? 0 : this.curSpread(), imp = [];
     for (let i = 0; i < n; i++) {
@@ -619,7 +629,7 @@ export class Game {
     // cámara
     this.recoil = Math.max(0, this.recoil - dt * 4);
     { const rec = (W.rc ? W.rc.rec : 7) * (this.shotIdxT > 0.2 ? 0.15 : 1), k = Math.exp(-rec * dt); this.rcP *= k; this.rcY *= k; if (this.rcP < 1e-5) this.rcP = 0; this.bloom *= Math.exp(-dt * 2.2); this.shotIdxT -= dt; if (this.shotIdxT <= 0) this.shotIdx = 0;
-      if (this.renderer.glow) { this.glowK = Math.max(0, this.glowK - dt * 14); this.renderer.glow.intensity = 0.5 + 0.45 * this.glowK; } }
+      this.glowK = Math.max(0, this.glowK - dt * 14); /* antes subía el brillo de TODO el mapa en cada disparo */ }
     const dead = !!mine && mine.dead;
     this.deadT = dead ? Math.min(1, (this.deadT || 0) + dt * 2) : 0;
     this.cam.position.set(this.me.c.position.x, this.me.c.position.y + EYE - this.deadT * 1.2 - this.crouchT * 0.55, this.me.c.position.z);
@@ -817,7 +827,7 @@ export class Game {
       const lo = sanitizeLoadout(d.lo);
       this.addPlayer(id, String(d.name || 'Soldado').slice(0, 14), lo);
       this.P[id].dead = true; this.P[id].respawnAt = 0;
-      c.send({ t: 'welcome', id, players: Object.values(this.P).map((p) => ({ id: p.id, name: p.name, lo: p.lo, k: p.k, d: p.d })), pk: this.pickups.spawns.map((s) => (s.on ? 1 : 0)), drops: [...this.pickups.drops.values()].map((x) => ({ id: x.id, w: x.w, a: x.a, r: x.r, p: x.p })), rt: Math.round(this.rules.timeLeft), kills: this.killLimit, started: this.started, name: this.roomName, map: this.mapId, amb: this.map.amb });
+      c.send({ t: 'welcome', id, players: Object.values(this.P).map((p) => ({ id: p.id, name: p.name, lo: p.lo, k: p.k, d: p.d })), pk: this.pickups.spawns.map((s) => (s.on ? 1 : 0)), drops: [...this.pickups.drops.values()].map((x) => ({ id: x.id, w: x.w, a: x.a, r: x.r, p: x.p })), rt: Math.round(this.rules.timeLeft), kills: this.killLimit, started: this.started, name: this.roomName, map: this.mapId, amb: this.map.ambience.state() });
       this.net.broadcast({ t: 'join', id, name: this.P[id].name, lo }, id);
       this.hud.feed(`${esc(this.P[id].name)} entró`);
       return;
@@ -829,7 +839,7 @@ export class Game {
       d.id = id; this.applyState(d); this.net.broadcast(d, id);
       p.w = WEAPONS[d.w] ? d.w : p.w; p.am = d.am | 0; p.rs = d.rs | 0;
     } else if (d.t === 'shot') {
-      const W = WEAPONS[d.w]; if (W && d.o) { const e = (d.e || []).slice(0, 8); for (const x of e) this.fx.tracer(new V3(...d.o), new V3(...x), W.col); this.net.broadcast({ t: 'fx', id, w: d.w, o: d.o, e, sp: d.sp ? 1 : 0 }, id); this.audio.play('shot', this.volAt(this.posOf(id)), d.sp ? SUPP : W.snd); this.lastFire[id] = now(); }
+      const W = WEAPONS[d.w]; if (W && d.o) { const e = (d.e || []).slice(0, 8); for (const x of e) this.fx.tracer(new V3(...d.o), new V3(...x), W.col); this.net.broadcast({ t: 'fx', id, w: d.w, o: d.o, e, sp: d.sp ? 1 : 0 }, id); this.audio.play('shot', this.volAt(this.posOf(id)), d.sp ? SUPP : W.snd); this.lastFire[id] = now(); this.loud[id] = [this.bots.t, d.sp ? 0.3 : 1]; }
       if (p.dead) return;
       const max = d.w === 'melee' ? MELEE : W ? W.dmg * W.head * W.pellets * 1.2 : 0, from = this.posOf(id);
       for (const [v, dm, h] of (d.hits || []).slice(0, 8)) if (this.P[v]) this.damage(v, Math.min(+dm || 0, max), id, !!h, d.w === 'melee' ? 'golpe' : W.name, from ? [from.x, from.z] : null, d.w === 'melee' ? '' : d.w);

@@ -5,7 +5,6 @@ import { QUALITY } from '../engine/Renderer.js';
 import { Net, lanDiscover } from '../engine/Net.js';
 import { MAPS, MAP_IDS, getMap, isMapId, randomMapId } from './maps/index.js';
 import { drawEmblem } from './soldier.js';
-import { TIMES, WEATHERS, ACCENTS, sanitizeAmb, ambLabel } from './maps/ambience.js';
 
 export function initMenu(game, { touch, lobby, defaults }) {
   const S = game.settings, save = () => Storage.set('settings', S);
@@ -20,8 +19,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
 .mcard canvas{width:100%;max-width:84px;aspect-ratio:1;border-radius:6px;background:#0c1218}
 .mapPick.cmp .mcard{font-size:11px;padding:4px 2px}.mapPick.cmp .mcard canvas{max-width:56px}
 .mcard[aria-pressed=true]{background:rgba(71,230,255,.22);border-color:var(--acc);color:#fff}
-.mapInfo{min-height:2.7em;margin:2px 0 6px;font-size:13px}
-.ambPick{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;margin:0 0 8px}`;
+.mapInfo{min-height:2.7em;margin:2px 0 6px;font-size:13px}`;
   document.head.append(css);
   let mapSel = Storage.get('map', 'kepler'); if (mapSel !== 'random' && !isMapId(mapSel)) mapSel = 'kepler';
   const pickers = [], mapLabels = [];
@@ -49,20 +47,6 @@ export function initMenu(game, { touch, lobby, defaults }) {
     return h('div', {}, root, info);
   }
   const pickMap = () => (mapSel === 'random' ? randomMapId() : mapSel);
-  /* ---------- ambiente del mapa (hora, clima, luces): lo elige el anfitrión y se envía a todos ---------- */
-  game.amb = sanitizeAmb(Storage.get('amb', null)); if (game.phase === 'menu') game.setMap(game.mapId);
-  const ambSels = [];
-  function setAmb(k, v) {
-    game.amb = sanitizeAmb({ ...game.amb, [k]: v }); Storage.set('amb', game.amb);
-    ambSels.forEach((f) => f()); if (game.phase === 'menu' && !game.mode) game.setMap(game.mapId); // vista previa en el fondo del menú
-  }
-  function ambPicker() {
-    const sel = (k, label, opts) => {
-      const el = h('select', { 'aria-label': label, 'data-amb': k, onchange: (e) => setAmb(k, e.target.value) }, Object.entries(opts).map(([v, o]) => h('option', { value: v }, label + ': ' + (Array.isArray(o) ? o[0] : o.label))));
-      ambSels.push(() => { el.value = game.amb[k]; }); el.value = game.amb[k]; return el;
-    };
-    return h('div', { class: 'ambPick' }, sel('t', 'Hora', TIMES), sel('w', 'Clima', WEATHERS), sel('c', 'Luces', ACCENTS));
-  }
 
   /* ---------- principal (estilo lista vertical de acero) ---------- */
   const snd = (k, gesture) => { if (gesture) game.audio.resume(); if (game.audio.ctx && game.audio.ctx.state === 'running') game.audio.play(k, 1); };
@@ -74,7 +58,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
     ['bMap', bMapTxt, 'Elige el escenario de la partida.', () => UI.show('maps')],
     ['bCust', 'ARMADURA', 'Cambia casco, pecho, hombros, colores y emblema.', () => open('customize')],
     ['bArmory', 'ARMERO', 'Equipa accesorios en tus armas.', () => (game.openArmory ? game.openArmory() : UI.toast('El armero llega pronto'))],
-    ['bSet', 'AJUSTES', 'Gráficos, controles, sonido y dificultad.', () => UI.show('settings')],
+    ['bSet', 'AJUSTES', 'Gráficos, controles y sonido.', () => UI.show('settings')],
   ];
   let mIdx = 0;
   const mDesc = h('div', { class: 'mdesc', id: 'mdesc', 'aria-live': 'polite' });
@@ -117,7 +101,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
   mFocus(0, true); mOpts[0].blur();
   main.refresh = () => { drawCard(); mOpts[mIdx].focus({ preventScroll: true }); };
   { const show = UI.show.bind(UI); UI.show = (n) => { show(n); if (n === 'main') main.refresh(); }; }
-  const mapsEl = h('section', { id: 'maps' }, h('div', { class: 'card wide' }, h('h2', {}, 'Elegir mapa'), mapPicker(false), ambPicker(),
+  const mapsEl = h('section', { id: 'maps' }, h('div', { class: 'card wide' }, h('h2', {}, 'Elegir mapa'), mapPicker(false),
     h('div', { class: 'two' }, h('button', { class: 'btn pri', id: 'bMapPlay', type: 'button', onclick: () => { game.audio.resume(); game.startPractice(pickMap()); } }, 'JUGAR PRÁCTICA'), h('button', { class: 'btn', id: 'bMapBack', type: 'button', onclick: () => UI.show('main') }, 'VOLVER'))));
   UI.register('maps', mapsEl);
 
@@ -172,7 +156,6 @@ export function initMenu(game, { touch, lobby, defaults }) {
     slider('sFov', 'Campo de visión', 60, 100, 1, 'fov', (v) => v + '°'),
     slider('sVol', 'Volumen', 0, 1, 0.05, 'vol', (v) => Math.round(v * 100) + '%'),
     check('sInv', 'Invertir eje Y', 'invertY'),
-    h('label', {}, 'Dificultad de los bots'), choice('diff', ['Fácil', 'Normal', 'Difícil']),
     h('div', { class: 'mob' },
       h('label', {}, 'Ayuda de puntería (táctil)'), choice('assist', ['Off', 'Baja', 'Alta']),
       check('sAuto', 'Disparo automático al apuntar a un enemigo', 'autofire'),
@@ -238,7 +221,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
     bCreate.disabled = false;
   }
   const createEl = h('section', { id: 'create' }, h('div', { class: 'card wide cols' },
-    h('div', { class: 'col' }, cTitle, cHelp, h('label', {}, 'Mapa'), mapPicker(true), ambPicker(), cStatus),
+    h('div', { class: 'col' }, cTitle, cHelp, h('label', {}, 'Mapa'), mapPicker(true), cStatus),
     h('div', { class: 'col' }, h('label', { for: 'rname' }, 'Nombre de la partida'), rName, h('div', { class: 'two' }, rMax, rKills), rBots, bCreate,
       h('button', { class: 'btn', type: 'button', onclick: () => { UI.show(createBack); } }, 'VOLVER'))));
   UI.register('create', createEl);
@@ -399,7 +382,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
       const others = host && info && info.ips ? info.ips.slice(1) : [];
       lMore.textContent = host ? (others.length ? 'Otras direcciones: ' + others.join(' · ') : '') : '';
     } else { lLabel.textContent = 'Código de sala'; lCode.textContent = game.net.code || ''; lCode.classList.remove('ip'); lMore.textContent = ''; }
-    lMap.textContent = 'Mapa: ' + getMap(game.mapId).name + (game.map && game.map.amb ? ' · ' + ambLabel(game.map.amb) : '');
+    lMap.textContent = 'Mapa: ' + getMap(game.mapId).name + ' · día, noche y clima en tiempo real';
     bStart.style.display = host ? 'block' : 'none';
     lNote.textContent = host ? (kind === 'lan' ? 'Los demás pulsan BUSCAR PARTIDAS EN MI WI-FI. Cuando estéis todos, pulsa EMPEZAR (también se puede entrar con la partida en curso).' : 'Cuando estéis todos, pulsa EMPEZAR. También se puede entrar con la partida en curso.') : 'Esperando a que el anfitrión empiece…';
     drawRoster(Object.values(game.P)); UI.show('lobby');

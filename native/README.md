@@ -32,9 +32,16 @@ xvfb-run -s "-screen 0 1280x720x24" ./build-native/arena_pc --shot /tmp/k.png --
 
 Exportación de datos, render del mapa estático con niebla y luces del `ENV`, colisión y movimiento en primera persona, entrada táctil y de PC, escala de render.
 
+## Hecho (N2 disparo)
+- Armas desde `data/weapons.json` (`engine/weapon.*`): auto, semi, ráfaga, carga (riel), haz con calor (arco), proyectil con daño en área (Nova), perdigones (escopeta), recarga, retroceso `RC_PAT`, dispersión, apuntar (zoom `adsZoom`).
+- Disparo por rayo contra el mapa (rejilla de aceleración en `collision.cpp`) y muñecos de prueba con vida en los spawns; marcas de impacto, fogonazo y trazadoras (`game/fx.*`).
+- Arma en pantalla procedural por arma (`game/viewmodel.*`): se sustituirá por los .glb del hilo de armas.
+- Recogida de armas en los puntos `PICKS` (E en PC, RECOGER en Android) y HUD (`game/hud.*`): munición, retícula, calor/carga, marcador de impacto.
+- Android: joystick a la izquierda; FUEGO (arrastrar sobre él también mira), MIRA (alterna), RECARGA, CAMBIO, RECOGER y SALTO a la derecha.
+- PC: clic izq. disparar, der. apuntar, R recargar, Q/rueda cambiar, E recoger. Pruebas de captura: `--weapon rifle --fire 30 --ads --reload N --touch`.
+
 ## Siguientes pasos
 
-- **N2 disparo**: armas desde `weapons.json`, hitscan (`CollisionWorld::raycast`, hoy sin acelerar), proyectiles, recarga, retroceso (`RC_PAT`), recogida de armas (`PICKS`).
 - **N3 bots**: navegación con `navNodes`, visibilidad por rayos, dificultad.
 - **N4 LAN**: protocolo compatible con `plugins/lan` (TCP 27961, JSON por líneas, baliza UDP 27962) para jugar nativo↔web en la red local.
 - **N5 internet nativo↔nativo**: STUN + MQTT para el emparejamiento.

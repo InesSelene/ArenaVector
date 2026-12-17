@@ -412,3 +412,7 @@ input[type=range],input[type=checkbox]{accent-color:#cfe3ee}
 #joyHint,#joy{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none' stroke='%23e8fbff' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M43 12l7-7 7 7M43 88l7 7 7-7M12 43l-7 7 7 7M88 43l7 7-7 7'/%3E%3C/svg%3E"),radial-gradient(circle,rgba(30,70,110,.5),rgba(6,16,30,.5));background-size:100% 100%,100% 100%}
 #joy{border:2px solid rgba(63,224,255,.75);box-shadow:0 0 14px rgba(63,224,255,.5)}
 #joy i{background:radial-gradient(circle at 45% 40%,rgba(150,225,255,.85),rgba(40,120,180,.8));box-shadow:0 0 10px rgba(63,224,255,.7)}
+/* ---------- visión nocturna (se activa sola cuando el mapa queda muy oscuro) ---------- */
+body.nv #hud::before{content:"VISIÓN NOCTURNA";position:absolute;inset:0;z-index:-1;padding:calc(var(--st,8px) + 4.2em) 0 0;text-align:center;font:700 .75em var(--f);letter-spacing:.3em;color:rgba(150,255,170,.75);
+  background:radial-gradient(ellipse at center,rgba(60,255,110,.07) 45%,rgba(0,30,8,.55) 100%),repeating-linear-gradient(0deg,rgba(0,0,0,.08) 0 1px,transparent 1px 3px);animation:nvOn .5s ease-out}
+@keyframes nvOn{0%{opacity:0;filter:brightness(3)}100%{opacity:1}}

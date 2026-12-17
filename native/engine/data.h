@@ -9,12 +9,25 @@
 
 namespace av {
 
+/// Un arma de weapons.json. `type`: auto, semi, burst, charge, beam. Con `hasProjectile` dispara proyectiles con daño en área.
 struct WeaponDef {
   std::string key, name, shortName, type;
   float dmg = 0, head = 1, rate = 0.1f, reload = 1, spread = 0, adsSpread = 0, adsZoom = 1, range = 100;
   int mag = 0, reserve = 0, pellets = 1;
+  int burst = 1;           // disparos por ráfaga (type burst)
+  float burstGap = 0.055f; // s entre disparos de la ráfaga
+  float charge = 0;        // s de carga antes de disparar (type charge)
+  bool hasHeat = false;    // calor en vez de munición (arma de haz)
+  float heatPerShot = 0, heatCool = 0, heatOver = 1, heatResume = 0.45f;
+  bool hasProjectile = false;
+  float projSpeed = 0, projRadius = 0, projLife = 0;
+  float rcV = 0, rcH = 0, rcRec = 7, rcBloom = 0;  // retroceso: vertical, lateral, recuperación, floración
+  std::string reticle = "dot";
+  bool scope = false, shells = false;
   std::string color;  // "#rrggbb" del HUD
   bool start = false;
+  /// Color "#rrggbb" como flotantes (gamma).
+  Vec3 rgb() const;
 };
 
 struct WeaponTable {

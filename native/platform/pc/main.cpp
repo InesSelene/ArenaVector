@@ -1,6 +1,10 @@
 // Plataforma PC (SDL2): ventana + contexto GL 3.3 core, teclado y ratón.
 // Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH]
 //      arena_pc --shot out.png [--frames N] [--map id] [--pos x,y,z --yaw g --pitch g]   (captura sin interacción y sale)
+//      Guion de prueba para capturas: [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I]
+//        --weapon: equipa esa arma en la ranura actual; --fire N: mantiene el gatillo hasta el fotograma N (desde --fire-from F, por defecto 0);
+//        --ads: apunta desde el principio; --reload F: pulsa recargar en el fotograma F; --spawn I: aparece en el punto I.
+// Controles: WASD, ratón (mirar), clic izquierdo disparar, derecho apuntar, R recargar, Q o rueda cambiar de arma, E recoger, F5 reaparecer, F1-F3 calidad.
 #include <SDL.h>
 
 #include <cstdio>
@@ -19,12 +23,16 @@
 using namespace av;
 
 static void usage() {
-  std::fprintf(stderr, "Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH] [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g]]\n");
+  std::fprintf(stderr,
+               "Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH]\n"
+               "             [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I]]\n");
 }
 
 int main(int argc, char** argv) {
-  std::string mapId = "kepler", dataDir = ARENA_DATA_DIR, shotPath, posArg;
-  int frames = 30, W = 1280, H = 720;
+  std::string mapId = "kepler", dataDir = ARENA_DATA_DIR, shotPath, posArg, weaponArg;
+  bool touchArg = false;
+  int frames = 30, W = 1280, H = 720, fireFrames = 0, fireFrom = 0, reloadFrame = -1, spawnArg = -1;
+  bool adsArg = false;
   float yawArg = 0, pitchArg = 0;
   bool haveYaw = false, havePitch = false;
   Quality q = Quality::Alta;
@@ -38,6 +46,13 @@ int main(int argc, char** argv) {
     else if (a == "--pos") posArg = next();
     else if (a == "--yaw") { yawArg = (float)std::atof(next()); haveYaw = true; }
     else if (a == "--pitch") { pitchArg = (float)std::atof(next()); havePitch = true; }
+    else if (a == "--weapon") weaponArg = next();
+    else if (a == "--fire") fireFrames = std::atoi(next());
+    else if (a == "--fire-from") fireFrom = std::atoi(next());
+    else if (a == "--ads") adsArg = true;
+    else if (a == "--reload") reloadFrame = std::atoi(next());
+    else if (a == "--spawn") spawnArg = std::atoi(next());
+    else if (a == "--touch") touchArg = true;  // dibuja los controles táctiles (vista previa de Android)
     else if (a == "--size") std::sscanf(next(), "%dx%d", &W, &H);
     else if (a == "--quality") { std::string v = next(); q = v == "baja" ? Quality::Baja : (v == "media" ? Quality::Media : Quality::Alta); }
     else { usage(); return a == "--help" ? 0 : 2; }
@@ -67,6 +82,8 @@ int main(int argc, char** argv) {
   if (!game.initGL(dw, dh)) { std::fprintf(stderr, "No se pudo iniciar el render\n"); return 1; }
   game.setQuality(q);
 
+  if (spawnArg >= 0) game.respawn(spawnArg);
+  if (!weaponArg.empty() && !game.giveWeapon(weaponArg)) { std::fprintf(stderr, "Arma desconocida: %s\n", weaponArg.c_str()); return 2; }
   if (!posArg.empty() || haveYaw || havePitch) {
     float x = 0, y = 0, z = 0;
     if (!posArg.empty()) std::sscanf(posArg.c_str(), "%f,%f,%f", &x, &y, &z);
@@ -75,6 +92,14 @@ int main(int argc, char** argv) {
   }
 
   InputState in;
+  if (touchArg) {  // misma disposición que platform/android/main.cpp (layoutTouch)
+    TouchHud& t = in.touch; const float u = (float)H, Wf = (float)W;
+    t.enabled = true; t.joyRadius = u * 0.14f; t.joyActive = true;
+    t.joyBaseX = t.joyKnobX = Wf * 0.16f; t.joyBaseY = t.joyKnobY = u * 0.72f;
+    const float pos[BtnCount][3] = {{Wf - u * 0.20f, u * 0.62f, u * 0.115f}, {Wf - u * 0.43f, u * 0.76f, u * 0.075f}, {Wf - u * 0.40f, u * 0.50f, u * 0.06f},
+                                    {Wf - u * 0.14f, u * 0.36f, u * 0.06f}, {Wf - u * 0.55f, u * 0.32f, u * 0.07f}, {Wf - u * 0.15f, u * 0.88f, u * 0.075f}};
+    for (int b = 0; b < BtnCount; ++b) { t.btn[b].x = pos[b][0]; t.btn[b].y = pos[b][1]; t.btn[b].r = pos[b][2]; }
+  }
   bool keys[SDL_NUM_SCANCODES] = {false};
   if (!shot) SDL_SetRelativeMouseMode(SDL_TRUE);
   bool running = true;
@@ -91,8 +116,18 @@ int main(int argc, char** argv) {
         if (down && e.key.keysym.scancode == SDL_SCANCODE_F1) game.setQuality(Quality::Baja);
         if (down && e.key.keysym.scancode == SDL_SCANCODE_F2) game.setQuality(Quality::Media);
         if (down && e.key.keysym.scancode == SDL_SCANCODE_F3) game.setQuality(Quality::Alta);
-        if (down && e.key.keysym.scancode == SDL_SCANCODE_R) game.respawn(game.player().grounded ? (int)(SDL_GetTicks() % 97) : 0);
-      } else if (e.type == SDL_MOUSEMOTION && !shot) { in.lookDX += (float)e.motion.xrel; in.lookDY += (float)e.motion.yrel; }
+        if (down && e.key.keysym.scancode == SDL_SCANCODE_F5) game.respawn((int)(SDL_GetTicks() % 97));
+        if (down && !e.key.repeat) {
+          if (e.key.keysym.scancode == SDL_SCANCODE_R) in.reloadPress = true;
+          if (e.key.keysym.scancode == SDL_SCANCODE_Q) in.switchPress = true;
+          if (e.key.keysym.scancode == SDL_SCANCODE_E) in.pickupPress = true;
+        }
+      } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
+        const bool down = e.type == SDL_MOUSEBUTTONDOWN;
+        if (e.button.button == SDL_BUTTON_LEFT) { in.fire = down; if (down) in.firePress = true; }
+        if (e.button.button == SDL_BUTTON_RIGHT) in.ads = down;
+      } else if (e.type == SDL_MOUSEWHEEL) { if (e.wheel.y != 0) in.switchPress = true; }
+      else if (e.type == SDL_MOUSEMOTION && !shot) { in.lookDX += (float)e.motion.xrel; in.lookDY += (float)e.motion.yrel; }
       else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
         SDL_GL_GetDrawableSize(win, &dw, &dh);
         game.resize(dw, dh);
@@ -101,6 +136,11 @@ int main(int argc, char** argv) {
     in.moveX = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
     in.moveY = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
     in.jump = keys[SDL_SCANCODE_SPACE];
+    if (shot) {  // guion de captura
+      in.fire = frame >= fireFrom && frame < fireFrames;
+      in.ads = adsArg;
+      if (frame == reloadFrame) in.reloadPress = true;
+    }
 
     Uint64 now = SDL_GetPerformanceCounter();
     float dt = (float)((double)(now - last) / (double)SDL_GetPerformanceFrequency());

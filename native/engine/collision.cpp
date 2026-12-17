@@ -104,28 +104,87 @@ int CollisionWorld::pushOutSphere(Vec3& c, float r, Vec3* normals, int maxN) con
   return hits;
 }
 
-float CollisionWorld::raycast(const Vec3& o, const Vec3& dir, float maxDist) const {
-  // Implementación simple (Möller-Trumbore) sobre todos los triángulos: suficiente para N2; se acelerará con la rejilla (DDA).
+float CollisionWorld::hitTri(size_t i, const Vec3& o, const Vec3& dir) const {
+  const float* f = &tris_[i * 9];
+  Vec3 a{f[0], f[1], f[2]}, e1 = Vec3{f[3], f[4], f[5]} - a, e2 = Vec3{f[6], f[7], f[8]} - a;
+  Vec3 p = cross(dir, e2);
+  float det = dot(e1, p);
+  if (std::fabs(det) < 1e-9f) return -1;
+  float inv = 1.0f / det;
+  Vec3 t = o - a;
+  float u = dot(t, p) * inv;
+  if (u < 0 || u > 1) return -1;
+  Vec3 q = cross(t, e1);
+  float v = dot(dir, q) * inv;
+  if (v < 0 || u + v > 1) return -1;
+  float s = dot(e2, q) * inv;
+  return s > 1e-4f ? s : -1;
+}
+
+float CollisionWorld::raycastBrute(const Vec3& o, const Vec3& dir, float maxDist) const {
   float best = maxDist;
   bool hit = false;
   const size_t n = tris_.size() / 9;
   for (size_t i = 0; i < n; ++i) {
-    const float* f = &tris_[i * 9];
-    Vec3 a{f[0], f[1], f[2]}, e1 = Vec3{f[3], f[4], f[5]} - a, e2 = Vec3{f[6], f[7], f[8]} - a;
-    Vec3 p = cross(dir, e2);
-    float det = dot(e1, p);
-    if (std::fabs(det) < 1e-9f) continue;
-    float inv = 1.0f / det;
-    Vec3 t = o - a;
-    float u = dot(t, p) * inv;
-    if (u < 0 || u > 1) continue;
-    Vec3 q = cross(t, e1);
-    float v = dot(dir, q) * inv;
-    if (v < 0 || u + v > 1) continue;
-    float s = dot(e2, q) * inv;
-    if (s > 1e-4f && s < best) { best = s; hit = true; }
+    float s = hitTri(i, o, dir);
+    if (s > 0 && s < best) { best = s; hit = true; }
   }
   return hit ? best : -1.0f;
+}
+
+bool CollisionWorld::raycast(const Vec3& o, const Vec3& dir, float maxDist, float& dist, Vec3& normal) const {
+  if (stamp_.empty()) return false;
+  // Recorte del rayo contra la caja de la rejilla en XZ.
+  const float gx0 = minX_, gz0 = minZ_, gx1 = minX_ + nx_ * cell_, gz1 = minZ_ + nz_ * cell_;
+  float t0 = 0, t1 = maxDist;
+  const float oo[2] = {o.x, o.z}, dd[2] = {dir.x, dir.z}, lo[2] = {gx0, gz0}, hi[2] = {gx1, gz1};
+  for (int a = 0; a < 2; ++a) {
+    if (std::fabs(dd[a]) < 1e-9f) { if (oo[a] < lo[a] || oo[a] > hi[a]) return false; continue; }
+    float ta = (lo[a] - oo[a]) / dd[a], tb = (hi[a] - oo[a]) / dd[a];
+    if (ta > tb) std::swap(ta, tb);
+    t0 = std::max(t0, ta); t1 = std::min(t1, tb);
+    if (t0 > t1) return false;
+  }
+  // DDA (Amanatides-Woo). Se arranca un poco dentro de la caja.
+  const float ts = t0 + 1e-4f;
+  int cx = std::clamp((int)std::floor((o.x + dir.x * ts - minX_) / cell_), 0, nx_ - 1);
+  int cz = std::clamp((int)std::floor((o.z + dir.z * ts - minZ_) / cell_), 0, nz_ - 1);
+  const int stepX = dir.x > 0 ? 1 : -1, stepZ = dir.z > 0 ? 1 : -1;
+  const float inf = 1e30f;
+  float tMaxX = std::fabs(dir.x) < 1e-9f ? inf : ((minX_ + (cx + (stepX > 0 ? 1 : 0)) * cell_) - o.x) / dir.x;
+  float tMaxZ = std::fabs(dir.z) < 1e-9f ? inf : ((minZ_ + (cz + (stepZ > 0 ? 1 : 0)) * cell_) - o.z) / dir.z;
+  const float tDX = std::fabs(dir.x) < 1e-9f ? inf : cell_ / std::fabs(dir.x), tDZ = std::fabs(dir.z) < 1e-9f ? inf : cell_ / std::fabs(dir.z);
+  if (++stampId_ == 0) { std::fill(stamp_.begin(), stamp_.end(), 0); stampId_ = 1; }
+  float best = t1;
+  long bestTri = -1;
+  while (true) {
+    const size_t cell = (size_t)cz * nx_ + cx;
+    for (uint32_t k = cellStart_[cell]; k < cellStart_[cell + 1]; ++k) {
+      uint32_t t = cellTris_[k];
+      if (stamp_[t] == stampId_) continue;
+      stamp_[t] = stampId_;
+      float s = hitTri(t, o, dir);
+      if (s > 0 && s < best) { best = s; bestTri = (long)t; }
+    }
+    const float tExit = std::min(tMaxX, tMaxZ);
+    if (bestTri >= 0 && best <= tExit) break;  // el impacto está dentro de esta celda: nada más cercano en las siguientes
+    if (tExit > t1) break;
+    if (tMaxX < tMaxZ) { cx += stepX; tMaxX += tDX; if (cx < 0 || cx >= nx_) break; }
+    else { cz += stepZ; tMaxZ += tDZ; if (cz < 0 || cz >= nz_) break; }
+  }
+  if (bestTri < 0) return false;
+  const float* f = &tris_[(size_t)bestTri * 9];
+  Vec3 a{f[0], f[1], f[2]}, b{f[3], f[4], f[5]}, c{f[6], f[7], f[8]};
+  Vec3 n = normalize(cross(b - a, c - a));
+  if (dot(n, dir) > 0) n = n * -1.0f;
+  dist = best; normal = n;
+  return true;
+}
+
+float CollisionWorld::raycast(const Vec3& o, const Vec3& dir, float maxDist) const {
+  float d;
+  Vec3 n;
+  return raycast(o, dir, maxDist, d, n) ? d : -1.0f;
 }
 
 }  // namespace av

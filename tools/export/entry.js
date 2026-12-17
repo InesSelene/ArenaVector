@@ -8,6 +8,8 @@ import { initGeometry } from '../../client/src/engine/Geometry.js';
 import { createTextures } from '../../client/src/engine/Textures.js';
 import { WEAPONS, RC_PAT, START } from '../../client/src/game/weapons.js';
 import { MAPS, MAP_IDS, loadMap } from '../../client/src/game/maps/index.js';
+import { buildWeapon } from '../../client/src/game/weapons.js';
+import { mat } from '../../client/src/engine/Geometry.js';
 
 /** Copia profunda a JSON puro; falla si hay funciones u otros valores no serializables (la lógica no se puede portar a ciegas). */
 function plain(v, path) {
@@ -88,5 +90,58 @@ window.AVEXPORT = {
     const glb = await b64(data2.files[file]);
     return { json, glb, meshes: keep.length };
   },
+};
+
+/* ---------- armas: vista previa lateral y exportación .glb ---------- */
+let WP = null;
+const TEAM = '#2a6bd6';
+function mountWeapon(key, cfg) {
+  const { renderer } = setup(), { scene } = renderer;
+  if (WP) { WP.dispose(false, false); WP = null; }
+  const root = new B.TransformNode('wroot', scene);
+  const tc = mat('tcPrev', TEAM, { spec: 0.4, pow: 40 });
+  WP = buildWeapon(key, TEAM, root, B.Vector3.Zero(), tc, { forView: false, glass: true, cfg });
+  return WP;
+}
+window.AVEXPORT.preview = async function (key, cfg, yaw = -Math.PI / 2, pitch = 0.12, w = 1000, h = 520, dist = 1.35) {
+  const { renderer } = setup(), { scene, engine } = renderer, g = mountWeapon(key, cfg);
+  const c = renderer.canvas; c.style.width = w + 'px'; c.style.height = h + 'px'; engine.setSize(w, h); engine.setHardwareScalingLevel(1);
+  scene.clearColor = new B.Color4(0.16, 0.19, 0.23, 1); scene.fogMode = 0;
+  const cam = new B.FreeCamera('pv', B.Vector3.Zero(), scene), tgt = new B.Vector3(0.12, 0, 0.12);
+  cam.position = tgt.add(new B.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).scale(dist)); cam.setTarget(tgt); cam.fov = 0.55; cam.minZ = 0.02;
+  scene.activeCamera = cam;
+  scene.autoClear = true;
+  await new Promise((r) => scene.executeWhenReady(r));
+  for (let i = 0; i < 4; i++) { scene.render(); await new Promise((r) => setTimeout(r, 60)); }
+  const url = c.toDataURL('image/png'); cam.dispose(); return url;
+};
+window.AVEXPORT.stats = function (key, cfg) {
+  const g = mountWeapon(key, cfg);
+  const meshes = g.getChildMeshes(false).filter((m) => m.getTotalVertices && m.getTotalVertices() > 0 && m.name !== 'keep');
+  let tris = 0, calls = 0; for (const m of meshes) { tris += m.getTotalIndices() / 3; calls += m.subMeshes ? m.subMeshes.length : 1; }
+  return { meshes: meshes.length, tris: Math.round(tris), calls };
+};
+
+/** Arma como .glb: mallas fusionadas por material + nodos con nombre (muzzle, grip, fore, mag, charge, optic_eye) en coordenadas del arma. */
+window.AVEXPORT.weaponGlb = async function (key, cfg) {
+  const { renderer } = setup(), { scene } = renderer, g = mountWeapon(key, cfg);
+  const mk = (name, pos, parent) => { const n = new B.TransformNode(name, scene); n.parent = parent || g; n.position.copyFrom(pos); return n; };
+  g.muzzle.name = 'muzzle';
+  mk('grip', g.grip); mk('fore', g.fore); mk('charge', g.charge);
+  mk('optic_eye', new B.Vector3(0, g.optic.eye[0], g.optic.eye[1]));
+  if (g.magNode) g.magNode.name = 'mag';
+  if (g.bolt) g.bolt.name = 'bolt';
+  if (g.slide) g.slide.name = 'slide';
+  const keep = new Set();
+  for (const m of g.getChildMeshes(false)) {
+    if (!m.getTotalVertices || m.getTotalVertices() === 0 || m.name === 'keep' || !m.material) continue;
+    const mt = m.material; mt.diffuseTexture = null; mt.specularTexture = null; mt.bumpTexture = null; mt.emissiveTexture = null;
+    m.name = 'mesh_' + mt.name; m.isVisible = true; keep.add(m);
+  }
+  g.name = key;
+  const out = await B.GLTF2Export.GLBAsync(scene, 'w', { shouldExportNode: (n) => n === g || (n instanceof B.AbstractMesh ? keep.has(n) : n.getClassName() === 'TransformNode' && n.isDescendantOf(g)), exportUnusedUVs: false });
+  const file = Object.keys(out.files).find((k) => k.endsWith('.glb'));
+  const buf = new Uint8Array(await out.files[file].arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(bin);
 };
 window.AVEXPORT_READY = true;
