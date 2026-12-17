@@ -1,0 +1,1888 @@
+{
+ "version": 1,
+ "note": "Ver data/README.md (accesorios).",
+ "weapons": {
+  "rifle": {
+   "factoryTris": 2804,
+   "defaults": {
+    "optic": "holo",
+    "muzzle": "none",
+    "barrel": "std",
+    "mag": "std",
+    "grip": "none",
+    "stock": "std"
+   },
+   "slots": {
+    "optic": {
+     "iron": {
+      "hide": [
+       [
+        676,
+        408
+       ],
+       [
+        1360,
+        60
+       ],
+       [
+        1628,
+        10
+       ],
+       [
+        1930,
+        30
+       ],
+       [
+        2020,
+        252
+       ],
+       [
+        2496,
+        308
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        -0.016,
+        -0.08
+       ]
+      },
+      "tris": 2150,
+      "file": "rifle/att_optic_iron.glb"
+     },
+     "holo": {
+      "hide": [],
+      "d": {}
+     },
+     "red": {
+      "hide": [
+       [
+        676,
+        408
+       ],
+       [
+        1360,
+        60
+       ],
+       [
+        1628,
+        10
+       ],
+       [
+        1930,
+        30
+       ],
+       [
+        2020,
+        16
+       ],
+       [
+        2136,
+        136
+       ],
+       [
+        2496,
+        244
+       ],
+       [
+        2744,
+        60
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        0.01,
+        0.07
+       ]
+      },
+      "tris": 2888,
+      "file": "rifle/att_optic_red.glb"
+     },
+     "acog": {
+      "hide": [
+       [
+        676,
+        408
+       ],
+       [
+        1360,
+        60
+       ],
+       [
+        1628,
+        10
+       ],
+       [
+        1930,
+        30
+       ],
+       [
+        2020,
+        252
+       ],
+       [
+        2496,
+        308
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        0.006,
+        0.005
+       ]
+      },
+      "tris": 5150,
+      "file": "rifle/att_optic_acog.glb"
+     },
+     "scope4": {
+      "hide": [
+       [
+        676,
+        408
+       ],
+       [
+        1360,
+        60
+       ],
+       [
+        1628,
+        10
+       ],
+       [
+        1930,
+        30
+       ],
+       [
+        2020,
+        16
+       ],
+       [
+        2136,
+        136
+       ],
+       [
+        2496,
+        244
+       ],
+       [
+        2744,
+        60
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        0.016,
+        -0.34
+       ]
+      },
+      "tris": 6348,
+      "file": "rifle/att_optic_scope4.glb"
+     }
+    },
+    "muzzle": {
+     "none": {
+      "hide": [],
+      "d": {}
+     },
+     "supp": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.21
+       ]
+      },
+      "tris": 3366,
+      "file": "rifle/att_muzzle_supp.glb",
+      "followBarrel": true
+     },
+     "brake": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.05
+       ]
+      },
+      "tris": 3076,
+      "file": "rifle/att_muzzle_brake.glb",
+      "followBarrel": true
+     },
+     "comp": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.04
+       ]
+      },
+      "tris": 2942,
+      "file": "rifle/att_muzzle_comp.glb",
+      "followBarrel": true
+     }
+    },
+    "barrel": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "long": {
+      "hide": [
+       [
+        340,
+        156
+       ],
+       [
+        1260,
+        72
+       ],
+       [
+        1486,
+        10
+       ],
+       [
+        1710,
+        220
+       ]
+      ],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.12
+       ]
+      },
+      "tris": 2804,
+      "file": "rifle/att_barrel_long.glb"
+     },
+     "short": {
+      "hide": [
+       [
+        340,
+        156
+       ],
+       [
+        1260,
+        72
+       ],
+       [
+        1486,
+        10
+       ],
+       [
+        1710,
+        220
+       ]
+      ],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        -0.066
+       ]
+      },
+      "tris": 2804,
+      "file": "rifle/att_barrel_short.glb"
+     }
+    },
+    "mag": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "ext": {
+      "hide": [
+       [
+        0,
+        170
+       ]
+      ],
+      "d": {
+       "mag": [
+        0,
+        -0.04299,
+        -0.013298
+       ]
+      },
+      "tris": 3012,
+      "file": "rifle/att_mag_ext.glb"
+     },
+     "fast": {
+      "hide": [
+       [
+        0,
+        170
+       ]
+      ],
+      "d": {},
+      "tris": 3210,
+      "file": "rifle/att_mag_fast.glb"
+     }
+    },
+    "grip": {
+     "none": {
+      "hide": [],
+      "d": {}
+     },
+     "vert": {
+      "hide": [],
+      "d": {
+       "fore": [
+        0,
+        -0.05,
+        0.04
+       ]
+      },
+      "tris": 2968,
+      "file": "rifle/att_grip_vert.glb"
+     },
+     "angled": {
+      "hide": [],
+      "d": {
+       "fore": [
+        0,
+        -0.04,
+        0.085
+       ]
+      },
+      "tris": 2904,
+      "file": "rifle/att_grip_angled.glb"
+     }
+    },
+    "stock": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "light": {
+      "hide": [
+       [
+        1516,
+        44
+       ],
+       [
+        2436,
+        60
+       ]
+      ],
+      "d": {},
+      "tris": 2804,
+      "file": "rifle/att_stock_light.glb"
+     },
+     "heavy": {
+      "hide": [
+       [
+        1516,
+        44
+       ],
+       [
+        2436,
+        60
+       ]
+      ],
+      "d": {},
+      "tris": 2864,
+      "file": "rifle/att_stock_heavy.glb"
+     }
+    }
+   },
+   "pairs": []
+  },
+  "pistol": {
+   "factoryTris": 1186,
+   "defaults": {
+    "optic": "iron",
+    "muzzle": "none",
+    "barrel": "std",
+    "mag": "std",
+    "grip": "none",
+    "stock": "std"
+   },
+   "slots": {
+    "optic": {
+     "iron": {
+      "hide": [],
+      "d": {}
+     },
+     "red": {
+      "hide": [
+       [
+        60,
+        220
+       ],
+       [
+        410,
+        194
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        0.038,
+        0.07
+       ]
+      },
+      "tris": 1984,
+      "file": "pistol/att_optic_red.glb"
+     }
+    },
+    "muzzle": {
+     "none": {
+      "hide": [],
+      "d": {}
+     },
+     "supp": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.16
+       ]
+      },
+      "tris": 1748,
+      "file": "pistol/att_muzzle_supp.glb",
+      "followBarrel": true
+     },
+     "comp": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.04
+       ]
+      },
+      "tris": 1324,
+      "file": "pistol/att_muzzle_comp.glb",
+      "followBarrel": true
+     }
+    },
+    "barrel": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "long": {
+      "hide": [
+       [
+        0,
+        6
+       ],
+       [
+        12,
+        12
+       ],
+       [
+        26,
+        2
+       ],
+       [
+        29,
+        1
+       ],
+       [
+        54,
+        6
+       ],
+       [
+        208,
+        72
+       ],
+       [
+        376,
+        8
+       ],
+       [
+        396,
+        8
+       ],
+       [
+        414,
+        2
+       ],
+       [
+        476,
+        60
+       ],
+       [
+        544,
+        60
+       ],
+       [
+        996,
+        50
+       ],
+       [
+        1086,
+        8
+       ]
+      ],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.06
+       ]
+      },
+      "tris": 1186,
+      "file": "pistol/att_barrel_long.glb"
+     }
+    },
+    "mag": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "ext": {
+      "hide": [
+       [
+        604,
+        166
+       ]
+      ],
+      "d": {
+       "mag": [
+        0,
+        -0.028922,
+        -0.004371
+       ]
+      },
+      "tris": 1398,
+      "file": "pistol/att_mag_ext.glb"
+     },
+     "fast": {
+      "hide": [
+       [
+        604,
+        166
+       ]
+      ],
+      "d": {},
+      "tris": 1306,
+      "file": "pistol/att_mag_fast.glb"
+     }
+    }
+   },
+   "pairs": [
+    {
+     "a": "optic:red",
+     "b": "barrel:long",
+     "hide": [
+      [
+       0,
+       6
+      ],
+      [
+       12,
+       12
+      ],
+      [
+       26,
+       2
+      ],
+      [
+       29,
+       1
+      ],
+      [
+       54,
+       226
+      ],
+      [
+       376,
+       8
+      ],
+      [
+       396,
+       8
+      ],
+      [
+       410,
+       194
+      ],
+      [
+       996,
+       50
+      ],
+      [
+       1086,
+       8
+      ]
+     ],
+     "d": {
+      "muzzle": [
+       0,
+       0,
+       0.06
+      ],
+      "optic_eye": [
+       0,
+       0.038,
+       0.07
+      ]
+     },
+     "tris": 1984,
+     "file": "pistol/att_pair_optic_red__barrel_long.glb"
+    }
+   ]
+  },
+  "smg": {
+   "factoryTris": 2494,
+   "defaults": {
+    "optic": "holo",
+    "muzzle": "none",
+    "barrel": "std",
+    "mag": "std",
+    "grip": "none",
+    "stock": "std"
+   },
+   "slots": {
+    "optic": {
+     "iron": {
+      "hide": [
+       [
+        740,
+        408
+       ],
+       [
+        1296,
+        60
+       ],
+       [
+        1538,
+        10
+       ],
+       [
+        1688,
+        30
+       ],
+       [
+        1890,
+        252
+       ],
+       [
+        2186,
+        308
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        -0.016,
+        -0.06
+       ]
+      },
+      "tris": 1840,
+      "file": "smg/att_optic_iron.glb"
+     },
+     "holo": {
+      "hide": [],
+      "d": {}
+     },
+     "red": {
+      "hide": [
+       [
+        740,
+        408
+       ],
+       [
+        1296,
+        60
+       ],
+       [
+        1538,
+        10
+       ],
+       [
+        1688,
+        30
+       ],
+       [
+        1890,
+        16
+       ],
+       [
+        2006,
+        136
+       ],
+       [
+        2186,
+        244
+       ],
+       [
+        2434,
+        60
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        0.01,
+        0.07
+       ]
+      },
+      "tris": 2578,
+      "file": "smg/att_optic_red.glb"
+     },
+     "acog": {
+      "hide": [
+       [
+        740,
+        408
+       ],
+       [
+        1296,
+        60
+       ],
+       [
+        1538,
+        10
+       ],
+       [
+        1688,
+        30
+       ],
+       [
+        1890,
+        252
+       ],
+       [
+        2186,
+        308
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        0.006,
+        0.005
+       ]
+      },
+      "tris": 4840,
+      "file": "smg/att_optic_acog.glb"
+     }
+    },
+    "muzzle": {
+     "none": {
+      "hide": [],
+      "d": {}
+     },
+     "supp": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.21
+       ]
+      },
+      "tris": 3056,
+      "file": "smg/att_muzzle_supp.glb",
+      "followBarrel": true
+     },
+     "brake": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.05
+       ]
+      },
+      "tris": 2766,
+      "file": "smg/att_muzzle_brake.glb",
+      "followBarrel": true
+     },
+     "comp": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.04
+       ]
+      },
+      "tris": 2632,
+      "file": "smg/att_muzzle_comp.glb",
+      "followBarrel": true
+     }
+    },
+    "barrel": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "long": {
+      "hide": [
+       [
+        394,
+        154
+       ],
+       [
+        1448,
+        8
+       ],
+       [
+        1604,
+        84
+       ],
+       [
+        1750,
+        96
+       ]
+      ],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.1
+       ]
+      },
+      "tris": 2494,
+      "file": "smg/att_barrel_long.glb"
+     },
+     "short": {
+      "hide": [
+       [
+        394,
+        154
+       ],
+       [
+        1448,
+        8
+       ],
+       [
+        1604,
+        84
+       ],
+       [
+        1750,
+        96
+       ]
+      ],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        -0.055
+       ]
+      },
+      "tris": 2494,
+      "file": "smg/att_barrel_short.glb"
+     }
+    },
+    "mag": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "ext": {
+      "hide": [
+       [
+        0,
+        28
+       ],
+       [
+        88,
+        82
+       ]
+      ],
+      "d": {
+       "mag": [
+        0,
+        -0.067446,
+        -0.002699
+       ]
+      },
+      "tris": 2702,
+      "file": "smg/att_mag_ext.glb"
+     },
+     "fast": {
+      "hide": [],
+      "d": {},
+      "tris": 2900,
+      "file": "smg/att_mag_fast.glb"
+     }
+    },
+    "grip": {
+     "none": {
+      "hide": [],
+      "d": {}
+     },
+     "vert": {
+      "hide": [],
+      "d": {
+       "fore": [
+        0,
+        -0.06,
+        -0.08
+       ]
+      },
+      "tris": 2658,
+      "file": "smg/att_grip_vert.glb"
+     },
+     "angled": {
+      "hide": [],
+      "d": {
+       "fore": [
+        0,
+        -0.05,
+        -0.035
+       ]
+      },
+      "tris": 2594,
+      "file": "smg/att_grip_angled.glb"
+     }
+    },
+    "stock": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "light": {
+      "hide": [],
+      "d": {},
+      "tris": 2494
+     },
+     "heavy": {
+      "hide": [],
+      "d": {},
+      "tris": 2494
+     }
+    }
+   },
+   "pairs": []
+  },
+  "carbine": {
+   "factoryTris": 5118,
+   "defaults": {
+    "optic": "acog",
+    "muzzle": "none",
+    "barrel": "std",
+    "mag": "std",
+    "grip": "none",
+    "stock": "std"
+   },
+   "slots": {
+    "optic": {
+     "iron": {
+      "hide": [
+       [
+        240,
+        896
+       ],
+       [
+        1596,
+        240
+       ],
+       [
+        2032,
+        112
+       ],
+       [
+        2696,
+        22
+       ],
+       [
+        2810,
+        276
+       ],
+       [
+        3250,
+        1868
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        -0.022,
+        -0.105
+       ]
+      },
+      "tris": 2118,
+      "file": "carbine/att_optic_iron.glb"
+     },
+     "holo": {
+      "hide": [
+       [
+        240,
+        896
+       ],
+       [
+        1596,
+        240
+       ],
+       [
+        2032,
+        112
+       ],
+       [
+        2696,
+        22
+       ],
+       [
+        2810,
+        276
+       ],
+       [
+        3250,
+        1868
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        -0.006,
+        -0.005
+       ]
+      },
+      "tris": 2772,
+      "file": "carbine/att_optic_holo.glb"
+     },
+     "red": {
+      "hide": [
+       [
+        240,
+        896
+       ],
+       [
+        1596,
+        240
+       ],
+       [
+        2032,
+        112
+       ],
+       [
+        2696,
+        22
+       ],
+       [
+        2810,
+        276
+       ],
+       [
+        3250,
+        1868
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        0.004,
+        0.065
+       ]
+      },
+      "tris": 2856,
+      "file": "carbine/att_optic_red.glb"
+     },
+     "acog": {
+      "hide": [],
+      "d": {}
+     },
+     "scope4": {
+      "hide": [
+       [
+        240,
+        896
+       ],
+       [
+        1596,
+        240
+       ],
+       [
+        2032,
+        112
+       ],
+       [
+        2696,
+        22
+       ],
+       [
+        2810,
+        276
+       ],
+       [
+        3250,
+        1868
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        0.01,
+        -0.345
+       ]
+      },
+      "tris": 6316,
+      "file": "carbine/att_optic_scope4.glb"
+     }
+    },
+    "muzzle": {
+     "none": {
+      "hide": [],
+      "d": {}
+     },
+     "supp": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.21
+       ]
+      },
+      "tris": 5680,
+      "file": "carbine/att_muzzle_supp.glb",
+      "followBarrel": true
+     },
+     "brake": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.05
+       ]
+      },
+      "tris": 5390,
+      "file": "carbine/att_muzzle_brake.glb",
+      "followBarrel": true
+     },
+     "comp": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.04
+       ]
+      },
+      "tris": 5256,
+      "file": "carbine/att_muzzle_comp.glb",
+      "followBarrel": true
+     }
+    },
+    "barrel": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "long": {
+      "hide": [
+       [
+        1236,
+        180
+       ],
+       [
+        2194,
+        8
+       ],
+       [
+        2624,
+        72
+       ],
+       [
+        2742,
+        40
+       ]
+      ],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.12
+       ]
+      },
+      "tris": 5118,
+      "file": "carbine/att_barrel_long.glb"
+     },
+     "short": {
+      "hide": [
+       [
+        1236,
+        180
+       ],
+       [
+        2194,
+        8
+       ],
+       [
+        2624,
+        72
+       ],
+       [
+        2742,
+        40
+       ]
+      ],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        -0.066
+       ]
+      },
+      "tris": 5118,
+      "file": "carbine/att_barrel_short.glb"
+     }
+    },
+    "mag": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "ext": {
+      "hide": [
+       [
+        0,
+        170
+       ]
+      ],
+      "d": {
+       "mag": [
+        0,
+        -0.042443,
+        -0.005118
+       ]
+      },
+      "tris": 5326,
+      "file": "carbine/att_mag_ext.glb"
+     },
+     "fast": {
+      "hide": [
+       [
+        0,
+        170
+       ]
+      ],
+      "d": {},
+      "tris": 5524,
+      "file": "carbine/att_mag_fast.glb"
+     }
+    },
+    "grip": {
+     "none": {
+      "hide": [],
+      "d": {}
+     },
+     "vert": {
+      "hide": [],
+      "d": {
+       "fore": [
+        0,
+        -0.045,
+        0
+       ]
+      },
+      "tris": 5282,
+      "file": "carbine/att_grip_vert.glb"
+     },
+     "angled": {
+      "hide": [],
+      "d": {
+       "fore": [
+        0,
+        -0.035,
+        0.045
+       ]
+      },
+      "tris": 5218,
+      "file": "carbine/att_grip_angled.glb"
+     }
+    },
+    "stock": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "light": {
+      "hide": [
+       [
+        2218,
+        44
+       ],
+       [
+        3190,
+        60
+       ]
+      ],
+      "d": {},
+      "tris": 5118,
+      "file": "carbine/att_stock_light.glb"
+     },
+     "heavy": {
+      "hide": [
+       [
+        2218,
+        44
+       ],
+       [
+        3190,
+        60
+       ]
+      ],
+      "d": {},
+      "tris": 5178,
+      "file": "carbine/att_stock_heavy.glb"
+     }
+    }
+   },
+   "pairs": []
+  },
+  "shotgun": {
+   "factoryTris": 1854,
+   "defaults": {
+    "optic": "iron",
+    "muzzle": "none",
+    "barrel": "std",
+    "mag": "std",
+    "grip": "none",
+    "stock": "std"
+   },
+   "slots": {
+    "optic": {
+     "iron": {
+      "hide": [],
+      "d": {}
+     },
+     "red": {
+      "hide": [
+       [
+        656,
+        120
+       ],
+       [
+        1276,
+        6
+       ],
+       [
+        1374,
+        68
+       ],
+       [
+        1470,
+        220
+       ]
+      ],
+      "d": {
+       "optic_eye": [
+        0,
+        0.014,
+        0.09
+       ]
+      },
+      "tris": 2676,
+      "file": "shotgun/att_optic_red.glb"
+     }
+    },
+    "muzzle": {
+     "none": {
+      "hide": [],
+      "d": {}
+     },
+     "supp": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.21
+       ]
+      },
+      "tris": 2416,
+      "file": "shotgun/att_muzzle_supp.glb",
+      "followBarrel": true
+     },
+     "comp": {
+      "hide": [],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.04
+       ]
+      },
+      "tris": 1992,
+      "file": "shotgun/att_muzzle_comp.glb",
+      "followBarrel": true
+     }
+    },
+    "barrel": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "long": {
+      "hide": [
+       [
+        328,
+        120
+       ],
+       [
+        460,
+        120
+       ],
+       [
+        716,
+        60
+       ],
+       [
+        1088,
+        20
+       ],
+       [
+        1280,
+        2
+       ],
+       [
+        1322,
+        24
+       ],
+       [
+        1382,
+        60
+       ],
+       [
+        1443,
+        1
+       ],
+       [
+        1445,
+        3
+       ],
+       [
+        1450,
+        4
+       ],
+       [
+        1456,
+        4
+       ],
+       [
+        1462,
+        4
+       ],
+       [
+        1468,
+        2
+       ],
+       [
+        1618,
+        72
+       ]
+      ],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        0.1
+       ]
+      },
+      "tris": 1854,
+      "file": "shotgun/att_barrel_long.glb"
+     },
+     "short": {
+      "hide": [
+       [
+        328,
+        120
+       ],
+       [
+        460,
+        120
+       ],
+       [
+        716,
+        60
+       ],
+       [
+        1088,
+        20
+       ],
+       [
+        1280,
+        2
+       ],
+       [
+        1322,
+        24
+       ],
+       [
+        1382,
+        60
+       ],
+       [
+        1443,
+        1
+       ],
+       [
+        1445,
+        3
+       ],
+       [
+        1450,
+        4
+       ],
+       [
+        1456,
+        4
+       ],
+       [
+        1462,
+        4
+       ],
+       [
+        1468,
+        2
+       ],
+       [
+        1618,
+        72
+       ]
+      ],
+      "d": {
+       "muzzle": [
+        0,
+        0,
+        -0.055
+       ]
+      },
+      "tris": 1854,
+      "file": "shotgun/att_barrel_short.glb"
+     }
+    },
+    "grip": {
+     "none": {
+      "hide": [],
+      "d": {}
+     },
+     "vert": {
+      "hide": [],
+      "d": {
+       "fore": [
+        0,
+        -0.055,
+        0
+       ]
+      },
+      "tris": 2018,
+      "file": "shotgun/att_grip_vert.glb"
+     }
+    },
+    "stock": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "light": {
+      "hide": [
+       [
+        1176,
+        44
+       ],
+       [
+        1794,
+        60
+       ]
+      ],
+      "d": {},
+      "tris": 1854,
+      "file": "shotgun/att_stock_light.glb"
+     },
+     "heavy": {
+      "hide": [
+       [
+        1176,
+        44
+       ],
+       [
+        1794,
+        60
+       ]
+      ],
+      "d": {},
+      "tris": 1914,
+      "file": "shotgun/att_stock_heavy.glb"
+     }
+    }
+   },
+   "pairs": [
+    {
+     "a": "optic:red",
+     "b": "barrel:long",
+     "hide": [
+      [
+       328,
+       120
+      ],
+      [
+       460,
+       120
+      ],
+      [
+       656,
+       120
+      ],
+      [
+       1088,
+       20
+      ],
+      [
+       1276,
+       6
+      ],
+      [
+       1322,
+       24
+      ],
+      [
+       1374,
+       68
+      ],
+      [
+       1443,
+       1
+      ],
+      [
+       1445,
+       3
+      ],
+      [
+       1450,
+       4
+      ],
+      [
+       1456,
+       4
+      ],
+      [
+       1462,
+       4
+      ],
+      [
+       1468,
+       222
+      ]
+     ],
+     "d": {
+      "muzzle": [
+       0,
+       0,
+       0.1
+      ],
+      "optic_eye": [
+       0,
+       0.014,
+       0.09
+      ]
+     },
+     "tris": 2676,
+     "file": "shotgun/att_pair_optic_red__barrel_long.glb"
+    },
+    {
+     "a": "optic:red",
+     "b": "barrel:short",
+     "hide": [
+      [
+       328,
+       120
+      ],
+      [
+       460,
+       120
+      ],
+      [
+       656,
+       120
+      ],
+      [
+       1088,
+       20
+      ],
+      [
+       1276,
+       6
+      ],
+      [
+       1322,
+       24
+      ],
+      [
+       1374,
+       68
+      ],
+      [
+       1443,
+       1
+      ],
+      [
+       1445,
+       3
+      ],
+      [
+       1450,
+       4
+      ],
+      [
+       1456,
+       4
+      ],
+      [
+       1462,
+       4
+      ],
+      [
+       1468,
+       222
+      ]
+     ],
+     "d": {
+      "muzzle": [
+       0,
+       0,
+       -0.055
+      ],
+      "optic_eye": [
+       0,
+       0.014,
+       0.09
+      ]
+     },
+     "tris": 2676,
+     "file": "shotgun/att_pair_optic_red__barrel_short.glb"
+    }
+   ]
+  },
+  "rail": {
+   "factoryTris": 6500,
+   "defaults": {
+    "optic": "scope4",
+    "muzzle": "none",
+    "barrel": "std",
+    "mag": "std",
+    "grip": "none",
+    "stock": "std"
+   },
+   "slots": {
+    "optic": {
+     "scope4": {
+      "hide": [],
+      "d": {}
+     }
+    }
+   },
+   "pairs": []
+  },
+  "launcher": {
+   "factoryTris": 2730,
+   "defaults": {
+    "optic": "iron",
+    "muzzle": "none",
+    "barrel": "std",
+    "mag": "std",
+    "grip": "none",
+    "stock": "std"
+   },
+   "slots": {
+    "optic": {
+     "iron": {
+      "hide": [],
+      "d": {}
+     },
+     "red": {
+      "hide": [
+       [
+        828,
+        60
+       ]
+      ],
+      "d": {},
+      "tris": 3172,
+      "file": "launcher/att_optic_red.glb"
+     }
+    },
+    "grip": {
+     "none": {
+      "hide": [],
+      "d": {}
+     },
+     "vert": {
+      "hide": [],
+      "d": {
+       "fore": [
+        0,
+        -0.075,
+        0
+       ]
+      },
+      "tris": 2894,
+      "file": "launcher/att_grip_vert.glb"
+     }
+    }
+   },
+   "pairs": []
+  },
+  "arc": {
+   "factoryTris": 3850,
+   "defaults": {
+    "optic": "iron",
+    "muzzle": "none",
+    "barrel": "std",
+    "mag": "std",
+    "grip": "none",
+    "stock": "std"
+   },
+   "slots": {
+    "grip": {
+     "none": {
+      "hide": [],
+      "d": {}
+     },
+     "vert": {
+      "hide": [],
+      "d": {
+       "fore": [
+        0,
+        -0.12,
+        0
+       ]
+      },
+      "tris": 4014,
+      "file": "arc/att_grip_vert.glb"
+     }
+    },
+    "stock": {
+     "std": {
+      "hide": [],
+      "d": {}
+     },
+     "light": {
+      "hide": [
+       [
+        1756,
+        44
+       ],
+       [
+        3426,
+        44
+       ]
+      ],
+      "d": {},
+      "tris": 3850,
+      "file": "arc/att_stock_light.glb"
+     }
+    }
+   },
+   "pairs": []
+  }
+ }
+}

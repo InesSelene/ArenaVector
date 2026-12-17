@@ -1,6 +1,7 @@
 // Juego nativo (independiente de la plataforma): carga datos, simula a paso fijo y dibuja.
 // N2: armas (WeaponState), disparo hitscan/proyectil contra el mapa y muñecos de prueba, arma en pantalla, recogida de armas, HUD.
 #pragma once
+#include <list>
 #include <map>
 #include <string>
 #include <vector>
@@ -380,6 +381,13 @@ class Game {
   int botGpu_[kMaxBots] = {};
   int botLod_ = -1;
   const WeaponModel* wmodel(const WeaponDef* d) const;
+  /// Arma de fábrica con las piezas de los accesorios `c` (caché con desalojo; el puntero vale hasta el siguiente cuadro).
+  const WeaponModel* wmodelFor(const WeaponDef* d, const AttachCfg& c);
+  const WeaponModel* wmodelPlayer(const WeaponDef* d) { return d ? wmodelFor(d, armoryCfg(d->key)) : nullptr; }
+  WeaponAtt att_;
+  struct WmCache { std::string key; AttachCfg cfg; WeaponModel wm; long used = 0; };
+  std::list<WmCache> wcache_;
+  long wcTick_ = 0;
   void uploadModels();
   void rebuildBotModels();
   float botDead_[kMaxBots] = {};

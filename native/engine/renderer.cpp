@@ -1237,6 +1237,14 @@ int Renderer::cloneModel(int base) {
   return (int)models_.size() - 1;
 }
 
+void Renderer::destroyModel(int id) {
+  if (id < 0 || id >= (int)models_.size() || !models_[(size_t)id].used) return;
+  GpuModel& m = models_[(size_t)id];
+  if (m.owner) glDeleteBuffers(1, &m.vbo);
+  glDeleteBuffers(1, &m.ibo); glDeleteVertexArrays(1, &m.vao);
+  m = GpuModel{};
+}
+
 void Renderer::setModelIndices(int id, const uint32_t* idx, int ni) {
   if (id < 0 || id >= (int)models_.size()) return;
   GpuModel& m = models_[(size_t)id];

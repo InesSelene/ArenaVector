@@ -436,7 +436,7 @@ void Game::drawPreview3D(const CameraView& cam) {
   const Vec3 f = forwardFromAngles(cam.yaw, 0);
   if (screen_ == Screen::Armory) {
     const WeaponDef& d = pw_.list[(size_t)armWeapon_];
-    const WeaponModel* wm = wmodel(&d);
+    const WeaponModel* wm = wmodelPlayer(&d);
     if (shop_.gpu >= 0) {
       Mat4 Z = Mat4::identity(); Z.m[10] = -1;
       Mat4 bones[4] = {Z, Z, Z, Z};
@@ -462,7 +462,7 @@ void Game::drawPreview3D(const CameraView& cam) {
   // menú principal: el soldado posa en el `showcase` del mapa y mira a +z de Babylon (la cámara es la que gira, como en la web)
   const Vec3 pos = orbit ? map_.showcase : cam.eye + f * 3.0f + rgt * side + Vec3{0, -1.15f, 0};
   const WeaponDef* wd = pw_.find("rifle");
-  const WeaponModel* wm = wmodel(wd);
+  const WeaponModel* wm = wmodelPlayer(wd);
   SoldierPose sp;
   const float dt = 1.0f / 60.0f;
   animateSoldier(prevRig_, soldier_, wm, "rifle", dt, pos, orbit ? 0.0f : cam.yaw + 3.14159f + menuT_ * 0.7f, sp, sout_);

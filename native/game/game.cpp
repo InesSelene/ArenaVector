@@ -32,6 +32,7 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
     WeaponModel wm; std::string e2;
     if (loadWeaponModel(d.key, wm, e2)) wmods_.push_back(std::move(wm)); else std::printf("[arena] aviso: %s\n", e2.c_str());
   }
+  if (!att_.loaded) { std::string e2; if (!loadWeaponAtt(att_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str()); }
   if (shop_.v.empty()) { std::string e2; if (!loadGlbModel("ui/workshop.glb", "workshop", shop_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str());
     else { const size_t n = shop_.idx.size(); shop_.idx.reserve(n * 2); for (size_t i = 0; i + 2 < n; i += 3) { shop_.idx.push_back(shop_.idx[i]); shop_.idx.push_back(shop_.idx[i + 2]); shop_.idx.push_back(shop_.idx[i + 1]); } } }  // doble cara: la sala y la mesa se ven desde cualquier lado
   if (!soldierOk_) { std::string e2; soldierOk_ = loadSoldierModel(soldier_, e2); if (!soldierOk_) std::printf("[arena] aviso: %s\n", e2.c_str()); }
@@ -101,7 +102,32 @@ const WeaponModel* Game::wmodel(const WeaponDef* d) const {
   return nullptr;
 }
 
+const WeaponModel* Game::wmodelFor(const WeaponDef* d, const AttachCfg& c) {
+  const WeaponModel* base = wmodel(d);
+  if (!base || !att_.loaded) return base;
+  bool factory = true;
+  const auto wi = att_.weapons.find(d->key);
+  if (wi == att_.weapons.end()) return base;
+  for (int s = 0; s < kAttSlots; ++s) if (!c.opt[s].empty() && c.opt[s] != wi->second.defaults[s]) factory = false;
+  if (factory) return base;
+  ++wcTick_;
+  for (WmCache& e : wcache_) if (e.key == d->key && e.cfg == c) { e.used = wcTick_; return &e.wm; }
+  if (wcache_.size() >= 24) {  // desaloja la menos usada (nunca la del cuadro en curso: se pide cada cuadro)
+    auto old = wcache_.begin();
+    for (auto it = wcache_.begin(); it != wcache_.end(); ++it) if (it->used < old->used) old = it;
+    if (old->wm.gpu >= 0) renderer_.destroyModel(old->wm.gpu);
+    wcache_.erase(old);
+  }
+  WmCache e; e.key = d->key; e.cfg = c; e.used = wcTick_;
+  std::string err;
+  if (!composeWeapon(att_, *base, c.opt, e.wm, err)) { std::printf("[arena] aviso: %s\n", err.c_str()); return base; }
+  e.wm.gpu = renderer_.createModel(e.wm.v.data(), (int)e.wm.v.size(), e.wm.idx.data(), (int)e.wm.idx.size());
+  wcache_.push_back(std::move(e));
+  return &wcache_.back().wm;
+}
+
 void Game::uploadModels() {
+  wcache_.clear();  // los modelos de accesorios se vuelven a componer y subir bajo demanda
   for (WeaponModel& w : wmods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
   if (!shop_.v.empty()) shop_.gpu = renderer_.createModel(shop_.v.data(), (int)shop_.v.size(), shop_.idx.data(), (int)shop_.idx.size());
   if (soldierOk_) {
@@ -793,7 +819,7 @@ void Game::render(const InputState& in) {
     vp.ads = wpn_.ads(); vp.swapT = wpn_.swapProgress(); vp.reloadP = wpn_.reloadProgress(); vp.kick = wpn_.kick();
     vp.speed = std::sqrt(player_.vel.x * player_.vel.x + player_.vel.z * player_.vel.z); vp.time = time_; vp.grounded = player_.grounded;
     vp.melee = meleeT_ > 0 ? meleeT_ / 0.55f : 0;
-    vp.wm = wmodel(vp.def); vp.flash = flashT_ / 0.06f; vp.flashRot = flashRot_; vp.heat = wpn_.cur().heat;
+    vp.wm = wmodelPlayer(vp.def); vp.flash = flashT_ / 0.06f; vp.flashRot = flashRot_; vp.heat = wpn_.cur().heat;
     renderer_.beginViewmodel(cam, kViewmodelFov, 0.02f, 6.0f);
     muzzle_ = drawViewmodel(renderer_, camToWorldMatrix(cam.eye, cam.yaw, cam.pitch), vp);
     renderer_.flushViewmodel();
@@ -814,8 +840,11 @@ void Game::render(const InputState& in) {
   hs.grenades = grenades_;
   if (wpn_.cur().def && wpn_.ads() > 0.8f) {  // aro de la óptica: radio = (r/d)/tan(fov/2) * alto/2
     const WeaponDef& cd = *wpn_.cur().def;
-    // el aro 3D del ACOG solo existe en el modelo del carabina de fábrica; con mira de 4 aumentos (def.scope) el modelo se oculta y se dibuja el telescopio
-    const bool acog = cd.key == "carbine" && !cd.scope;
+    // aro del ACOG (la mira 3D del accesorio elegido); con mira de 4 aumentos (def.scope) se dibuja el telescopio a pantalla completa
+    const AttachCfg ac = armoryCfg(cd.key);
+    const auto dop = adata_.defOptic.find(cd.key);
+    const std::string optic = !ac.opt[0].empty() ? ac.opt[0] : (dop != adata_.defOptic.end() ? dop->second : std::string());
+    const bool acog = optic == "acog" && !cd.scope;
     hs.ringPx = cd.scope ? H * 0.42f : (acog ? (0.0285f / 0.15f) * (H * 0.5f) / std::tan(kViewmodelFov * 0.5f) : 0.0f);
     hs.ringKind = cd.scope ? 2 : 1;
   }

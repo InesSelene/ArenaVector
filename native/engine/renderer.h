@@ -83,6 +83,8 @@ class Renderer {
   /// Sube un modelo (vértices + índices uint32). Devuelve su id o -1. `cloneModel` comparte el VBO y tiene IBO propio (un atuendo por soldado).
   int createModel(const ModelVert* v, int nv, const uint32_t* idx, int ni);
   int cloneModel(int base);
+  /// Libera un modelo creado con createModel/cloneModel (su id se reutiliza). Los clones de un modelo liberado dejan de ser válidos.
+  void destroyModel(int id);
   void setModelIndices(int id, const uint32_t* idx, int ni);
   /// Dibuja ahora (pasada actual: mundo o arma en pantalla). bones: matrices completas (modelo -> mundo), máx. 16. tint: mezcla con un color (destello de daño).
   void drawModel(int id, const Mat4* bones, int nBones, const ModelPal* pal, int nPal, const Vec3& tint = {0, 0, 0}, float tintAmt = 0);

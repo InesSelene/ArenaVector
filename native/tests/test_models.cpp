@@ -30,6 +30,59 @@ int main(int argc, char** argv) {
   }
   std::printf("armas: %zu modelos, %zu triángulos\n", wt.list.size(), tris);
 
+  // accesorios: cada opción suelta y cada pareja reproduce el número de triángulos del arma real de la web, y TODAS las combinaciones componen un modelo válido
+  WeaponAtt att;
+  CHECK(loadWeaponAtt(att, err), "%s", err.c_str());
+  size_t combos = 0, singles = 0;
+  for (const WeaponDef& d : wt.list) {
+    WeaponModel base;
+    if (!loadWeaponModel(d.key, base, err)) continue;
+    const auto wi = att.weapons.find(d.key);
+    CHECK(wi != att.weapons.end(), "%s: sin datos de accesorios", d.key.c_str());
+    if (wi == att.weapons.end()) continue;
+    const WeaponAtt::Weapon& w = wi->second;
+    CHECK((int)(base.idx.size() / 3) == w.factoryTris, "%s: triángulos de fábrica %zu != %d", d.key.c_str(), base.idx.size() / 3, w.factoryTris);
+    // lista de opciones por ranura (la de fábrica primero)
+    std::vector<std::string> opts[WeaponAtt::kSlots];
+    for (int s = 0; s < WeaponAtt::kSlots; ++s) { opts[s].push_back(w.defaults[s]); for (const auto& kv : w.slot[s]) if (kv.first != w.defaults[s]) opts[s].push_back(kv.first); }
+    auto build = [&](const std::string* ids, WeaponModel& m) {
+      std::string e;
+      const bool ok = composeWeapon(att, base, ids, m, e);
+      CHECK(ok, "%s: %s", d.key.c_str(), e.c_str());
+      if (!ok) return false;
+      CHECK(m.v.size() >= base.v.size() && m.idx.size() % 3 == 0 && !m.idx.empty(), "%s: compuesto vacío", d.key.c_str());
+      for (uint32_t i : m.idx) if (i >= m.v.size()) { CHECK(false, "%s: índice fuera de rango", d.key.c_str()); return false; }
+      for (const ModelVert& q : m.v) if (q.slot >= m.palN || q.joint > 3) { CHECK(false, "%s: ranura/hueso fuera de rango", d.key.c_str()); return false; }
+      return true;
+    };
+    for (int s = 0; s < WeaponAtt::kSlots; ++s) for (size_t o = 1; o < opts[s].size(); ++o) {
+      std::string ids[WeaponAtt::kSlots]; for (int k = 0; k < WeaponAtt::kSlots; ++k) ids[k] = w.defaults[k];
+      ids[s] = opts[s][o];
+      WeaponModel m;
+      if (!build(ids, m)) continue;
+      ++singles;
+      CHECK((int)(m.idx.size() / 3) == w.slot[s].at(opts[s][o]).tris, "%s %s=%s: %zu triángulos, la web tiene %d", d.key.c_str(), "ranura", opts[s][o].c_str(), m.idx.size() / 3, w.slot[s].at(opts[s][o]).tris);
+    }
+    for (const auto& p : w.pairs) {
+      std::string ids[WeaponAtt::kSlots]; for (int k = 0; k < WeaponAtt::kSlots; ++k) ids[k] = w.defaults[k];
+      ids[p.sa] = p.ia; ids[p.sb] = p.ib;
+      WeaponModel m;
+      if (build(ids, m)) CHECK((int)(m.idx.size() / 3) == p.o.tris, "%s pareja %s+%s: %zu triángulos, la web tiene %d", d.key.c_str(), p.ia.c_str(), p.ib.c_str(), m.idx.size() / 3, p.o.tris);
+    }
+    // todas las combinaciones (producto cartesiano de las ranuras)
+    size_t n[WeaponAtt::kSlots], tot = 1;
+    for (int s = 0; s < WeaponAtt::kSlots; ++s) { n[s] = opts[s].size(); tot *= n[s]; }
+    for (size_t c = 0; c < tot; ++c) {
+      std::string ids[WeaponAtt::kSlots]; size_t r = c;
+      for (int s = 0; s < WeaponAtt::kSlots; ++s) { ids[s] = opts[s][r % n[s]]; r /= n[s]; }
+      WeaponModel m;
+      if (!build(ids, m)) break;
+      ++combos;
+    }
+  }
+  CHECK(combos > 3000 && singles > 60, "pocas combinaciones: %zu / %zu", combos, singles);
+  std::printf("accesorios: %zu opciones sueltas y %zu combinaciones componen un modelo válido\n", singles, combos);
+
   SoldierModel s;
   CHECK(loadSoldierModel(s, err), "%s", err.c_str());
   CHECK(s.jointCount == 16, "huesos: %d", s.jointCount);

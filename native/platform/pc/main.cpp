@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
   float timeArg = -1;
   int botsArg = -1;
   bool dummiesArg = false;
-  std::string weatherArg, screenArg;
+  std::string weatherArg, screenArg, attArg;
   bool playArg = false;
   int customCat = 0, armorySlot = 0;
   std::string armoryWeapon;
@@ -68,6 +68,7 @@ int main(int argc, char** argv) {
     else if (a == "--yaw") { yawArg = (float)std::atof(next()); haveYaw = true; }
     else if (a == "--pitch") { pitchArg = (float)std::atof(next()); havePitch = true; }
     else if (a == "--weapon") weaponArg = next();
+    else if (a == "--att") attArg = next();  // accesorios del arma de --weapon/--armory: "optic=acog,muzzle=supp,barrel=long,mag=ext,grip=vert,stock=heavy"
     else if (a == "--fire") fireFrames = std::atoi(next());
     else if (a == "--fire-from") fireFrom = std::atoi(next());
     else if (a == "--ads") adsArg = true;
@@ -145,6 +146,18 @@ int main(int argc, char** argv) {
   if (!shot && !playArg) game.setScreen(Game::Screen::Menu);
 
   if (spawnArg >= 0) game.respawn(spawnArg);
+  if (!attArg.empty()) {
+    const std::string wk = !armoryWeapon.empty() && armoryWeapon != "home" && armoryWeapon != "pick" ? armoryWeapon : (weaponArg.empty() ? "rifle" : weaponArg);
+    AttachCfg c = game.armoryCfg(wk);
+    for (size_t pos = 0; pos < attArg.size();) {
+      size_t e = attArg.find(',', pos); if (e == std::string::npos) e = attArg.size();
+      const std::string kv = attArg.substr(pos, e - pos); pos = e + 1;
+      const size_t eq = kv.find('=');
+      if (eq == std::string::npos) continue;
+      for (int s = 0; s < kAttSlots; ++s) if (game.attach().slot[s] == kv.substr(0, eq)) c.opt[s] = kv.substr(eq + 1);
+    }
+    game.setArmoryCfg(wk, c);
+  }
   if (!weaponArg.empty() && !game.giveWeapon(weaponArg)) { std::fprintf(stderr, "Arma desconocida: %s\n", weaponArg.c_str()); return 2; }
   if (!posArg.empty() || haveYaw || havePitch) {
     float x = 0, y = 0, z = 0;

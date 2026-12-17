@@ -5,11 +5,12 @@
 // disponible (módulo 'playwright' o 'playwright-core'; ver NODE_PATH si está instalado globalmente).
 import { createServer } from 'vite';
 import { createRequire } from 'node:module';
-import { mkdirSync, writeFileSync, rmSync, statSync, readdirSync, copyFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, statSync, readdirSync, copyFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildNativeSoldier } from './export/soldier-native.mjs';
 import { buildUiAssets } from './export/ui-assets.mjs';
+import { buildAttachments } from './export/att-native.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'data');
@@ -59,6 +60,10 @@ try {
     put(`weapons/${k}.glb`, Buffer.from(await wp.evaluate((key) => window.AVEXPORT.weaponGlb(key), k), 'base64'));
     await wp.close();
   }
+  // piezas de accesorios por arma y opción (diferencia triángulo a triángulo contra el arma de fábrica) + data/weapons/attachments.json
+  const attData = JSON.parse(readFileSync(path.join(out, 'attachments.json'), 'utf8'));
+  const attLog = await buildAttachments({ open, put, out, weapons: wjson.WEAPONS, att: attData });
+  if (process.env.ATT_VERBOSE) console.log(attLog.join('\n'));
   // atlas de iconos (SVG táctiles de client/public/icons + siluetas de armas) y mesa de trabajo del armero
   for (const rel of await buildUiAssets(browser, open, out)) files.push({ path: rel, bytes: statSync(path.join(out, rel)).size });
   // sonidos: los MP3 reales de la web (client/public/sfx) se copian tal cual; el motor de audio nativo los decodifica al cargar
