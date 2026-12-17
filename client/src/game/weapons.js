@@ -260,21 +260,50 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
   // cargador como nodo aparte para animarlo en la recarga; sz = tamaño aproximado para ampliarlo / decorar el rápido
   let magNode = null;
   const Mag = (x, y, z, tilt, sz, build) => {
-    const sc = cfg.mag === 'ext' ? 1.38 : 1, dir = new V3(0, -Math.cos(tilt), -Math.sin(tilt)), off2 = dir.scale((sz.h * (sc - 1)) / 2);
-    magNode = new B.TransformNode('mag', scene); magNode.parent = g; magNode.position.set(x + off2.x, y + off2.y, z + off2.z); magNode.rotation.x = tilt; g.magScale = sc;
-    const was = cur; cur = magNode; build(); cur = was;
+    const box = !!sz.box && cfg.mag !== 'std', sc = cfg.mag === 'ext' ? (box ? 1.45 : 1.38) : 1, dir = new V3(0, -Math.cos(tilt), -Math.sin(tilt)), off2 = dir.scale((sz.h * (sc - 1)) / 2);
+    magNode = new B.TransformNode('mag', scene); magNode.parent = g; magNode.position.set(x + off2.x, y + off2.y, z + off2.z); magNode.rotation.x = tilt; g.magScale = box ? 1 : sc;
+    const was = cur; cur = magNode;
+    if (box && cfg.mag === 'ext') MagExt(sz.w, sz.h * sc, sz.d); else if (box && cfg.mag === 'fast') MagFast(sz.w, sz.h, sz.d); else build();
+    cur = was;
     const P = (m, mt, mx, my, mz2) => { m.parent = magNode; m.position.set(mx, my, mz2); m.material = mt; m.isPickable = false; return m; };
-    if (cfg.mag === 'fast') { P(Bx(sz.w + 0.012, 0.022, sz.d + 0.012, 0.004), gm, 0, -sz.h / 2 + 0.005, 0); P(Bx(sz.w + 0.004, 0.02, sz.d + 0.004, 0.004), tc, 0, sz.h * 0.28, 0); }
-    if (cfg.mag === 'ext') P(Bx(sz.w + 0.01, 0.02, sz.d + 0.01, 0.004), st, 0, -sz.h / 2 + 0.005, 0);
+    if (!box && cfg.mag === 'fast') { P(Bx(sz.w + 0.012, 0.022, sz.d + 0.012, 0.004), gm, 0, -sz.h / 2 + 0.005, 0); P(Bx(sz.w + 0.004, 0.02, sz.d + 0.004, 0.004), tc, 0, sz.h * 0.28, 0); }
+    if (!box && cfg.mag === 'ext') P(Bx(sz.w + 0.03, 0.03, sz.d + 0.03, 0.006), tc, 0, -sz.h / 2 + 0.006, 0);
     g.magRest = magNode.position.clone(); g.magDir = dir;
   };
   // cargador estándar de cajón: cuerpo de polímero con labio de acero, nervios, ventana de munición brillante y placa de base de equipo
-  const MagBox = (w, h, d, win = true) => {
-    PX([[-d / 2 + 0.004, -h / 2], [-d / 2 - 0.002, h / 2], [d / 2 + 0.002, h / 2], [d / 2 - 0.004, -h / 2]], -w / 2, w / 2, 0.004, pm);
+  const MagBox = (w, h, d, win = true, oz = 0) => {
+    PX([[-d / 2 + 0.004 + oz, -h / 2], [-d / 2 - 0.002 + oz, h / 2], [d / 2 + 0.002 + oz, h / 2], [d / 2 - 0.004 + oz, -h / 2]], -w / 2, w / 2, 0.004, pm);
+    A(Bx(w + 0.004, 0.012, d + 0.006, 0.003), st, 0, h / 2 - 0.004, oz);
+    A(Bx(w + 0.006, 0.016, d + 0.004, 0.004), tc, 0, -h / 2 + 0.004, oz);
+    both((s) => { for (let i = 0; i < 4; i++) D(d * 0.62, 0.007, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0006), -h / 2 + 0.03 + i * 0.016, oz); if (win) D(d * 0.34, h * 0.45, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0008), h * 0.12, oz, gm); });
+    D(w * 0.6, d * 0.7, '-y', 0, -h / 2 - 0.0016, oz, gm);
+  };
+  // cargador AMPLIADO: más largo, curvado hacia delante y con base ensanchada (escalón + placa) para distinguirlo a simple vista
+  const MagExt = (w, h, d) => {
+    const N = 6, cv = d * 1.5, zc = (t) => cv * t * t, dd = (t) => (d / 2) * (1 + 0.16 * t), yy = (t) => h / 2 - t * h;
+    const back = [], front = [];
+    for (let i = N; i >= 0; i--) { const t = i / N; back.push([zc(t) - dd(t), yy(t)]); }
+    for (let i = 0; i <= N; i++) { const t = i / N; front.push([zc(t) + dd(t), yy(t)]); }
+    PX(back.concat(front), -w / 2, w / 2, 0.004, pm);
     A(Bx(w + 0.004, 0.012, d + 0.006, 0.003), st, 0, h / 2 - 0.004, 0);
-    A(Bx(w + 0.006, 0.016, d + 0.004, 0.004), tc, 0, -h / 2 + 0.004, 0);
-    both((s) => { for (let i = 0; i < 4; i++) D(d * 0.62, 0.007, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0006), -h / 2 + 0.03 + i * 0.016, 0); if (win) D(d * 0.34, h * 0.45, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0008), h * 0.12, 0, gm); });
-    D(w * 0.6, d * 0.7, '-y', 0, -h / 2 - 0.0016, 0, gm);
+    const zb = zc(1), bw = d * 1.16;
+    A(Bx(w + 0.03, 0.026, bw + 0.05, 0.006), tc, 0, -h / 2 + 0.002, zb);           // base ensanchada
+    A(Bx(w + 0.014, 0.012, bw + 0.02, 0.003), st, 0, -h / 2 + 0.02, zb);            // escalón
+    A(Bx(w + 0.008, 0.016, d * 1.1, 0.004), tc, 0, h * 0.34, zc(0.34));             // banda de color
+    both((s) => { for (let i = 0; i < 6; i++) { const t = 0.4 + i * 0.09; D(dd(t) * 1.2, 0.007, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0006), yy(t), zc(t)); } D(d * 0.3, h * 0.3, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0008), h * 0.2, zc(0.3), gm); });
+    D(w * 0.7, bw * 0.8, '-y', 0, -h / 2 - 0.0125, zb, gm);
+  };
+  // cargador RÁPIDO: dos cargadores unidos por una abrazadera (estilo "jungle") + lengüeta de tirón; la pistola lleva embudo y lengüeta
+  const MagFast = (w, h, d) => {
+    if (key === 'pistol') {
+      MagBox(w, h, d, false); A(Bx(w + 0.022, 0.02, d + 0.026, 0.004), tc, 0, -h / 2 + 0.002, 0); A(Bx(w * 0.5, 0.05, 0.008, 0.003), lt, 0, -h / 2 - 0.02, -d / 2 - 0.004); return;
+    }
+    MagBox(w, h, d, true);
+    const oz = d + 0.012; MagBox(w, h, d, false, oz);
+    A(Bx(w + 0.012, h * 0.2, 2 * d + 0.03, 0.004), tc, 0, h * 0.18, oz / 2);          // abrazadera
+    A(Bx(w + 0.01, 0.014, 2 * d + 0.02, 0.003), st, 0, -h * 0.2, oz / 2);
+    A(Bx(w * 0.5, 0.045, 0.01, 0.003), lt, 0, -h / 2 - 0.02, -d / 2 - 0.006);          // lengüeta
+    A(Bx(w * 0.5, 0.045, 0.01, 0.003), lt, 0, -h / 2 - 0.02, oz + d / 2 + 0.006);
   };
   // palanca de carga lateral (nodo aparte para animarla en la recarga)
   let boltNode = null;
@@ -312,7 +341,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       A(Lh([[0, zE - 0.052], [0.024, zE - 0.052], [0.03, zE - 0.046], [0.03, zE - 0.01], [0.024, zE], [0.012, zE], [0.012, zE - 0.008]], 12), st, 0, 0.01, 0); A(Lh([[0.0125, zE + 0.0004], [0, zE + 0.0004]], 10), dk, 0, 0.01, 0);
       A(Lh([[0.026, zE - 0.028], [0.0315, zE - 0.028], [0.0315, zE - 0.022], [0.026, zE - 0.022]], 12), tc, 0, 0.01, 0);
       PZ(oc(0.082, 0.06, 0.01, -0.082), 0.035, 0.135, 0.004, st);                                               // pozo del cargador
-      Mag(0, -0.14, 0.08, 0.3, { w: 0.07, h: 0.2, d: 0.09 }, () => MagBox(0.066, 0.2, 0.09));
+      Mag(0, -0.14, 0.08, 0.3, { w: 0.07, h: 0.2, d: 0.09, box: 1 }, () => MagBox(0.066, 0.2, 0.09));
       Guard(-0.085, -0.066, 0.13, 0.06);
       PX([[-0.178, -0.06], [-0.094, -0.06], [-0.1, -0.11], [-0.118, -0.2], [-0.185, -0.205], [-0.185, -0.13]], -0.026, 0.026, 0.005, pm);   // empuñadura
       both((s) => { for (let i = 0; i < 5; i++) D(0.03, 0.005, s > 0 ? '+x' : '-x', s * 0.0266, -0.092 - i * 0.02, -0.142 - i * 0.0035); }); PX([[-0.185, -0.2], [-0.12, -0.2], [-0.118, -0.212], [-0.186, -0.212]], -0.028, 0.028, 0.003, tc);
@@ -335,7 +364,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       PX([[-0.0, 0.1], [0.08, 0.1], [0.1, 0.092], [0.0, 0.092]], 0.0296, 0.0303, 0, dk); PX([[0.0, 0.1], [0.08, 0.1], [0.1, 0.092], [0.0, 0.092]], -0.0303, -0.0296, 0, dk);
       both((s) => { for (let i = 0; i < 6; i++) D(0.0035, 0.052, s > 0 ? '+x' : '-x', s * 0.0297, 0.066, -0.075 + i * 0.0065, dk); for (let i = 0; i < 4; i++) D(0.012, 0.007, s > 0 ? '+x' : '-x', s * 0.0297, 0.052 + i * 0.012, 0.15 + dz * 0.5, dk); D(0.12, 0.007, s > 0 ? '+x' : '-x', s * 0.0297, 0.04, 0.07, gm); });
       D(0.05, 0.026, '+x', 0.0297, 0.083, 0.07, dk);
-      cur = g; Mag(0, -0.1, -0.06, 0.15, { w: 0.05, h: 0.13, d: 0.07 }, () => { MagBox(0.04, 0.13, 0.066, false); });
+      cur = g; Mag(0, -0.1, -0.06, 0.15, { w: 0.05, h: 0.13, d: 0.07, box: 1 }, () => { MagBox(0.04, 0.13, 0.066, false); });
       nativeIron = () => Iron(0.106, -0.06, 0.09, 0.19 + dz, 0.038, 0.028, 0.032);
       mz = 0.3 + dz; by = 0.03; mw = 0.03; ry = 0.108; rz0 = -0.02; rz1 = 0.14; oz = 0.04; showRail = cfg.optic !== 'iron';
       grip = new V3(0, -0.1, -0.06); fore = new V3(0, -0.13, -0.02); charge = new V3(0, 0.08, 0); break;
@@ -347,7 +376,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       for (let r = 0; r < 4; r++) for (let c = 0; c < 6; c++) { const a = r * 0.82 - 1.2 + (c % 2) * 0; D(0.014, 0.01, '+y', 0, 0.02 + Math.cos(a) * 0.0392, 0.205 + c * 0.03).rotation.z = 0; }
       for (const s of [-1, 1]) for (let c = 0; c < 6; c++) D(0.014, 0.012, s > 0 ? '+x' : '-x', s * 0.0392, 0.02, 0.205 + c * 0.03);
       A(Lh([[0.0345, zE - 0.062], [0.0345, zE - 0.05], [0.0285, zE - 0.05], [0.0285, zE - 0.038]], 14), gm, 0, 0.02, 0); A(Lh([[0.022, zE - 0.02], [0.026, zE - 0.016], [0.026, zE], [0.012, zE], [0.012, zE - 0.006]], 12), lt, 0, 0.02, 0); A(Lh([[0.0125, zE + 0.0004], [0, zE + 0.0004]], 8), dk, 0, 0.02, 0);
-      Mag(0, -0.2, 0.06, 0.04, { w: 0.05, h: 0.3, d: 0.08 }, () => MagBox(0.05, 0.3, 0.08));
+      Mag(0, -0.2, 0.06, 0.04, { w: 0.05, h: 0.3, d: 0.08, box: 1 }, () => MagBox(0.05, 0.3, 0.08));
       Guard(-0.075, -0.056, 0.12, 0.055);
       PX([[-0.185, -0.056], [-0.098, -0.056], [-0.105, -0.11], [-0.122, -0.2], [-0.19, -0.2], [-0.19, -0.13]], -0.025, 0.025, 0.005, pm); both((s) => { for (let i = 0; i < 4; i++) D(0.03, 0.005, s > 0 ? '+x' : '-x', s * 0.0256, -0.09 - i * 0.02, -0.146 - i * 0.004); });
       // culata plegable de tubo: dos varillas y almohadilla
@@ -366,7 +395,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       A(Lh([[0.0, zE - 0.08], [0.02, zE - 0.08], [0.02, zE - 0.07], [0.0, zE - 0.07]].slice(0, 4), 10), lt, 0, 0.02, 0);
       A(Lh([[0, zE - 0.07], [0.022, zE - 0.07], [0.028, zE - 0.062], [0.028, zE - 0.02], [0.022, zE - 0.012], [0.022, zE], [0.011, zE], [0.011, zE - 0.008]], 12), st, 0, 0.02, 0); A(Lh([[0.0115, zE + 0.0004], [0, zE + 0.0004]], 8), dk, 0, 0.02, 0);
       for (let i = 0; i < 3; i++) A(Lh([[0.0285, zE - 0.054 + i * 0.012], [0.0285, zE - 0.048 + i * 0.012]], 12), gm, 0, 0.02, 0);
-      Mag(0, -0.14, 0.06, 0.12, { w: 0.06, h: 0.19, d: 0.08 }, () => MagBox(0.058, 0.19, 0.08));
+      Mag(0, -0.14, 0.06, 0.12, { w: 0.06, h: 0.19, d: 0.08, box: 1 }, () => MagBox(0.058, 0.19, 0.08));
       PZ(oc(0.07, 0.05, 0.01, -0.095), 0.03, 0.12, 0.004, st);
       Guard(-0.09, -0.07, 0.13, 0.055);
       PX([[-0.18, -0.07], [-0.094, -0.07], [-0.104, -0.11], [-0.12, -0.2], [-0.185, -0.2], [-0.185, -0.13]], -0.025, 0.025, 0.005, pm); both((s) => { for (let i = 0; i < 4; i++) D(0.03, 0.005, s > 0 ? '+x' : '-x', s * 0.0256, -0.1 - i * 0.02, -0.145 - i * 0.004); });

@@ -72,7 +72,8 @@ export function initArmory(game) {
     if (!ws) return;
     if (model) { ws.untrack(model.getChildMeshes()); model.dispose(false, false); model = null; }
     const lo = game.lo;
-    model = buildWeapon(key, lo.c1, lay, V3.Zero(), teamMat(lo.c1), { cfg, glass: true });
+    try { model = buildWeapon(key, lo.c1, lay, V3.Zero(), teamMat(lo.c1), { cfg, glass: true }); }
+    catch (e) { console.warn('armero: fallo al construir con accesorios, uso la config de fábrica', e); cfg = defaultCfg(key); model = buildWeapon(key, lo.c1, lay, V3.Zero(), teamMat(lo.c1), { cfg, glass: true }); }
     model.getChildMeshes().forEach((m) => { m.isPickable = false; m.renderingGroupId = 0; });
     // tamaño normalizado, centrado sobre la mesa y apoyado en el tapete
     pivot.rotation.y = 0; lay.scaling.setAll(1); lay.position.set(0, 0, 0);
@@ -91,10 +92,12 @@ export function initArmory(game) {
   function fit() {
     if (!saved || !ws) return;
     const cam = game.showCam, W = innerWidth, H = innerHeight;
-    const L = list.getBoundingClientRect().right, R = W - card.getBoundingClientRect().left;
     if (!W || !H) return;
+    const lr = list.getBoundingClientRect(), cr = card.getBoundingClientRect();
+    // si el panel aún no tiene layout (0 de ancho) se usan proporciones por defecto: nunca dejar la cámara lejísimos
+    const L = lr.width > 20 ? lr.right : W * 0.2, R = cr.width > 20 ? W - cr.left : W * 0.3;
     const free = Math.max(160, W - L - R - 20), hf = 2 * Math.atan(Math.tan(cam.fov / 2) * (W / H));
-    const need = Math.max(size.x * 1.1, 1.6), D = need / (2 * Math.tan(hf / 2) * (free / W));
+    const need = Math.max(size.x * 1.02, 1.6), D = need / (2 * Math.tan(hf / 2) * (free / W));
     cam.radius = clamp(D, 3, 16);
     const wpp = (2 * cam.radius * Math.tan(hf / 2)) / W, dx = (L + (W - R)) / 2 - W / 2;
     cam.alpha = -Math.PI / 2; cam.beta = 0.85;
