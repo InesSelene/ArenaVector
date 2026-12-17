@@ -18,6 +18,7 @@ struct HudState {
   const char* prompt = nullptr;   // "RECOGER ..." (ya con la tecla)
   const char* tip = nullptr; float tipT = 0;
   bool touch = false;
+  Insets ins;               // márgenes seguros (muesca)
   float nv = 0;             // visión nocturna 0..1 (capa verde)
   float hp = 100, sh = 100; // vida y escudo (0..100)
   bool dead = false;
@@ -35,6 +36,11 @@ struct HudState {
   int scoreKills[8] = {};
   bool scoreMe[8] = {};
 };
+
+/// Carga data/ui/icons.json (UV del atlas) y la textura en el renderizador. Llamar tras Renderer::init (y tras cada pérdida de contexto).
+bool hudLoadIcons(Renderer& r);
+/// Dibuja el icono `name` ("fire", "aim"...) centrado en (cx, cy) con lado `size` px y color/alfa dados. false si no existe.
+bool hudIcon(Renderer& r, const char* name, float cx, float cy, float size, float cr, float cg, float cb, float ca);
 
 /// Escribe texto (ASCII) con sombra. Devuelve el ancho dibujado en píxeles. `scale` = píxeles por punto de la fuente.
 float hudText(Renderer& r, float x, float y, float scale, const char* s, float cr, float cg, float cb, float ca, bool shadow = true);

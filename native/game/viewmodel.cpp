@@ -228,11 +228,13 @@ static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p)
   float rx = p.kick * 0.09f * (1 - ads * 0.4f), rz = 0;
   const float sw = 1 - smooth(p.swapT);
   pos.y -= sw * 0.3f; rx -= sw * 0.7f;
+  float ry = 0;
+  if (p.melee > 0) { const float m = std::sin((1 - p.melee / 1.0f) * 3.14159f); pos.z -= m * 0.2f; ry += m * 0.7f; rz += m * 0.35f; }  // golpe: el arma se lanza y gira
   if (p.reloadP > 0) {
     const float t = p.reloadP, tilt = smooth(t / 0.15f) * (1 - smooth((t - 0.85f) / 0.15f));
     rx += 0.25f * tilt; rz += 0.45f * tilt; pos.y -= 0.07f * tilt; pos.x -= 0.03f * tilt;
   }
-  const Mat4 base = mul(c2w, makeTRS(pos, rx, 0, rz, SC));
+  const Mat4 base = mul(c2w, makeTRS(pos, rx, ry, rz, SC));
   Mat4 Z = Mat4::identity(); Z.m[10] = -1;
   const Mat4 BZ = mul(base, Z);
   const Vec3 mzWorld = xform(BZ, wm.muzzle);
@@ -242,7 +244,7 @@ static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p)
     drawWeaponGlb(r, wm, base, def.rgb(), magY, magHide, slideZ, def.hasHeat ? p.heat * 0.5f : 0.0f);
     if (p.ads < 0.5f) {  // manos (guantes) en la empuñadura y el guardamanos
       const Vec3 glove{0.10f, 0.11f, 0.13f};
-      Mat4 hm = mul(c2w, makeTRS(pos, rx, 0, rz, 1.0f));
+      Mat4 hm = mul(c2w, makeTRS(pos, rx, ry, rz, 1.0f));
       auto hand = [&](const Vec3& pt, float hx, float hy, float hz) {
         const Vec3 q = xform(BZ, pt);
         Mat4 m = hm; m.m[12] = q.x; m.m[13] = q.y; m.m[14] = q.z;

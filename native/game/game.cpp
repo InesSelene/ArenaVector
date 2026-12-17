@@ -83,6 +83,7 @@ bool Game::initGL(int w, int h) {
   renderer_.resize(w, h);
   renderer_.uploadMap(scene_, map_);
   uploadModels();
+  hudLoadIcons(renderer_);
   glReady_ = true;
   return true;
 }
@@ -391,14 +392,24 @@ void Game::updatePickups(float dt, InputState& in, bool pressPickup) {
 
 void Game::stepFixed(InputState& in, bool first) {
   const bool dead = pv_.dead;
-  controllerStep(player_, params_, world_, kStep, dead ? 0.0f : in.moveY, dead ? 0.0f : in.moveX, !dead && in.jump);
+  crouchK_ += ((!dead && in.crouch ? 1.0f : 0.0f) - crouchK_) * std::min(1.0f, kStep * 10.0f);
+  ControllerParams cp = params_;
+  cp.speed *= 1.0f - crouchK_ * 0.45f;   // agachado: -45 % de velocidad, sin salto
+  controllerStep(player_, cp, world_, kStep, dead ? 0.0f : in.moveY, dead ? 0.0f : in.moveX, !dead && in.jump && crouchK_ < 0.5f);
   applyPads(player_);
   if (map_.killY > -1e8f && player_.pos.y < map_.killY && !dead) damageActor(kPlayerId, 999.0f, kPlayerId, false, player_.pos, "lava");  // la lava mata
   if (player_.pos.y < params_.fallLimit) { if (!dead) damageActor(kPlayerId, 999.0f, kPlayerId, false, player_.pos, "vacio"); else respawn(spawnIndex_ + 1); }
   WeaponInput wi;
   if (!dead) {
-    wi.fire = in.fire && throwT_ <= 0; wi.firePressed = first && in.firePress; wi.ads = in.ads;
+    wi.fire = in.fire && throwT_ <= 0 && meleeT_ <= 0; wi.firePressed = first && in.firePress; wi.ads = in.ads;
     wi.reload = first && in.reloadPress; wi.swap = first && in.switchPress;
+  }
+  // golpe de cuchillo (web: 0,55 s, el daño cae a mitad; 50 de daño a 2,4 m)
+  if (!dead && first && in.meleePress && meleeT_ <= 0 && throwT_ <= 0 && !wpn_.reloading()) { meleeT_ = 0.55f; meleeDone_ = false; }
+  if (meleeT_ > 0) {
+    meleeT_ -= kStep;
+    if (!meleeDone_ && meleeT_ <= 0.3f) { meleeDone_ = true; if (!dead) doMelee(); }
+    if (dead) meleeT_ = 0;
   }
   // granada del jugador: pulsar (G / GRANADA) arranca el lanzamiento; la granada sale 0,3 s después (animación de la web: gr_release)
   if (!dead && first && in.grenadePress && grenades_ > 0 && throwT_ <= 0 && !wpn_.reloading()) { --grenades_; throwT_ = 0.3f; }
@@ -435,6 +446,12 @@ void Game::stepFixed(InputState& in, bool first) {
   enemyAimed_ = ar.kind == RayResult::Dummy || ar.kind == RayResult::Actor;
 }
 
+void Game::doMelee() {
+  const RayResult r = castRay(eye(), aimDir(), 2.4f, kPlayerId);
+  if (r.kind == RayResult::Actor) { hitT_ = 0.13f; hitHead_ = false; damageActor(r.actor, kMeleeDamage, kPlayerId, false, player_.pos, "golpe"); }
+  else if (r.kind == RayResult::Dummy) { hitT_ = 0.13f; hitHead_ = false; damageDummy(r.dummy, kMeleeDamage, false); }
+}
+
 void Game::update(float dt, InputState& in) {
   if (dt > 1e-4f) fps_ += (1.0f / dt - fps_) * 0.05f;
   if (screen_ != Screen::Playing) {  // menús: la simulación está en pausa; el fondo es la escena congelada con la cámara girando despacio
@@ -452,7 +469,7 @@ void Game::update(float dt, InputState& in) {
     }
     in.uiTap = in.backPress = false;
     in.lookDX = in.lookDY = 0;
-    in.firePress = in.reloadPress = in.switchPress = in.pickupPress = in.grenadePress = false;
+    in.firePress = in.reloadPress = in.switchPress = in.pickupPress = in.grenadePress = in.meleePress = false;
     return;
   }
   if (in.backPress) { in.backPress = false; handleBack(); return; }
@@ -476,7 +493,7 @@ void Game::update(float dt, InputState& in) {
     first = false; ran = true;
     acc_ -= kStep;
   }
-  if (ran) in.firePress = in.reloadPress = in.switchPress = in.pickupPress = in.grenadePress = false;
+  if (ran) in.firePress = in.reloadPress = in.switchPress = in.pickupPress = in.grenadePress = in.meleePress = false;
   hitT_ = std::max(0.0f, hitT_ - dt); killT_ = std::max(0.0f, killT_ - dt); tipT_ = std::max(0.0f, tipT_ - dt);
   in.touch.btn[BtnPickup].visible = hasPrompt_;
 }
@@ -564,6 +581,7 @@ void Game::render(const InputState& in) {
     vp.def = wpn_.cur().def;
     vp.ads = wpn_.ads(); vp.swapT = wpn_.swapProgress(); vp.reloadP = wpn_.reloadProgress(); vp.kick = wpn_.kick();
     vp.speed = std::sqrt(player_.vel.x * player_.vel.x + player_.vel.z * player_.vel.z); vp.time = time_; vp.grounded = player_.grounded;
+    vp.melee = meleeT_ > 0 ? meleeT_ / 0.55f : 0;
     vp.wm = wmodel(vp.def); vp.flash = flashT_ / 0.06f; vp.flashRot = flashRot_; vp.heat = wpn_.cur().heat;
     renderer_.beginViewmodel(cam, kViewmodelFov, 0.02f, 6.0f);
     muzzle_ = drawViewmodel(renderer_, camToWorldMatrix(cam.eye, cam.yaw, cam.pitch), vp);
@@ -580,6 +598,7 @@ void Game::render(const InputState& in) {
   hs.prompt = hasPrompt_ ? prompt_ : nullptr;
   hs.tip = tip_; hs.tipT = tipT_;
   hs.touch = in.touch.enabled;
+  hs.ins = in.insets;
   hs.nv = amb_.nightVision();
   hs.grenades = grenades_;
   if (wpn_.cur().def && wpn_.ads() > 0.8f) {  // aro de la óptica: radio = (r/d)/tan(fov/2) * alto/2

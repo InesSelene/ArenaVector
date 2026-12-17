@@ -119,7 +119,9 @@ class Game {
   /// Rayo contra el mapa y los muñecos vivos.
   RayResult castRay(const Vec3& o, const Vec3& d, float maxDist, int exclude = -1) const;
   Vec3 aimDir() const;  // dirección de la mira (incluye el retroceso de la vista)
-  Vec3 eye() const { return player_.eyePos(params_); }
+  Vec3 eye() const { Vec3 e = player_.eyePos(params_); e.y -= crouchK_ * 0.55f; return e; }  // agachado: la cámara baja 0,55 m (como la web)
+  float crouchAmount() const { return crouchK_; }
+  bool meleeing() const { return meleeT_ > 0; }
 
  private:
   void stepFixed(InputState& in, bool firstStep);
@@ -183,6 +185,10 @@ class Game {
   Projectile proj_[kMaxProjectiles];
   Grenade gren_[kMaxGrenades];
   int grenades_ = 2;      // granadas del jugador
+  float crouchK_ = 0;     // 0..1 agachado suavizado
+  float meleeT_ = 0;      // >0: golpe de cuchillo en curso (la web: 0,55 s; el golpe cae a 0,3 s)
+  bool meleeDone_ = false;
+  void doMelee();
   float throwT_ = 0;      // >0: animación de lanzar en curso (la granada sale al llegar a 0)
   float acc_ = 0, time_ = 0, fov_ = kBaseFov, flashT_ = 0, flashRot_ = 0, hitT_ = 0, killT_ = 0, tipT_ = 0, pickCd_ = 0, ammoReq_ = 0, fps_ = 60;
   bool hitHead_ = false, enemyAimed_ = false;

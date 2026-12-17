@@ -61,7 +61,7 @@ if(ANDROID)
 endif()
 
 # --- Juego (independiente de la plataforma) ---
-add_library(arena_game STATIC game/game.cpp game/game_bots.cpp game/game_grenade.cpp game/soldier_rig.cpp game/settings.cpp game/menu.cpp game/nav.cpp game/viewmodel.cpp game/fx.cpp game/hud.cpp game/ambience.cpp game/weather.cpp)
+add_library(arena_game STATIC game/game.cpp game/game_bots.cpp game/game_grenade.cpp game/soldier_rig.cpp game/settings.cpp game/menu.cpp game/nav.cpp game/viewmodel.cpp game/fx.cpp game/hud.cpp game/touch_layout.cpp game/ambience.cpp game/weather.cpp)
 target_include_directories(arena_game PUBLIC game)
 target_include_directories(arena_game SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_link_libraries(arena_game PUBLIC arena_render)

@@ -5,10 +5,45 @@
 #include <cstdio>
 #include <cstring>
 
+#include "assets.h"
+#include "nlohmann/json.hpp"
 #include "rules.h"
 #include "stb_easy_font.h"
 
 namespace av {
+
+namespace {
+struct IconUv { char name[16] = ""; float u0 = 0, v0 = 0, u1 = 0, v1 = 0; };
+IconUv g_icons[16];
+int g_nIcons = 0;
+}  // namespace
+
+bool hudLoadIcons(Renderer& r) {
+  g_nIcons = 0;
+  std::string txt;
+  if (!assetReadText("ui/icons.json", txt)) return false;
+  const nlohmann::json j = nlohmann::json::parse(txt, nullptr, false);
+  if (j.is_discarded() || !j.contains("icons")) return false;
+  for (auto it = j["icons"].begin(); it != j["icons"].end() && g_nIcons < 16; ++it) {
+    IconUv& e = g_icons[g_nIcons++];
+    std::snprintf(e.name, sizeof e.name, "%s", it.key().c_str());
+    // se encoge medio texel para que el filtrado lineal no mezcle el icono vecino
+    const float W = j.value("width", 512.0f), H = j.value("height", 384.0f);
+    e.u0 = it.value().value("u0", 0.0f) + 0.5f / W; e.v0 = it.value().value("v0", 0.0f) + 0.5f / H;
+    e.u1 = it.value().value("u1", 0.0f) - 0.5f / W; e.v1 = it.value().value("v1", 0.0f) - 0.5f / H;
+  }
+  return r.loadHudAtlas("ui/icons.png");
+}
+
+bool hudIcon(Renderer& r, const char* name, float cx, float cy, float size, float cr, float cg, float cb, float ca) {
+  for (int i = 0; i < g_nIcons; ++i)
+    if (std::strcmp(g_icons[i].name, name) == 0) {
+      const IconUv& e = g_icons[i];
+      r.hudSprite(cx - size * 0.5f, cy - size * 0.5f, size, size, e.u0, e.v0, e.u1, e.v1, cr, cg, cb, ca);
+      return true;
+    }
+  return false;
+}
 
 static char g_textBuf[16384];  // búfer de stb_easy_font (4 vértices de 16 bytes por cuadro): sin asignaciones por fotograma
 
@@ -78,13 +113,24 @@ void bar(Renderer& r, float x, float y, float w, float h, float f, float cr, flo
   r.hudRect(x, y, w * clampf(f, 0, 1), h, cr, cg, cb, 0.95f);
 }
 
-void button(Renderer& r, const TouchButton& b, const char* label, float cr, float cg, float cb) {
+// Botón táctil con el aspecto neón de la web: disco azul oscuro, aro cian con resplandor e icono blanco relleno.
+void button(Renderer& r, const TouchButton& b, const char* icon, float cr, float cg, float cb, float iconScale, bool square = false) {
   if (!b.visible || b.r <= 0) return;
-  r.hudRing(b.x, b.y, 0, b.r, 28, 0, 6.2832f, cr, cg, cb, b.down ? 0.42f : 0.17f);
-  r.hudRing(b.x, b.y, b.r - 3, b.r, 28, 0, 6.2832f, 1, 1, 1, b.down ? 0.8f : 0.45f);
-  float sc = std::floor(b.r * 1.45f / std::max(1.0f, hudTextWidth(label, 1.0f)));
-  sc = clampf(sc, 1.0f, 4.0f);
-  hudTextCentered(r, b.x, b.y - 4.0f * sc, sc, label, 1, 1, 1, 0.9f);
+  const bool lit = b.down || b.on;
+  const float R = b.r, bw = std::max(2.0f, R * 0.07f);
+  if (square) {  // PAUSA: cuadrado redondeado (aprox. con un cuadrado y esquinas recortadas)
+    r.hudRect(b.x - R - bw * 1.5f, b.y - R - bw * 1.5f, 2 * R + 3 * bw, 2 * R + 3 * bw, cr, cg, cb, 0.12f);
+    r.hudRect(b.x - R, b.y - R, 2 * R, 2 * R, cr, cg, cb, 0.75f);
+    r.hudRect(b.x - R + bw, b.y - R + bw, 2 * R - 2 * bw, 2 * R - 2 * bw, lit ? 0.12f : 0.03f, lit ? 0.4f : 0.08f, lit ? 0.55f : 0.14f, 0.82f);
+  } else {
+    r.hudRing(b.x, b.y, R, R + bw * 2.2f, 32, 0, 6.2832f, cr, cg, cb, 0.14f);          // resplandor exterior
+    r.hudRing(b.x, b.y, 0, R, 32, 0, 6.2832f, lit ? 0.12f : 0.03f, lit ? 0.42f : 0.09f, lit ? 0.6f : 0.16f, lit ? 0.9f : 0.78f);  // fondo
+    r.hudRing(b.x, b.y, R * 0.62f, R * 0.92f, 32, 0, 6.2832f, cr, cg, cb, 0.1f);       // brillo interior
+    r.hudRing(b.x, b.y, R - bw, R, 32, 0, 6.2832f, cr, cg, cb, lit ? 1.0f : 0.78f);     // aro
+  }
+  const float is = R * 2.0f * iconScale;
+  hudIcon(r, icon, b.x + 1, b.y + 2, is, 0, 0, 0, 0.55f);   // sombra del icono
+  hudIcon(r, icon, b.x, b.y, is, 1, 1, 1, lit ? 1.0f : 0.95f);
 }
 
 }  // namespace
@@ -161,7 +207,7 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
 
   // panel de arma y munición
   {
-    const float px = h.touch ? cx - 150 * k : W - 300 * k, py = H - 130 * k;
+    const float px = h.touch ? cx - 150 * k : W - 300 * k, py = H - 152 * k;
     char buf[48];
     hudText(r, px, py, 3 * k, d.shortName.c_str(), wc.x, wc.y, wc.z, 1);
     if (d.hasHeat) {
@@ -186,7 +232,7 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
   }
   // vida y escudo (abajo a la izquierda; con táctil, sobre el joystick queda libre)
   {
-    const float bx = 18 * k, bw = 220 * k, bh = 11 * k;
+    const float bx = std::max(18 * k, h.ins.l), bw = 220 * k, bh = 11 * k;
     const float y1 = H - 62 * k - (h.touch ? 150 * k : 0), y2 = y1 + 24 * k;
     const bool lowHp = h.hp < 35;
     bar(r, bx, y1, bw, bh, h.sh / kShieldMax, 0.3f, 0.75f, 1.0f);
@@ -211,19 +257,21 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
   }
   // arriba a la derecha: marcador y últimas bajas
   {
-    float y = 14 * k;
+    // con táctil el marcador baja bajo el botón de pausa (como la web en pantallas poco anchas)
+    const float rx = std::max(16 * k, h.ins.r);
+    float y = std::max(14 * k, h.ins.t) + (h.touch ? 52 * (H / 400.0f) : 0.0f);
     for (int i = 0; i < h.nScores; ++i) {
       char b[40];
       std::snprintf(b, sizeof b, "%s %d", h.scoreName[i], h.scoreKills[i]);
       const float w = hudTextWidth(b, 2.0f * k);
-      hudText(r, W - 16 * k - w, y, 2.0f * k, b, h.scoreMe[i] ? 0.5f : 0.85f, h.scoreMe[i] ? 0.9f : 0.85f, h.scoreMe[i] ? 1.0f : 0.85f, 0.95f);
+      hudText(r, W - rx - w, y, 2.0f * k, b, h.scoreMe[i] ? 0.5f : 0.85f, h.scoreMe[i] ? 0.9f : 0.85f, h.scoreMe[i] ? 1.0f : 0.85f, 0.95f);
       y += 22 * k;
     }
     y += 10 * k;
     for (int i = 0; i < 4; ++i) {
       if (!h.feed[i] || h.feedA[i] <= 0.01f) continue;
       const float w = hudTextWidth(h.feed[i], 1.8f * k);
-      hudText(r, W - 16 * k - w, y, 1.8f * k, h.feed[i], 1.0f, 0.8f, 0.5f, clampf(h.feedA[i], 0, 1));
+      hudText(r, W - rx - w, y, 1.8f * k, h.feed[i], 1.0f, 0.8f, 0.5f, clampf(h.feedA[i], 0, 1));
       y += 20 * k;
     }
   }
@@ -238,26 +286,34 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
   {
     char buf[40];
     std::snprintf(buf, sizeof buf, "BAJAS %d", h.kills);
-    hudText(r, 16 * k, 14 * k, 2.4f * k, buf, 1, 1, 1, 0.95f);
+    const float lx = std::max(16 * k, h.ins.l), ty = std::max(14 * k, h.ins.t);
+    hudText(r, lx, ty, 2.4f * k, buf, 1, 1, 1, 0.95f);
     std::snprintf(buf, sizeof buf, "FPS %d", (int)std::lround(h.fps));
-    hudText(r, 16 * k, 42 * k, 2.0f * k, buf, 0.6f, 0.9f, 0.6f, 0.8f);
+    hudText(r, lx, ty + 28 * k, 2.0f * k, buf, 0.6f, 0.9f, 0.6f, 0.8f);
   }
   if (h.prompt) hudTextCentered(r, cx, cy + 120 * k, 2.6f * k, h.prompt, 1, 1, 0.6f, 1);
   if (h.tip && h.tipT > 0) hudTextCentered(r, cx, cy - 130 * k, 2.6f * k, h.tip, 1, 1, 1, clampf(h.tipT * 2, 0, 1));
 
   if (in.touch.enabled) {
     const TouchHud& t = in.touch;
+    if (!t.joyActive && t.hintR > 0) {  // ayuda: círculo de puntos donde nace el joystick
+      for (int i = 0; i < 24; ++i) r.hudRing(t.hintX, t.hintY, t.hintR - 2.0f * t.unit, t.hintR, 4, (float)i * 0.2618f, (float)i * 0.2618f + 0.12f, 1, 1, 1, 0.22f);
+    }
     if (t.joyActive) {
       r.hudRing(t.joyBaseX, t.joyBaseY, 0, t.joyRadius, 28, 0, 6.2832f, 1, 1, 1, 0.12f);
       r.hudRing(t.joyKnobX, t.joyKnobY, 0, t.joyRadius * 0.4f, 20, 0, 6.2832f, 1, 1, 1, 0.4f);
     }
-    button(r, t.btn[BtnFire], "FUEGO", 1.0f, 0.35f, 0.3f);
-    button(r, t.btn[BtnAds], "MIRA", 0.6f, 0.8f, 1.0f);
-    button(r, t.btn[BtnReload], "RECARGA", 1, 1, 1);
-    button(r, t.btn[BtnSwitch], "CAMBIO", 1, 1, 1);
-    button(r, t.btn[BtnPickup], "RECOGER", 1.0f, 0.9f, 0.3f);
-    button(r, t.btn[BtnJump], "SALTO", 1, 1, 1);
-    button(r, t.btn[BtnGrenade], "GRANADA", 1.0f, 0.55f, 0.2f);
+    const float nr = 0.25f, ng = 0.88f, nb = 1.0f;  // cian neón (#3fe0ff)
+    button(r, t.btn[BtnFire], "fire", 0.25f, 0.88f, 1.0f, 0.62f);
+    button(r, t.btn[BtnJump], "jump", nr, ng, nb, 0.68f);
+    button(r, t.btn[BtnReload], "reload", nr, ng, nb, 0.68f);
+    button(r, t.btn[BtnAds], "aim", nr, ng, nb, 0.68f);
+    button(r, t.btn[BtnSwitch], "swap", nr, ng, nb, 0.68f);
+    button(r, t.btn[BtnGrenade], "grenade", nr, ng, nb, 0.68f);
+    button(r, t.btn[BtnMelee], "melee", nr, ng, nb, 0.68f);
+    button(r, t.btn[BtnCrouch], "crouch", nr, ng, nb, 0.68f);
+    button(r, t.btn[BtnPickup], "use", 1.0f, 0.69f, 0.32f, 0.68f);
+    button(r, t.btn[BtnPause], "pause", nr, ng, nb, 0.58f, true);
   }
 }
 

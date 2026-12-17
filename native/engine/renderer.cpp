@@ -222,19 +222,23 @@ void main() { oCol = vCol; }
 
 static const char* kHudVS = SHADER_HEAD R"(
 layout(location=0) in vec2 aPos;
-layout(location=1) in vec4 aCol;
+layout(location=1) in vec2 aUV;
+layout(location=2) in vec4 aCol;
 uniform vec2 uScr;
 out vec4 vCol;
+out vec2 vUV;
 void main() {
-  vCol = aCol;
+  vCol = aCol; vUV = aUV;
   gl_Position = vec4(aPos.x / uScr.x * 2.0 - 1.0, 1.0 - aPos.y / uScr.y * 2.0, 0.0, 1.0);
 }
 )";
 
 static const char* kHudFS = SHADER_HEAD R"(
 in vec4 vCol;
+in vec2 vUV;
+uniform sampler2D uTex;
 out vec4 oCol;
-void main() { oCol = vCol; }
+void main() { oCol = vUV.x < 0.0 ? vCol : vCol * texture(uTex, vUV); }
 )";
 
 static const char* kBlitVS = SHADER_HEAD R"(
@@ -295,7 +299,7 @@ bool Renderer::init() {
   uoShVP_ = U(progObj_, "uShVP"); uoShOn_ = U(progObj_, "uShCfg"); uoShTex_ = U(progObj_, "uShTex");
   uSkyTex_ = U(progSky_, "uTex"); uSkyR_ = U(progSky_, "uR"); uSkyU_ = U(progSky_, "uU"); uSkyF_ = U(progSky_, "uF"); uSkyTint_ = U(progSky_, "uTint"); uSkyRot_ = U(progSky_, "uRot");
   uSdVP_ = U(progShadow_, "uSdVP");
-  uHudScr_ = U(progHud_, "uScr"); uBlitTex_ = U(progBlit_, "uTex");
+  uHudScr_ = U(progHud_, "uScr"); uHudTex_ = U(progHud_, "uTex"); uBlitTex_ = U(progBlit_, "uTex");
   uoVP_ = U(progObj_, "uVP"); uoEye_ = U(progObj_, "uEye"); uoHemiS_ = U(progObj_, "uHemiS"); uoHemiG_ = U(progObj_, "uHemiG");
   uoSunDir_ = U(progObj_, "uSunDir"); uoSunCol_ = U(progObj_, "uSunCol"); uoFogCol_ = U(progObj_, "uFogCol"); uoFogDen_ = U(progObj_, "uFogDen");
   ufVP_ = U(progFx_, "uVP");
@@ -324,8 +328,9 @@ bool Renderer::init() {
   glBindVertexArray(hudVao_);
   glBindBuffer(GL_ARRAY_BUFFER, hudVbo_);
   glBufferData(GL_ARRAY_BUFFER, sizeof hudVerts_, nullptr, GL_STREAM_DRAW);
-  glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
-  glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(2 * sizeof(float)));
+  glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0);
+  glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(2 * sizeof(float)));
+  glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(4 * sizeof(float)));
   glGenVertexArrays(1, &blitVao_);
   {  // textura blanca de 1x1 para los materiales sin textura
     const uint8_t white[4] = {255, 255, 255, 255};
@@ -655,23 +660,35 @@ void Renderer::beginFrame(const CameraView& cam) {
   glDisable(GL_BLEND);
 }
 
-void Renderer::pushHud(const float* v, int n) {
+void Renderer::pushHud(const float* v, int n) {  // v: x, y, r, g, b, a por vértice (sin textura)
   if (hudCount_ + n > kMaxHudVerts) return;
-  std::memcpy(&hudVerts_[hudCount_ * 6], v, (size_t)n * 6 * sizeof(float));
+  float* o = &hudVerts_[hudCount_ * 8];
+  for (int i = 0; i < n; ++i, o += 8) { o[0] = v[i * 6]; o[1] = v[i * 6 + 1]; o[2] = -1; o[3] = 0; o[4] = v[i * 6 + 2]; o[5] = v[i * 6 + 3]; o[6] = v[i * 6 + 4]; o[7] = v[i * 6 + 5]; }
   hudCount_ += n;
 }
 
 void Renderer::hudRect(float x, float y, float w, float h, float r, float g, float b, float a) {
+  hudSprite(x, y, w, h, -1, 0, -1, 0, r, g, b, a);
+}
+
+void Renderer::hudSprite(float x, float y, float w, float h, float u0, float v0, float u1, float v1, float r, float g, float b, float a) {
   if (hudCount_ + 6 > kMaxHudVerts) return;
-  float* v = &hudVerts_[hudCount_ * 6];
+  float* v = &hudVerts_[hudCount_ * 8];
   hudCount_ += 6;
   const float xs[6] = {x, x + w, x, x + w, x + w, x}, ys[6] = {y, y, y + h, y, y + h, y + h};
-  for (int i = 0; i < 6; ++i) { v[i * 6] = xs[i]; v[i * 6 + 1] = ys[i]; v[i * 6 + 2] = r; v[i * 6 + 3] = g; v[i * 6 + 4] = b; v[i * 6 + 5] = a; }
+  const float us[6] = {u0, u1, u0, u1, u1, u0}, vs[6] = {v0, v0, v1, v0, v1, v1};
+  for (int i = 0; i < 6; ++i) { float* o = v + i * 8; o[0] = xs[i]; o[1] = ys[i]; o[2] = us[i]; o[3] = vs[i]; o[4] = r; o[5] = g; o[6] = b; o[7] = a; }
 }
 
 void Renderer::hudTri(float x0, float y0, float x1, float y1, float x2, float y2, float r, float g, float b, float a) {
   const float v[18] = {x0, y0, r, g, b, a, x1, y1, r, g, b, a, x2, y2, r, g, b, a};
   pushHud(v, 3);
+}
+
+bool Renderer::loadHudAtlas(const std::string& rel) {
+  if (hudTex_) { glDeleteTextures(1, &hudTex_); hudTex_ = 0; }
+  hudTex_ = loadTexture(rel, false);
+  return hudTex_ != 0;
 }
 
 void Renderer::hudLine(float x0, float y0, float x1, float y1, float width, float r, float g, float b, float a) {
@@ -933,7 +950,10 @@ void Renderer::endFrame() {
     glUniform2f(uHudScr_, (float)w_, (float)h_);
     glBindVertexArray(hudVao_);
     glBindBuffer(GL_ARRAY_BUFFER, hudVbo_);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(hudCount_ * 6 * sizeof(float)), hudVerts_, GL_STREAM_DRAW);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, hudTex_ ? hudTex_ : whiteTex_);
+    glUniform1i(uHudTex_, 0);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(hudCount_ * 8 * sizeof(float)), hudVerts_, GL_STREAM_DRAW);
     glDrawArrays(GL_TRIANGLES, 0, hudCount_);
     glDisable(GL_BLEND);
   }
@@ -961,6 +981,7 @@ void Renderer::destroy() {
   for (unsigned t : texIds_) glDeleteTextures(1, &t);
   texIds_.clear();
   if (skyTex_) glDeleteTextures(1, &skyTex_);
+  if (hudTex_) glDeleteTextures(1, &hudTex_);
   if (whiteTex_) glDeleteTextures(1, &whiteTex_);
   if (shadowTex_) glDeleteTextures(1, &shadowTex_);
   if (shadowFbo_) glDeleteFramebuffers(1, &shadowFbo_);
