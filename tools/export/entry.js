@@ -8,6 +8,8 @@ import { initGeometry } from '../../client/src/engine/Geometry.js';
 import { createTextures } from '../../client/src/engine/Textures.js';
 import { WEAPONS, RC_PAT, START } from '../../client/src/game/weapons.js';
 import { MAPS, MAP_IDS, loadMap } from '../../client/src/game/maps/index.js';
+import { buildWeapon } from '../../client/src/game/weapons.js';
+import { mat } from '../../client/src/engine/Geometry.js';
 
 /** Copia profunda a JSON puro; falla si hay funciones u otros valores no serializables (la lógica no se puede portar a ciegas). */
 function plain(v, path) {
@@ -89,4 +91,35 @@ window.AVEXPORT = {
     return { json, glb, meshes: keep.length };
   },
 };
+
+/* ---------- armas: vista previa lateral y exportación .glb ---------- */
+let WP = null;
+const TEAM = '#2a6bd6';
+function mountWeapon(key, cfg) {
+  const { renderer } = setup(), { scene } = renderer;
+  if (WP) { WP.dispose(false, false); WP = null; }
+  const root = new B.TransformNode('wroot', scene);
+  const tc = mat('tcPrev', TEAM, { spec: 0.4, pow: 40 });
+  WP = buildWeapon(key, TEAM, root, B.Vector3.Zero(), tc, { forView: false, glass: true, cfg });
+  return WP;
+}
+window.AVEXPORT.preview = async function (key, cfg, yaw = -Math.PI / 2, pitch = 0.12, w = 1000, h = 520, dist = 1.35) {
+  const { renderer } = setup(), { scene, engine } = renderer, g = mountWeapon(key, cfg);
+  const c = renderer.canvas; c.style.width = w + 'px'; c.style.height = h + 'px'; engine.setSize(w, h); engine.setHardwareScalingLevel(1);
+  scene.clearColor = new B.Color4(0.16, 0.19, 0.23, 1); scene.fogMode = 0;
+  const cam = new B.FreeCamera('pv', B.Vector3.Zero(), scene), tgt = new B.Vector3(0.12, 0, 0.12);
+  cam.position = tgt.add(new B.Vector3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).scale(dist)); cam.setTarget(tgt); cam.fov = 0.55; cam.minZ = 0.02;
+  scene.activeCamera = cam;
+  scene.autoClear = true;
+  await new Promise((r) => scene.executeWhenReady(r));
+  for (let i = 0; i < 4; i++) { scene.render(); await new Promise((r) => setTimeout(r, 60)); }
+  const url = c.toDataURL('image/png'); cam.dispose(); return url;
+};
+window.AVEXPORT.stats = function (key, cfg) {
+  const g = mountWeapon(key, cfg);
+  const meshes = g.getChildMeshes(false).filter((m) => m.getTotalVertices && m.getTotalVertices() > 0 && m.name !== 'keep');
+  let tris = 0, calls = 0; for (const m of meshes) { tris += m.getTotalIndices() / 3; calls += m.subMeshes ? m.subMeshes.length : 1; }
+  return { meshes: meshes.length, tris: Math.round(tris), calls };
+};
+
 window.AVEXPORT_READY = true;
