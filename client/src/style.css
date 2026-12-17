@@ -436,3 +436,11 @@ body.touch #feed{top:calc(var(--st) + 50px * var(--vs))}
 body.touch #vitals{max-width:28vw}
 /* pantallas poco anchas (tabletas 4:3, 16:10): el marcador baja bajo los botones de pausa y el feed debajo */
 @media (max-aspect-ratio:16/10){body.touch #topc{top:calc(var(--st) + 52px * var(--vs));right:var(--sr)}body.touch #feed{top:calc(var(--st) + 100px * var(--vs))}}
+
+/* v3.4 menú en móvil horizontal: la lista usa todo el alto; la placa del jugador va arriba a la derecha (como el panel de equipo) */
+@media (max-height:520px){
+  .mwrap{padding:max(var(--st),8px) 0 8px;justify-content:center;width:min(420px,52vw)}
+  .plate{top:max(var(--st),8px);bottom:auto;left:auto;right:max(var(--sr),12px);width:min(330px,40vw);height:48px;padding:0 10px 0 6px}
+  .pcr{font-size:18px}.ptag{font-size:14px}
+}
+@media (max-height:380px){.mdesc{display:none}.shead h2{font-size:18px}}
