@@ -159,8 +159,8 @@ void Game::drawMulti() {
       line(H * 0.25f, 2.4f, "PARTIDA EN LA MISMA RED WI-FI O POR INTERNET", 0.75f, 0.85f, 0.95f);
       break;
     case 5:
-      line(H * 0.22f, 2.6f, "PARTIDA POR INTERNET", 0.75f, 0.85f, 0.95f);
-      line(H * 0.28f, 2.0f, "UNO CREA LA SALA Y COMPARTE EL CODIGO DE 6 DIGITOS", 0.55f, 0.65f, 0.75f);
+      line(H * 0.185f, 2.6f, "PARTIDA POR INTERNET", 0.75f, 0.85f, 0.95f);
+      line(H * 0.245f, 2.0f, "UNO CREA LA SALA Y COMPARTE EL CODIGO DE 6 DIGITOS", 0.55f, 0.65f, 0.75f);
       break;
     case 6:
     case 7:
