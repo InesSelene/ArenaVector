@@ -41,7 +41,7 @@ export class Bots {
   }
   get(id) { return this.list.find((b) => b.id === id); }
   remove(id) { const b = this.get(id); if (b) { b.mv.c.dispose(); this.list = this.list.filter((x) => x !== b); } }
-  reset(b) { b.st = 'patrol'; b.path = null; b.tid = null; b.lastSeen = null; b.react = 0; b.grens = 2; b.reloadT = 0; b.fireCd = 1; b.ammo = WEAPONS[b.w].mag; b.stuck = 0; b.flanked = false; b.gk = null; b.lastP.copyFrom(b.mv.c.position); b.refT = 0; }
+  reset(b) { b.st = 'patrol'; b.path = null; b.tid = null; b.lastSeen = null; b.react = 0; b.grens = 2; b.reloadT = 0; b.fireCd = 1; b.ammo = WEAPONS[b.w].mag; b.stuck = 0; b.flanked = false; b.gk = null; b.rpT = 0; b.lost = 0; b.lastP.copyFrom(b.mv.c.position); b.refT = 0; }
   equip(b, w, a) { b.w = w; b.ammo = Math.max(1, a | 0); b.reloadT = 0; b.fireCd = 0.6; }
   /** Me han herido: girar hacia el atacante aunque no lo vea. */
   alert(id, from) {
@@ -58,9 +58,20 @@ export class Bots {
 
   /* ---------- navegación ---------- */
   setGoal(b, gi, st) {
-    const nav = this.nav, p = b.mv.c.position, from = nav.nearestIdx(p.x, p.y, p.z);
+    const nav = this.nav, p = b.mv.c.position, from = this.startNode(b);
     const path = from >= 0 && gi >= 0 ? nav.path(from, gi) : null;
     b.path = path; b.pi = path && path.length > 1 && this._passed(b, path) ? 1 : 0; b.goal = gi; b.goalT = 22; return !!path;
+  }
+  /** Nodo de salida: el más cercano al que se pueda ir en línea recta (antes, el más cercano aunque hubiera una pared
+   *  en medio: el bot empujaba contra ella, replanificaba al mismo nodo y se quedaba quieto para siempre). */
+  startNode(b) {
+    const nav = this.nav, p = b.mv.c.position, ph = this.ctx.physics, c = [];
+    for (let i = 0; i < nav.nodes.length; i++) { if ((nav.off && nav.off.has(i)) || (i === b.bad && this.t < b.badT)) continue; const n = nav.nodes[i], d = Math.hypot(n[0] - p.x, n[2] - p.z) + Math.abs(n[1] - p.y) * 2.5; if (d < 25) c.push([i, d]); }
+    if (!c.length) return nav.nearestIdx(p.x, p.y, p.z);
+    c.sort((a, z) => a[1] - z[1]);
+    const o = new V3(p.x, p.y + 0.6, p.z);
+    for (let k = 0; k < Math.min(5, c.length); k++) { const n = nav.nodes[c[k][0]]; if (c[k][1] < 1.2 || ph.visible(o, new V3(n[0], n[1] + 0.6, n[2]))) return c[k][0]; }
+    return c[0][0];
   }
   _passed(b, path) { // si el segundo nodo queda más cerca que el primero, salta el primero
     const n = this.nav.nodes, p = b.mv.c.position, a = n[path[0]], c = n[path[1]];
@@ -136,13 +147,19 @@ export class Bots {
       b.lastSeen = best.clone(); b.threat = best.clone(); b.st = 'chase'; b.chaseT = 8; b.path = null; b.gk = null; b.lookT = 0; b.flanked = false;
     }
   }
+  /** En combate y encajonado (pared, borde de lava o puente estrecho): ir a otro nodo cercano sin dejar de disparar. */
+  reposition(b) {
+    const nav = this.nav, p = b.mv.c.position, c = [];
+    for (let i = 0; i < nav.nodes.length; i++) { const n = nav.nodes[i], d = Math.hypot(n[0] - p.x, n[2] - p.z); if (d > 4 && d < 14 && Math.abs(n[1] - p.y) < 2) c.push(i); }
+    for (let k = 0; k < 4 && c.length; k++) { const gi = c.splice((Math.random() * c.length) | 0, 1)[0]; if (this.setGoal(b, gi)) { b.rpT = 3; return; } }
+  }
   reload(b, W) { b.ammo = W.mag; b.reloadT = Math.min(2.2, W.reload); b.fireCd = b.reloadT; }
   /** Quita la componente que llevaría al bot a caer por un borde. */
   safe(b, wx, wz, dist = 0.9) {
     if (!(wx || wz) || !b.mv.ground) return [wx, wz];
     const p = b.mv.c.position, l = Math.hypot(wx, wz), ph = this.ctx.physics;
     const o = new V3(p.x + (wx / l) * dist, p.y + 0.7, p.z + (wz / l) * dist), h = ph.scene.pickWithRay(new B.Ray(o, new V3(0, -1, 0), 2.4), (m) => m.metadata && m.metadata.level);
-    if (h && h.hit && h.pickedPoint.y > p.y - 1.0) return [wx, wz];
+    if (h && h.hit) return [wx, wz]; // hay suelo a ≤1,7 m de caída (bajar de una plataforma está bien; la lava no tiene suelo)
     return [0, 0];
   }
 
@@ -216,8 +233,9 @@ export class Bots {
       const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw), want = b.w === 'shotgun' ? 7 : b.w === 'pistol' ? 12 : 16;
       const finish = D.agg >= 0.6 && P[b.tid] && P[b.tid].sh <= 0 && b.ammo > 0; // enemigo sin escudo: rematar
       const adv = td > want * 1.25 ? 1 : td < want * 0.5 ? -0.7 : finish ? 0.8 : 0.1 + D.agg * 0.2;
-      const sw = 0.85 + D.agg * 0.15;
-      wx = fx * adv + fz * b.strafe * sw; wz = fz * adv - fx * b.strafe * sw;
+      const sw = 0.85 + D.agg * 0.15, rp = b.rpT > 0 ? this.follow(b) : null;
+      if (rp) { wx = rp[0]; wz = rp[1]; b.rpT -= dt; } // reubicándose (estaba encajonado): se mueve sin dejar de disparar
+      else { b.rpT = 0; wx = fx * adv + fz * b.strafe * sw; wz = fz * adv - fx * b.strafe * sw; }
       if (b.jumpT < 0) { b.jumpT = (1.4 + Math.random() * 2.6) * (1.1 - D.agg * 0.4); if (td > 5 && Math.random() < 0.55) jump = true; }
       this.fire(b, dt, tgt, td, eye, W, D, angDiff(ty, b.yaw));
     } else {
@@ -226,7 +244,10 @@ export class Bots {
       else if (this.nav.ready) {
         if (!b.path || b.goalT <= 0) this.chooseGoal(b);
         const f = this.follow(b);
-        if (f) { wx = f[0]; wz = f[1]; spd = 0.9; }
+        if (f) { wx = f[0]; wz = f[1]; spd = 0.9; b.lost = 0; }
+        else if (!b.path && (b.lost = (b.lost || 0) + dt) > 1) { // sin camino posible desde aquí (p. ej. en lo alto de una torre): andar hacia el centro del mapa
+          const l = Math.hypot(pos.x, pos.z) || 1; wx = -pos.x / l; wz = -pos.z / l; if (b.lost > 3) b.lost = 0;
+        }
         else if (b.path) { if (b.want) this.pickUp(b); b.path = null; b.want = null; b.think = (0.3 + Math.random() * 0.8) * (1 - 0.6 * D.agg); }
         if (W.reload && b.ammo < W.mag * 0.6 && b.reloadT <= 0) this.reload(b, W); // recarga táctica sin enemigos
       }
@@ -260,8 +281,8 @@ export class Bots {
       if (tryMove && moved < 0.7) {
         b.stuck++;
         if ((b.stuck === 1 || b.stuck === 3) && b.mv.ground && (wx || wz || !hazard)) { b.mv.vy = 7.4; b.mv.ground = false; }
-        else if (b.st === 'combat') { b.strafe *= -1; b.strafeT = 1; }
-        else { b.path = null; b.goalT = 0; b.gk = null; if (b.st === 'chase' && b.stuck >= 4) b.chaseT = 0; }
+        else if (b.st === 'combat') { b.strafe *= -1; b.strafeT = 1; if (b.stuck >= 2 && this.nav.ready) this.reposition(b); }
+        else { if (b.path && b.pi < b.path.length) { b.bad = b.path[b.pi]; b.badT = this.t + 5; } b.path = null; b.goalT = 0; b.gk = null; if (b.st === 'chase' && b.stuck >= 4) b.chaseT = 0; }
         if (b.stuck >= 6) { b.stuck = 0; if (b.st !== 'combat' && b.st !== 'cover') { b.st = 'patrol'; b.think = 0; b.want = null; } }
       } else b.stuck = Math.max(0, b.stuck - 1);
       b.ref.copyFrom(pos); b.refT = 0;
