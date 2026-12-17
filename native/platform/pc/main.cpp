@@ -7,6 +7,7 @@
 // Controles: WASD, ratón (mirar), clic izquierdo disparar, derecho apuntar, R recargar, Q o rueda cambiar de arma, E recoger, F5 reaparecer, F1-F3 calidad.
 #include <SDL.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -25,14 +26,21 @@ using namespace av;
 static void usage() {
   std::fprintf(stderr,
                "Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH]\n"
-               "             [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I]]\n");
+               "             [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I] [--bots N] [--dummies] [--lookbot] [--time 0..1] [--weather rain|snow|ash|fog|clear]]\n");
 }
 
 int main(int argc, char** argv) {
   std::string mapId = "kepler", dataDir = ARENA_DATA_DIR, shotPath, posArg, weaponArg;
   bool touchArg = false;
   int frames = 30, W = 1280, H = 720, fireFrames = 0, fireFrom = 0, reloadFrame = -1, spawnArg = -1;
-  bool adsArg = false;
+  bool adsArg = false, lookBot = false;
+  float timeArg = -1;
+  int botsArg = -1;
+  bool dummiesArg = false;
+  std::string weatherArg, screenArg;
+  bool playArg = false;
+  int grenadeFrame = -1;
+  bool lineup = false;
   float yawArg = 0, pitchArg = 0;
   bool haveYaw = false, havePitch = false;
   Quality q = Quality::Alta;
@@ -52,7 +60,20 @@ int main(int argc, char** argv) {
     else if (a == "--ads") adsArg = true;
     else if (a == "--reload") reloadFrame = std::atoi(next());
     else if (a == "--spawn") spawnArg = std::atoi(next());
+    else if (a == "--bots") botsArg = std::atoi(next());                 // número de bots (por defecto 5)
+    else if (a == "--lookbot") lookBot = true;                           // en el último fotograma se coloca la cámara frente al bot 1
+    else if (a == "--dummies") dummiesArg = true;                        // muñecos inmóviles en lugar de bots (pruebas)
+    else if (a == "--time") timeArg = (float)std::atof(next());       // fase del día 0..1 (0 mediodía, 0.5 medianoche)
+    else if (a == "--weather") weatherArg = next();                    // rain|snow|ash|fog|clear
     else if (a == "--touch") touchArg = true;  // dibuja los controles táctiles (vista previa de Android)
+    else if (a == "--menu") screenArg = "menu";                          // capturas de las pantallas de menú
+    else if (a == "--maps") screenArg = "maps";
+    else if (a == "--settings") screenArg = "settings";
+    else if (a == "--pause") screenArg = "pause";
+    else if (a == "--results") screenArg = "results";
+    else if (a == "--grenade") grenadeFrame = std::atoi(next());       // pulsa GRANADA en ese fotograma
+    else if (a == "--lineup") lineup = true;                           // en el último fotograma, los bots posan en fila delante de la cámara
+    else if (a == "--play") playArg = true;                              // sin menú: directo a la partida
     else if (a == "--size") std::sscanf(next(), "%dx%d", &W, &H);
     else if (a == "--quality") { std::string v = next(); q = v == "baja" ? Quality::Baja : (v == "media" ? Quality::Media : Quality::Alta); }
     else { usage(); return a == "--help" ? 0 : 2; }
@@ -62,6 +83,18 @@ int main(int argc, char** argv) {
 
   Game game;
   std::string err;
+  game.setAmbience(timeArg, weatherArg);
+  {  // ajustes guardados (SDL_GetPrefPath); en capturas no se leen ni se escriben para que sean deterministas
+    Settings def; def.quality = (int)q;
+    std::string pref;
+    if (!shot) {
+      char* pp = SDL_GetPrefPath("ArenaVector", "arenavector");
+      if (pp) { pref = std::string(pp) + "ajustes.txt"; SDL_free(pp); }
+    }
+    game.initSettings(pref, def);
+  }
+  if (botsArg >= 0) game.setBots(botsArg);
+  game.setDummies(dummiesArg);
   if (!game.loadData(mapId, err)) { std::fprintf(stderr, "Error al cargar datos: %s\n", err.c_str()); return 1; }
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0) { std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
@@ -80,7 +113,7 @@ int main(int argc, char** argv) {
   int dw = W, dh = H;
   SDL_GL_GetDrawableSize(win, &dw, &dh);
   if (!game.initGL(dw, dh)) { std::fprintf(stderr, "No se pudo iniciar el render\n"); return 1; }
-  game.setQuality(q);
+  if (!shot && !playArg) game.setScreen(Game::Screen::Menu);
 
   if (spawnArg >= 0) game.respawn(spawnArg);
   if (!weaponArg.empty() && !game.giveWeapon(weaponArg)) { std::fprintf(stderr, "Arma desconocida: %s\n", weaponArg.c_str()); return 2; }
@@ -91,20 +124,25 @@ int main(int argc, char** argv) {
     game.placeAt(p, haveYaw ? yawArg : game.player().yaw / kDeg, havePitch ? pitchArg : game.player().pitch / kDeg);
   }
 
+  if (!screenArg.empty()) {  // capturas de menús
+    if (screenArg == "results") game.debugScores();
+    else game.setScreen(screenArg == "menu" ? Game::Screen::Menu : screenArg == "maps" ? Game::Screen::Maps : screenArg == "settings" ? Game::Screen::Settings : Game::Screen::Paused);
+  }
   InputState in;
   if (touchArg) {  // misma disposición que platform/android/main.cpp (layoutTouch)
     TouchHud& t = in.touch; const float u = (float)H, Wf = (float)W;
     t.enabled = true; t.joyRadius = u * 0.14f; t.joyActive = true;
     t.joyBaseX = t.joyKnobX = Wf * 0.16f; t.joyBaseY = t.joyKnobY = u * 0.72f;
     const float pos[BtnCount][3] = {{Wf - u * 0.20f, u * 0.62f, u * 0.115f}, {Wf - u * 0.43f, u * 0.76f, u * 0.075f}, {Wf - u * 0.40f, u * 0.50f, u * 0.06f},
-                                    {Wf - u * 0.14f, u * 0.36f, u * 0.06f}, {Wf - u * 0.55f, u * 0.32f, u * 0.07f}, {Wf - u * 0.15f, u * 0.88f, u * 0.075f}};
+                                    {Wf - u * 0.14f, u * 0.36f, u * 0.06f}, {Wf - u * 0.55f, u * 0.32f, u * 0.07f}, {Wf - u * 0.15f, u * 0.88f, u * 0.075f},
+                                    {Wf - u * 0.33f, u * 0.25f, u * 0.062f}};
     for (int b = 0; b < BtnCount; ++b) { t.btn[b].x = pos[b][0]; t.btn[b].y = pos[b][1]; t.btn[b].r = pos[b][2]; }
   }
   bool keys[SDL_NUM_SCANCODES] = {false};
   if (!shot) SDL_SetRelativeMouseMode(SDL_TRUE);
   bool running = true;
   Uint64 last = SDL_GetPerformanceCounter();
-  int frame = 0;
+  int frame = 0, lastCap = -1;
   while (running) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -112,7 +150,7 @@ int main(int argc, char** argv) {
       else if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) {
         bool down = e.type == SDL_KEYDOWN;
         keys[e.key.keysym.scancode] = down;
-        if (down && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) running = false;
+        if (down && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE) in.backPress = true;
         if (down && e.key.keysym.scancode == SDL_SCANCODE_F1) game.setQuality(Quality::Baja);
         if (down && e.key.keysym.scancode == SDL_SCANCODE_F2) game.setQuality(Quality::Media);
         if (down && e.key.keysym.scancode == SDL_SCANCODE_F3) game.setQuality(Quality::Alta);
@@ -121,10 +159,14 @@ int main(int argc, char** argv) {
           if (e.key.keysym.scancode == SDL_SCANCODE_R) in.reloadPress = true;
           if (e.key.keysym.scancode == SDL_SCANCODE_Q) in.switchPress = true;
           if (e.key.keysym.scancode == SDL_SCANCODE_E) in.pickupPress = true;
+          if (e.key.keysym.scancode == SDL_SCANCODE_G) in.grenadePress = true;
         }
       } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
         const bool down = e.type == SDL_MOUSEBUTTONDOWN;
-        if (e.button.button == SDL_BUTTON_LEFT) { in.fire = down; if (down) in.firePress = true; }
+        if (e.button.button == SDL_BUTTON_LEFT) {
+          in.fire = down; if (down) in.firePress = true;
+          if (down) { int ww = W, wh = H; SDL_GetWindowSize(win, &ww, &wh); in.uiX = (float)e.button.x * (float)dw / (float)(ww > 0 ? ww : 1); in.uiY = (float)e.button.y * (float)dh / (float)(wh > 0 ? wh : 1); in.uiTap = true; }
+        }
         if (e.button.button == SDL_BUTTON_RIGHT) in.ads = down;
       } else if (e.type == SDL_MOUSEWHEEL) { if (e.wheel.y != 0) in.switchPress = true; }
       else if (e.type == SDL_MOUSEMOTION && !shot) { in.lookDX += (float)e.motion.xrel; in.lookDY += (float)e.motion.yrel; }
@@ -133,6 +175,11 @@ int main(int argc, char** argv) {
         game.resize(dw, dh);
       }
     }
+    {  // ratón libre en los menús, capturado jugando
+      const bool playing = game.screen() == Game::Screen::Playing;
+      if (!shot && (SDL_GetRelativeMouseMode() == SDL_TRUE) != playing) { SDL_SetRelativeMouseMode(playing ? SDL_TRUE : SDL_FALSE); SDL_ShowCursor(playing ? SDL_DISABLE : SDL_ENABLE); }
+      if (!playing) { in.fire = false; in.ads = false; }
+    }
     in.moveX = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
     in.moveY = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
     in.jump = keys[SDL_SCANCODE_SPACE];
@@ -140,6 +187,22 @@ int main(int argc, char** argv) {
       in.fire = frame >= fireFrom && frame < fireFrames;
       in.ads = adsArg;
       if (frame == reloadFrame) in.reloadPress = true;
+      if (frame == grenadeFrame) in.grenadePress = true;
+      if (lineup && frame == frames - 2) {
+        auto& bs = game.botsMut();
+        const Vec3 P = game.player().pos;
+        const float yw = game.player().yaw, sy = std::sin(yw), cy = std::cos(yw);
+        for (size_t i = 0; i < bs.size(); ++i) {
+          const float o = ((float)i - (float)(bs.size() - 1) * 0.5f) * 1.5f, d = 6.5f + (i % 2) * 0.8f;
+          bs[i].ps.pos = {P.x - sy * d + cy * o, P.y, P.z - cy * d - sy * o};
+          bs[i].ps.yaw = yw + 3.14159f; bs[i].ps.vel = {0, 0, 0}; bs[i].vit.dead = false;
+        }
+      }
+      if (lookBot && frame == frames - 2 && !game.bots().empty()) {  // plano de un bot a 6 m (z de placeAt: Babylon)
+        const Vec3 bp = game.bots()[0].ps.pos;
+        const float dx = 5.5f, dz = 2.5f;
+        game.placeAt({bp.x + dx, bp.y + 0.05f, -(bp.z + dz)}, std::atan2(dx, dz) * 57.29578f, -4.0f);
+      }
     }
 
     Uint64 now = SDL_GetPerformanceCounter();
@@ -147,6 +210,7 @@ int main(int argc, char** argv) {
     last = now;
     game.update(shot ? 1.0f / 60.0f : dt, in);  // en captura el tiempo es simulado: resultado determinista
     game.render(in);
+    if (game.wantsQuit()) running = false;
 
     ++frame;
     if (shot && frame >= frames) {
@@ -163,6 +227,9 @@ int main(int argc, char** argv) {
       if (!ok) return 1;
     } else {
       SDL_GL_SwapWindow(win);
+      const int cap = game.settings().fpsCap;  // 0 = MAX (sin sincronía), 30 = sincronía + espera, 60 = sincronía
+      if (cap != lastCap) { SDL_GL_SetSwapInterval(cap == 0 ? 0 : 1); lastCap = cap; }
+      if (cap == 30) { const double el = (double)(SDL_GetPerformanceCounter() - now) / (double)SDL_GetPerformanceFrequency(); if (el < 1.0 / 30.0) SDL_Delay((Uint32)((1.0 / 30.0 - el) * 1000.0)); }
     }
   }
   game.shutdownGL();

@@ -2,7 +2,7 @@
 import { B } from '../engine/babylon.js';
 import { h, UI } from '../engine/UI.js';
 import { WKEYS, WEAPONS, iconURL, buildWeapon } from './weapons.js';
-import { SLOT_NAMES, CATALOG, slotsOf, optionsOf, getCfg, saveCfg, sanitizeCfg, defaultCfg, applyAttachments, statBars } from './attachments.js';
+import { SLOT_NAMES, CATALOG, slotsOf, optionsOf, getCfg, saveCfg, sanitizeCfg, defaultCfg, applyAttachments, statBars, getLoadout, saveLoadout, GRENADE_TYPES } from './attachments.js';
 import { teamMat } from './soldier.js';
 import { buildWorkshop, TY } from './armoryScene.js';
 import './armory.css';
@@ -23,21 +23,79 @@ export function initArmory(game) {
   let key = 'rifle', slot = 'optic', cfg = getCfg(key), model = null, saved = null, ws = null, drag = null, yawOff = 0, size = { x: 2, z: 0.6 }, lights = null;
 
   /* ---------- interfaz ---------- */
-  const bar = h('div', { class: 'aw-bar' }, h('span', {}, 'Arsenal'), h('i'), h('span', { class: 'dim' }, 'Accesorios y estadísticas'));
-  const head = h('div', { class: 'aw-head' }, h('h2', {}, 'Armero'));
+  // vistas: 'home' (tarjetas PRINCIPAL / SECUNDARIA / GRANADA), 'pick' (lista de armas para una ranura) y 'bench' (mesa de trabajo con accesorios)
+  let view = 'home', target = 'p', pickFor = 'p', lo3d = false;
+  const SLOTNAME = { p: 'Principal', s: 'Secundaria' };
+  const back = h('button', { type: 'button', class: 'aw-back', id: 'bArmoryBack', onclick: () => (view === 'home' ? close() : setView('home')) }, '‹ Volver');
+  const title = h('span', { class: 'aw-title' }), sub = h('span', { class: 'dim' });
+  const equip = h('button', { type: 'button', class: 'aw-equip', id: 'bEquip', onclick: () => equipHere() }, 'Equipar');
+  const bar = h('div', { class: 'aw-bar' }, back, h('i'), title, sub, h('span', { class: 'sp' }), equip);
+  // --- inicio ---
+  const home = h('div', { class: 'aw-home' });
+  const pickT = h('h2', {}), pickG = h('div', { class: 'aw-grid' }), pick_ = h('div', { class: 'aw-pick' }, pickT, pickG);
+  // --- mesa ---
+  const head = h('div', { class: 'aw-head' }, h('h2', {}, 'Personalizar'));
   const list = h('div', { class: 'aw-left', role: 'listbox', 'aria-label': 'Armas' });
   const wbtn = {};
   for (const k of WKEYS) {
     const b = h('button', { type: 'button', class: 'aw-w', 'data-k': k, onclick: () => pick(k) }, h('img', { src: iconURL(k, '#ffffff'), alt: '' }), h('span', {}, WEAPONS[k].short, h('small', {}, slotsOf(k).length + (slotsOf(k).length === 1 ? ' ranura' : ' ranuras'))));
     wbtn[k] = b; list.append(b);
   }
-  const back = h('button', { type: 'button', class: 'aw-back', id: 'bArmoryBack', onclick: () => close() }, '‹ Volver');
   const cap = h('div', { class: 'aw-cap' });
   const cTitle = h('div', { class: 'ac-t' }), stats = h('div', { class: 'aw-stats' }), slotsEl = h('div', { class: 'slots' }), optsEl = h('div', { class: 'opts' });
   const slotName = h('div', { class: 'ac-s' });
   const reset = h('button', { class: 'aw-reset', type: 'button', onclick: () => { cfg = defaultCfg(key); commit(); } }, 'Restaurar');
   const card = h('div', { class: 'aw-card' }, cTitle, stats, slotsEl, slotName, optsEl, reset);
-  root.append(bar, head, list, back, cap, card);
+  const bench = h('div', { class: 'aw-bench' }, head, list, cap, card);
+  root.append(bar, home, pick_, bench);
+
+  const GREN = '<svg viewBox="0 0 64 64" aria-hidden="true"><g fill="currentColor"><rect x="24" y="6" width="16" height="7" rx="2"/><rect x="38" y="9" width="12" height="3" rx="1.5"/><path d="M19 26a13 15 0 0 1 26 0v18a13 15 0 0 1-26 0z"/></g><g stroke="#0c1218" stroke-width="2.4" fill="none"><path d="M19 30h26M19 38h26M32 20v36"/></g></svg>';
+  const chips = (k) => {
+    const c = getCfg(k), d = defaultCfg(k), out = [];
+    for (const sl of slotsOf(k)) { const mod = sl === 'optic' ? c[sl] !== d.optic : !['none', 'std'].includes(c[sl]); if (mod) out.push((CATALOG[sl][c[sl]] || {}).name); }
+    return out.length ? out.slice(0, 3).map((n) => h('span', { class: 'chip' }, n)).concat(out.length > 3 ? [h('span', { class: 'chip' }, '+' + (out.length - 3))] : []) : [h('span', { class: 'chip off' }, 'Sin accesorios')];
+  };
+  function renderHome() {
+    const L = getLoadout();
+    const wcard = (sl) => {
+      const k = L[sl], W = WEAPONS[k];
+      return h('div', { class: 'hc', 'data-slot': sl, role: 'button', tabindex: '0', onclick: () => openPick(sl) },
+        h('div', { class: 'hc-l' }, SLOTNAME[sl]),
+        h('div', { class: 'hc-i' }, h('img', { src: iconURL(k, '#ffffff', 640), alt: '' })),
+        h('div', { class: 'hc-n' }, W.name, h('small', {}, TYPE[W.type] || '')),
+        h('div', { class: 'hc-c' }, ...chips(k)),
+        h('div', { class: 'hc-b' }, h('button', { type: 'button', class: 'hb', onclick: (e) => { e.stopPropagation(); openPick(sl); } }, 'Cambiar'), h('button', { type: 'button', class: 'hb pri', onclick: (e) => { e.stopPropagation(); openBench(sl, k); } }, 'Personalizar')));
+    };
+    const G = GRENADE_TYPES[L.g];
+    const gc = h('div', { class: 'hc gr', 'data-slot': 'g' }, h('div', { class: 'hc-l' }, 'Granada'), h('div', { class: 'hc-i', html: 1 }), h('div', { class: 'hc-n' }, G.name, h('small', {}, G.desc)), h('div', { class: 'hc-c' }, h('span', { class: 'chip off' }, 'Tipo único')), h('div', { class: 'hc-b' }));
+    gc.querySelector('.hc-i').innerHTML = GREN;
+    home.replaceChildren(wcard('p'), wcard('s'), gc);
+  }
+  function openPick(sl) {
+    pickFor = sl; pickT.textContent = 'Elegir arma ' + SLOTNAME[sl].toLowerCase();
+    const L = getLoadout(), bars = (k) => { const b = statBars(applyAttachments(k, getCfg(k))); return ['Daño', 'Alcance', 'Cadencia'].map((n) => h('div', { class: 'pb' }, h('em', {}, n), h('div', { class: 'bar' }, h('u', { style: `width:${Math.round(b[n])}%` })))); };
+    pickG.replaceChildren(...WKEYS.map((k) => h('button', { type: 'button', class: 'pt', 'data-k': k, 'aria-pressed': String(L[sl] === k), onclick: () => { setSlot(sl, k); setView('home'); } },
+      h('img', { src: iconURL(k, '#ffffff', 320), alt: '' }), h('b', {}, WEAPONS[k].name), h('small', {}, (TYPE[WEAPONS[k].type] || '') + (L[sl === 'p' ? 's' : 'p'] === k ? ' · en ' + SLOTNAME[sl === 'p' ? 's' : 'p'].toLowerCase() : '')), ...bars(k))));
+    setView('pick');
+  }
+  /** Pone el arma k en la ranura sl; si ya estaba en la otra se intercambian (siempre dos armas distintas). */
+  function setSlot(sl, k) {
+    const L = getLoadout(), o = sl === 'p' ? 's' : 'p', n = { ...L, [sl]: k };
+    if (L[o] === k) n[o] = L[sl];
+    saveLoadout(n); game.refreshLoadout && game.refreshLoadout();
+  }
+  function openBench(sl, k) { target = sl; if (k) { key = k; cfg = getCfg(k); yawOff = 0; if (!slotsOf(k).includes(slot)) slot = slotsOf(k)[0]; } setView('bench'); }
+  function equipHere() { setSlot(target, key); UI.toast(WEAPONS[key].name + ' equipada como ' + SLOTNAME[target].toLowerCase()); setView('home'); }
+
+  function setView(v) {
+    view = v; root.dataset.view = v;
+    home.hidden = v !== 'home'; pick_.hidden = v !== 'pick'; bench.hidden = v !== 'bench'; equip.hidden = v !== 'bench';
+    title.textContent = v === 'home' ? 'Equipamiento' : 'Equipamiento';
+    sub.textContent = v === 'home' ? 'Elige qué llevas a la partida' : v === 'bench' ? 'Accesorios y estadísticas' : '';
+    back.textContent = v === 'home' ? '‹ Volver' : '‹ Atrás';
+    if (v === 'bench') { equip.textContent = 'Equipar como ' + SLOTNAME[target].toLowerCase(); if (!lo3d) enter3d(); cfg = getCfg(key); build(); render(); requestAnimationFrame(fit); }
+    else { if (lo3d) leave3d(); if (v === 'home') renderHome(); }
+  }
 
   function pick(k) { key = k; cfg = getCfg(k); yawOff = 0; if (!slotsOf(k).includes(slot)) slot = slotsOf(k)[0]; build(); render(); const b = wbtn[k]; if (b && b.scrollIntoView) b.scrollIntoView({ block: 'nearest' }); }
   function commit() { cfg = sanitizeCfg(key, cfg); saveCfg(key, cfg); game.refreshAttach && game.refreshAttach(); build(); render(); }
@@ -72,7 +130,8 @@ export function initArmory(game) {
     if (!ws) return;
     if (model) { ws.untrack(model.getChildMeshes()); model.dispose(false, false); model = null; }
     const lo = game.lo;
-    model = buildWeapon(key, lo.c1, lay, V3.Zero(), teamMat(lo.c1), { cfg, glass: true });
+    try { model = buildWeapon(key, lo.c1, lay, V3.Zero(), teamMat(lo.c1), { cfg, glass: true }); }
+    catch (e) { console.warn('armero: fallo al construir con accesorios, uso la config de fábrica', e); cfg = defaultCfg(key); model = buildWeapon(key, lo.c1, lay, V3.Zero(), teamMat(lo.c1), { cfg, glass: true }); }
     model.getChildMeshes().forEach((m) => { m.isPickable = false; m.renderingGroupId = 0; });
     // tamaño normalizado, centrado sobre la mesa y apoyado en el tapete
     pivot.rotation.y = 0; lay.scaling.setAll(1); lay.position.set(0, 0, 0);
@@ -91,10 +150,12 @@ export function initArmory(game) {
   function fit() {
     if (!saved || !ws) return;
     const cam = game.showCam, W = innerWidth, H = innerHeight;
-    const L = list.getBoundingClientRect().right, R = W - card.getBoundingClientRect().left;
     if (!W || !H) return;
+    const lr = list.getBoundingClientRect(), cr = card.getBoundingClientRect();
+    // si el panel aún no tiene layout (0 de ancho) se usan proporciones por defecto: nunca dejar la cámara lejísimos
+    const L = lr.width > 20 ? lr.right : W * 0.2, R = cr.width > 20 ? W - cr.left : W * 0.3;
     const free = Math.max(160, W - L - R - 20), hf = 2 * Math.atan(Math.tan(cam.fov / 2) * (W / H));
-    const need = Math.max(size.x * 1.1, 1.6), D = need / (2 * Math.tan(hf / 2) * (free / W));
+    const need = Math.max(size.x * 1.02, 1.6), D = need / (2 * Math.tan(hf / 2) * (free / W));
     cam.radius = clamp(D, 3, 16);
     const wpp = (2 * cam.radius * Math.tan(hf / 2)) / W, dx = (L + (W - R)) / 2 - W / 2;
     cam.alpha = -Math.PI / 2; cam.beta = 0.85;
@@ -103,7 +164,8 @@ export function initArmory(game) {
   }
   addEventListener('resize', () => { if (UI.current === 'armory') requestAnimationFrame(fit); });
 
-  function enter() {
+  function enter3d() {
+    lo3d = true;
     const cam = game.showCam, sc = game.scene;
     ws = ws || buildWorkshop(sc, { shadows: game.renderer.qname === 'alto' });
     saved = { fov: cam.fov, alpha: cam.alpha, beta: cam.beta, radius: cam.radius, target: cam.target.clone(), ox: cam.targetScreenOffset.clone(), spin: game.spin };
@@ -116,9 +178,9 @@ export function initArmory(game) {
     game.armoryTick = () => { pivot.rotation.y += (BASE_YAW + yawOff - pivot.rotation.y) * 0.3; };
     cam.fov = 0.55;
     if (!slotsOf(key).includes(slot)) slot = slotsOf(key)[0];
-    cfg = getCfg(key); build(); render();
   }
-  function leave() {
+  function leave3d() {
+    lo3d = false;
     if (model) { ws.untrack(model.getChildMeshes()); model.dispose(false, false); model = null; }
     if (ws) ws.setEnabled(false);
     pivot.setEnabled(false);
@@ -129,7 +191,7 @@ export function initArmory(game) {
     if (game.showcase) game.showcase.root.setEnabled(true);
     game.camFor && game.camFor('main');
   }
-  function close() { leave(); (game.backToMain && game.backToMain()) || UI.show('main'); }
+  function close() { if (lo3d) leave3d(); (game.backToMain && game.backToMain()) || UI.show('main'); }
 
   // arrastrar con el dedo / ratón gira el arma un poco sobre la mesa
   const cv = game.renderer.canvas;
@@ -138,7 +200,7 @@ export function initArmory(game) {
   addEventListener('pointerup', (e) => { if (drag && e.pointerId === drag.id) drag = null; });
   addEventListener('pointercancel', () => { drag = null; });
 
-  game.openArmory = () => { if (UI.current !== 'armory') { UI.show('armory'); enter(); } else UI.show('armory'); };
-  game.armory = { setCfg: (c) => { cfg = { ...cfg, ...c }; commit(); }, pick, get key() { return key; }, get cfg() { return cfg; } };
+  game.openArmory = () => { UI.show('armory'); setView('home'); };
+  game.armory = { setCfg: (c) => { if (view !== 'bench') openBench('p', key); cfg = { ...cfg, ...c }; commit(); }, pick: (k) => { if (view !== 'bench') openBench('p', k); pick(k); }, setView, openPick, openBench, setSlot, get view() { return view; }, get key() { return key; }, get cfg() { return cfg; } };
   return root;
 }

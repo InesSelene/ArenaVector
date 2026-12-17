@@ -1185,5 +1185,197 @@
     "#b9b9b9"
    ]
   ]
+ },
+ "sky": {
+  "file": "maps/foundry_sky.png",
+  "rotY": 0.4
+ },
+ "AMB": {
+  "daySeconds": 300,
+  "weatherSeconds": 70,
+  "weights": {
+   "clear": 0.25,
+   "fog": 0.25,
+   "ash": 0.5
+  },
+  "weathers": {
+   "clear": {
+    "label": "Despejado"
+   },
+   "fog": {
+    "label": "Niebla",
+    "fog": 3,
+    "gray": 0.5,
+    "k": 0.9
+   },
+   "rain": {
+    "label": "Lluvia",
+    "fog": 1.8,
+    "gray": 0.6,
+    "k": 0.75,
+    "fx": "rain"
+   },
+   "snow": {
+    "label": "Nieve",
+    "fog": 1.6,
+    "gray": 0.35,
+    "k": 0.95,
+    "fx": "snow"
+   },
+   "ash": {
+    "label": "Ceniza",
+    "fog": 2,
+    "gray": 0.2,
+    "k": 0.8,
+    "fx": "ash",
+    "tint": [
+     1,
+     0.7,
+     0.55
+    ]
+   }
+  }
+ },
+ "mats": {
+  "fFloor": {
+   "base": [
+    0.6039,
+    0.5412,
+    0.502
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.25,
+   "tex": "metal",
+   "u": 1,
+   "v": 1
+  },
+  "fMetal": {
+   "base": [
+    0.6039,
+    0.549,
+    0.5176
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.55,
+   "tex": "metal",
+   "u": 1,
+   "v": 1
+  },
+  "fTrim": {
+   "base": [
+    1,
+    1,
+    1
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.2,
+   "tex": "trim",
+   "u": 1,
+   "v": 1
+  },
+  "fLava": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    1,
+    0.4157,
+    0.102
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3,
+   "pulse": [
+    0.82,
+    0.12,
+    500
+   ]
+  },
+  "fHot": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    1,
+    0.6902,
+    0.3216
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "fWall": {
+   "base": [
+    0.4902,
+    0.4235,
+    0.3922
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.2,
+   "tex": "wall",
+   "u": 1,
+   "v": 1
+  },
+  "fGlow": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    1,
+    0.2392,
+    0.1216
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "fCrate": {
+   "base": [
+    0.7529,
+    0.5412,
+    0.4
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.12,
+   "tex": "crate",
+   "u": 1,
+   "v": 1
+  }
  }
 }

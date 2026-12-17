@@ -1,7 +1,8 @@
 // Estación Kepler: arena, cielo, puntos de aparición y de armas (mapa original de la v3).
 import { B } from '../../engine/babylon.js';
 import { mat, C3 } from '../../engine/Geometry.js';
-import { mergeLevel } from './kit.js';
+import { dressMap } from './dress.js';
+import { mergeLevel, rampBody } from './kit.js';
 
 const V3 = B.Vector3, MB = B.MeshBuilder;
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -86,7 +87,7 @@ export function build(scene, renderer, TX) {
   function ramp(cx,cz,len,rise,wid,axis,s){
     const L=Math.hypot(len,rise),a=Math.atan2(rise,len);
     const r=axis==='x'?blk(cx,0,cz,L,.4,wid,'metal'):blk(cx,0,cz,wid,.4,L,'metal');
-    r.position.y=rise/2-.12;if(axis==='x')r.rotation.z=s*a;else r.rotation.x=s*a;return r;
+    r.position.y=rise/2-.12;if(axis==='x')r.rotation.z=s*a;else r.rotation.x=s*a;add('metal',rampBody(scene,r,cx,cz,len,rise,wid,axis));return r;
   }
   {
     const fl=MB.CreateGround('floor',{width:100,height:70},scene);fl.material=M.floor;fl.checkCollisions=true;fl.receiveShadows=true;fl.metadata={level:1};fl.freezeWorldMatrix();
@@ -133,5 +134,6 @@ export function build(scene, renderer, TX) {
       if(k.startsWith('d_')){const mesh=B.Mesh.MergeMeshes(LV[k],true,true);mesh.material=M[k.slice(2)];mesh.isPickable=false;mesh.freezeWorldMatrix();continue}
       mergeLevel(LV[k],M[k],shadows)}
   }
+  dressMap(scene, renderer, { shape: 'rect', hw: 50, hd: 35, h: 9, accent: '#47e6ff', tag: 'KPL-7', seed: 3, step: 10, x0: -40, z0: -20, segLen: 8.4, strip: false, skip: (x, z) => Math.abs(x) > 45 && Math.abs(z) < 12, floor: [[-50, 50, -35, 35]], arrows: [[-30, 0.1], [30, 0.1], [0, -27], [0, 27]] });
   return { M, tick };
 }

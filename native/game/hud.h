@@ -18,6 +18,22 @@ struct HudState {
   const char* prompt = nullptr;   // "RECOGER ..." (ya con la tecla)
   const char* tip = nullptr; float tipT = 0;
   bool touch = false;
+  float nv = 0;             // visión nocturna 0..1 (capa verde)
+  float hp = 100, sh = 100; // vida y escudo (0..100)
+  bool dead = false;
+  float ringPx = 0;  // radio en pantalla del aro de la mira (ACOG/telescopio); 0 = sin ocular
+  int ringKind = 0;   // 1 = ACOG, 2 = telescopio
+  int grenades = 0;         // granadas que le quedan al jugador
+  float respawnIn = 0;      // s hasta reaparecer (si dead)
+  float hurt = 0;           // destello rojo 0..1
+  struct Ind { float ang = 0, a = 0; };  // indicador de dirección del daño: ángulo en pantalla (0 = delante, + = derecha) y opacidad
+  Ind ind[4];
+  const char* feed[4] = {nullptr, nullptr, nullptr, nullptr};  // últimas bajas
+  float feedA[4] = {0, 0, 0, 0};
+  int nScores = 0;           // marcador (todos contra todos)
+  const char* scoreName[8] = {};
+  int scoreKills[8] = {};
+  bool scoreMe[8] = {};
 };
 
 /// Escribe texto (ASCII) con sombra. Devuelve el ancho dibujado en píxeles. `scale` = píxeles por punto de la fuente.

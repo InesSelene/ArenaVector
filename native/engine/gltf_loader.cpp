@@ -47,10 +47,11 @@ bool loadGlb(const uint8_t* data, size_t size, GltfScene& out, std::string& err)
     for (cgltf_size pi = 0; pi < n.mesh->primitives_count; ++pi) {
       const cgltf_primitive& p = n.mesh->primitives[pi];
       if (p.type != cgltf_primitive_type_triangles) continue;
-      const cgltf_accessor *apos = nullptr, *anrm = nullptr;
+      const cgltf_accessor *apos = nullptr, *anrm = nullptr, *auv = nullptr;
       for (cgltf_size a = 0; a < p.attributes_count; ++a) {
         if (p.attributes[a].type == cgltf_attribute_type_position) apos = p.attributes[a].data;
         else if (p.attributes[a].type == cgltf_attribute_type_normal) anrm = p.attributes[a].data;
+        else if (p.attributes[a].type == cgltf_attribute_type_texcoord && p.attributes[a].index == 0) auv = p.attributes[a].data;
       }
       if (!apos) continue;
       GltfPrim gp;
@@ -77,6 +78,7 @@ bool loadGlb(const uint8_t* data, size_t size, GltfScene& out, std::string& err)
       } else {
         for (size_t v = 0; v < nv; ++v) gp.nrm[v * 3 + 1] = 1.0f;
       }
+      if (auv && auv->count == nv) { gp.uv.resize(nv * 2); cgltf_accessor_unpack_floats(auv, gp.uv.data(), nv * 2); }
       if (p.indices) {
         gp.idx.resize(p.indices->count);
         for (size_t k = 0; k < p.indices->count; ++k) gp.idx[k] = (uint32_t)cgltf_accessor_read_index(p.indices, k);

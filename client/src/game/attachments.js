@@ -1,5 +1,5 @@
 // Accesorios de armas: catálogo por ranura, qué admite cada arma, modificadores y configuración guardada.
-import { WEAPONS } from './weapons.js';
+import { WEAPONS, START } from './weapons.js';
 import { Storage } from '../engine/Storage.js';
 
 export const SLOTS = ['optic', 'muzzle', 'barrel', 'mag', 'grip', 'stock'];
@@ -109,3 +109,17 @@ export function statBars(W) {
     'Movilidad': cl(92 - W.adsZoom * 8 + ((W.adsK || 1) - 1) * 40 + ((W.moveK || 1) - 1) * 150),
   };
 }
+
+/* ---------- equipamiento elegido (Storage 'loadout'): arma principal y secundaria; la granada es única de momento ---------- */
+export const GRENADE_TYPES = { frag: { name: 'Granada de fragmentación', desc: 'Explosión en área tras 2,5 s. Cuenta con 2.' } };
+/** Equipamiento válido { p, s, g }: dos armas distintas de WEAPONS; si falta o es inválido, el de fábrica (START). */
+export function sanitizeLoadout(x) {
+  const ok = (k) => typeof k === 'string' && WEAPONS[k];
+  let p = x && ok(x.p) ? x.p : START[0], sec = x && ok(x.s) ? x.s : START[1];
+  if (p === sec) sec = START.find((k) => k !== p) || Object.keys(WEAPONS).find((k) => k !== p);
+  return { p, s: sec, g: 'frag' };
+}
+export function getLoadout() { return sanitizeLoadout(Storage.get('loadout', null)); }
+export function saveLoadout(l) { Storage.set('loadout', sanitizeLoadout(l)); }
+/** Claves [principal, secundaria] con las que se aparece / reaparece. */
+export const loadoutKeys = () => { const l = getLoadout(); return [l.p, l.s]; };

@@ -104,6 +104,8 @@ bool loadMapData(const std::string& id, MapData& out, std::string& err) {
     const json& sd = e["sun"].at("dir");
     env.sunDir = normalize(babylonToWorld(sd[0].get<float>(), sd[1].get<float>(), sd[2].get<float>()));
     env.sunColor = color3(e["sun"].at("d"), {1, 1, 1}) * si;
+    env.hemiInt = hi; env.sunInt = si;
+    env.hemiDiff = color3(e["hemi"].at("d"), {1, 1, 1}); env.hemiGnd = color3(e["hemi"].at("g"), {0.3f, 0.3f, 0.3f}); env.sunDiff = color3(e["sun"].at("d"), {1, 1, 1});
     for (auto& s : j.at("SPAWNS")) out.spawns.push_back(pos3(s));
     for (auto& p : j.at("PICKS")) out.picks.push_back({p.at("w").get<std::string>(), pos3(p.at("p"))});
     for (auto& p : j.at("PADS")) {
@@ -111,6 +113,36 @@ bool loadMapData(const std::string& id, MapData& out, std::string& err) {
       if (p.is_object() && p.contains("p") && p.contains("v")) out.pads.push_back({pos3(p["p"]), pos3(p["v"])});
     }
     if (j.contains("navNodes")) for (auto& n : j["navNodes"]) out.navNodes.push_back(pos3(n));
+    if (j.contains("LINKS")) for (auto& l : j["LINKS"]) out.links.push_back({pos3(l[0]), pos3(l[1])});
+    out.killY = e.value("killY", -1e9f);
+    if (j.contains("mats")) {
+      for (auto it = j["mats"].begin(); it != j["mats"].end(); ++it) {
+        const json& m = it.value();
+        MapMat mm;
+        mm.base = color3(m.value("base", json::array({1, 1, 1})), {1, 1, 1});
+        mm.emit = color3(m.value("emit", json::array({0, 0, 0})), {0, 0, 0});
+        mm.alpha = m.value("alpha", 1.0f); mm.unlit = m.value("unlit", false); mm.spec = m.value("spec", 0.0f);
+        mm.tex = m.value("tex", ""); mm.uScale = m.value("u", 1.0f); mm.vScale = m.value("v", 1.0f);
+        if (m.contains("pulse") && m["pulse"].size() >= 3) for (int k = 0; k < 3; ++k) mm.pulse[k] = m["pulse"][k].get<float>();
+        out.mats[it.key()] = mm;
+      }
+    }
+    if (j.contains("sky")) { out.skyFile = j["sky"].value("file", ""); out.skyRotY = j["sky"].value("rotY", 0.0f); }
+    if (j.contains("AMB")) {
+      const json& a = j["AMB"];
+      out.amb.daySeconds = a.value("daySeconds", 300.0f); out.amb.weatherSeconds = a.value("weatherSeconds", 70.0f);
+      const json& ws = a.at("weathers");
+      for (auto it = a.at("weights").begin(); it != a.at("weights").end(); ++it) {
+        WeatherDef w;
+        w.key = it.key(); w.weight = it.value().get<float>();
+        if (ws.contains(w.key)) {
+          const json& d = ws[w.key];
+          w.fx = d.value("fx", ""); w.fog = d.value("fog", 1.0f); w.gray = d.value("gray", 0.0f); w.k = d.value("k", 1.0f);
+          if (d.contains("tint")) w.tint = color3(d["tint"], {1, 1, 1});
+        }
+        out.amb.weathers.push_back(w);
+      }
+    }
   } catch (const std::exception& ex) { err = "maps/" + id + ".json: " + ex.what(); return false; }
   return true;
 }

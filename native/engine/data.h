@@ -45,6 +45,31 @@ struct MapEnv {
   Vec3 hemiSky{1, 1, 1}, hemiGround{0.3f, 0.3f, 0.3f};  // ya multiplicados por la intensidad
   Vec3 sunDir{-0.5f, -1, 0.3f};                         // dirección en que viaja la luz (normalizada, mundo nativo)
   Vec3 sunColor{1, 1, 1};                               // multiplicado por la intensidad
+  // valores sin multiplicar (los usa el ciclo día/noche, como ambience.js)
+  Vec3 hemiDiff{1, 1, 1}, hemiGnd{0.3f, 0.3f, 0.3f}, sunDiff{1, 1, 1};
+  float hemiInt = 1, sunInt = 1;
+};
+
+/// Material del mapa (`mats` del JSON): colores en gamma como los ve el juego web, textura procedural compartida (data/textures/<tex>.png).
+struct MapMat {
+  Vec3 base{1, 1, 1}, emit{0, 0, 0};
+  float alpha = 1, uScale = 1, vScale = 1, spec = 0;
+  bool unlit = false;                 // luz propia: no recibe luz ni cambia de noche
+  std::string tex;                    // vacío = sin textura
+  float pulse[3] = {0, 0, 0};         // lava: emisivo * (a + b*sin(t_ms/c)); c = 0 sin pulso
+};
+
+/// Clima (ambience.js): niebla, gris, atenuación de luz, tinte y partículas.
+struct WeatherDef {
+  std::string key, fx;                // fx: "", rain, snow, ash
+  float fog = 1, gray = 0, k = 1;
+  Vec3 tint{1, 1, 1};
+  float weight = 0;                   // frecuencia relativa en este mapa
+};
+
+struct MapAmb {
+  float daySeconds = 300, weatherSeconds = 70;
+  std::vector<WeatherDef> weathers;   // los posibles en el mapa (weight > 0), 'clear' incluido
 };
 
 struct MapPick { std::string weapon; Vec3 pos; };
@@ -58,6 +83,12 @@ struct MapData {
   std::vector<MapPick> picks;
   std::vector<MapPad> pads;
   std::vector<Vec3> navNodes;
+  std::map<std::string, MapMat> mats;  // por nombre de material del .glb
+  std::string skyFile;                 // data/maps/<id>_sky.png (vacío = sin cielo)
+  float skyRotY = 0;
+  MapAmb amb;
+  float killY = -1e9f;                 // abismo (lava): por debajo se muere
+  std::vector<std::pair<Vec3, Vec3>> links;  // saltos de un solo sentido (LINKS)
 };
 
 bool loadWeapons(WeaponTable& out, std::string& err);

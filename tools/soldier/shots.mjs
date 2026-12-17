@@ -38,7 +38,7 @@ try {
       if (sp.reload !== undefined) { s.reload = sp.reload; for (let k = 0; k < 60; k++) A.animateSoldier(s, 1 / 60, { speed: 0, pitch: 0 }); }
     });
     const c = g.showCam; c.alpha = cam.a; c.beta = cam.b; c.radius = cam.r; c.target.set(base[0] + (cam.x || 0), base[1] + cam.y, base[2]);
-    c.targetScreenOffset.set(0, 0); g.scene.activeCamera = c; if (!window.__bg) { window.__bg = 1; g.scene.clearColor = new BABYLON.Color4(0.16, 0.18, 0.22, 1); g.scene.fogMode = 0; g.scene.skipFrustumClipping = true; }
+    c.targetScreenOffset.set(0, 0); g.scene.activeCamera = c; if (!window.__bg) { window.__bg = 1; { const h = new BABYLON.HemisphericLight('shl', new BABYLON.Vector3(0.2, 1, 0.3), g.scene); h.intensity = 0.9; h.groundColor = new BABYLON.Color3(0.35, 0.37, 0.42); const d = new BABYLON.DirectionalLight('sdl', new BABYLON.Vector3(-0.4, -0.6, -0.7), g.scene); d.intensity = 0.8; } g.scene.clearColor = new BABYLON.Color4(0.16, 0.18, 0.22, 1); g.scene.fogMode = 0; g.scene.skipFrustumClipping = true; }
   }, { specs, cam });
   const ok = (n) => !only || n.includes(only);
   const D = Math.PI / 2;

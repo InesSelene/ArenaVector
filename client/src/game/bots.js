@@ -308,11 +308,11 @@ export class Bots {
     const calm = 1.2 - D.agg * 0.6; // los agresivos hacen menos pausas
     b.ammo--; b.fireCd = (W.type === 'burst' ? 0.09 : Math.max(W.rate, 0.12)) + (Math.random() < 0.12 * calm ? 0.6 : 0) + (W.type === 'semi' ? (0.15 + Math.random() * 0.15) * calm : 0) + (W.type === 'charge' ? 0.6 : 0);
     const aimY = Math.random() < D.head ? 1.62 : 1.25; // a la cabeza (según dificultad) o al pecho
-    const hits = {}, base = tgt.add(new V3(0, aimY, 0)).subtract(eye).normalize(), pel = W.pellets, ends = [];
+    const hits = {}, base = tgt.add(new V3(0, aimY, 0)).subtract(eye).normalize(), pel = W.pellets, ends = []; let ends_o;
     const sp = (0.03 + td * 0.0016 + W.spread * 0.6) * D.acc;
     for (let i = 0; i < pel; i++) {
       const d = jitter(base, sp), r = c.ray(b.id, eye, d, W.range);
-      ends.push(r.end); c.fx.tracer(eye.add(d.scale(0.7)).add(new V3(0, -0.25, 0)), r.end, W.col);
+      ends.push(r.end); ends_o = c.muzzleOf ? c.muzzleOf(b.id, eye.add(d.scale(0.7)).add(new V3(0, -0.25, 0))) : eye.add(d.scale(0.7)); if (W.type === 'beam' || b.w === 'rail') c.fx.tracer(ends_o, r.end, W.col); else c.fx.streak(ends_o, r.end, W.col, 0.014, 'wall', null, 5);
       if (r.vid !== null) { const h = hits[r.vid] || (hits[r.vid] = { d: 0, h: 0 }); h.d += W.dmg * D.dmg * (r.head ? W.head : 1); h.h |= r.head; }
     }
     for (const v in hits) c.damage(v, hits[v].d, b.id, hits[v].h, W.name, [pos.x, pos.z], b.w);

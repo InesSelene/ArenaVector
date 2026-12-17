@@ -7,29 +7,38 @@
 #include "collision.h"
 #include "controller.h"
 #include "data.h"
+#include "ambience.h"
+#include "bots.h"
+#include "model.h"
+#include "soldier_rig.h"
 #include "entities.h"
 #include "fx.h"
 #include "gltf_loader.h"
 #include "hud.h"
+#include "nav.h"
 #include "input.h"
 #include "renderer.h"
+#include "rules.h"
+#include "settings.h"
 #include "weapon.h"
+#include "weather.h"
 
 namespace av {
 
 /// Resultado de un rayo contra mapa + muñecos.
 struct RayResult {
-  enum Kind { None, World, Dummy } kind = None;
+  enum Kind { None, World, Dummy, Actor } kind = None;
   float dist = 0;
   Vec3 normal;
   int dummy = -1;
+  int actor = -1;   // combatiente alcanzado: 0 = jugador, 1.. = bots
   bool head = false;
 };
 
 class Game {
  public:
   static constexpr float kBaseFov = 72.0f * kDeg;
-  static constexpr int kMaxProjectiles = 8, kMaxDrops = 8, kMaxDummies = 8;
+  static constexpr int kMaxGrenades = 16, kMaxProjectiles = 8, kMaxDrops = 8, kMaxDummies = 8, kMaxBots = 7, kMaxActors = kMaxBots + 1, kPlayerId = 0;
 
   /// Carga data/weapons.json y el mapa (CPU). No toca GL.
   bool loadData(const std::string& mapId, std::string& err);
@@ -53,16 +62,62 @@ class Game {
   const MapData& map() const { return map_; }
   Renderer& renderer() { return renderer_; }
   const PlayerState& player() const { return player_; }
+  PlayerState& playerMut() { return player_; }  // pruebas
   const CollisionWorld& world() const { return world_; }
   WeaponState& weaponState() { return wpn_; }
   const std::vector<Dummy>& dummies() const { return dummies_; }
   std::vector<Dummy>& dummiesMut() { return dummies_; }
   const std::vector<PickSpot>& picks() const { return picks_; }
-  int kills() const { return kills_; }
+  int kills() const { return pv_.kills; }
+  /// Lanza una granada (jugador = 0, bots = 1..). Pública para pruebas.
+  void throwGrenade(int owner, const Vec3& o, const Vec3& v);
+  int grenadesLeft() const { return grenades_; }
+  int liveGrenades() const { int n = 0; for (const Grenade& g : gren_) n += g.on; return n; }
+  // --- partida: todos contra todos con bots (dificultad fija alta, sin selector) ---
+  /// Número de bots (0..7; por defecto 5). Llamar antes de loadData.
+  void setBots(int n) { botCount_ = n < 0 ? 0 : (n > kMaxBots ? kMaxBots : n); }
+  /// Muñecos de prueba inmóviles en lugar de bots (--dummies).
+  void setDummies(bool on) { useDummies_ = on; }
+  const std::vector<Bot>& bots() const { return bots_; }
+  std::vector<Bot>& botsMut() { return bots_; }
+  const NavGraph& nav() const { return nav_; }
+  const Vitals& vitals() const { return pv_; }
+  Vitals& vitalsMut() { return pv_; }
+  float gameTime() const { return time_; }
+  /// Daño a un combatiente (0 = jugador). `from`: posición del atacante (indicador de dirección). Reglas de rules.h.
+  void damageActor(int victim, float amt, int attacker, bool head, const Vec3& from, const char* weapon);
+  Vitals& vitalsOf(int id) { return id == kPlayerId ? pv_ : bots_[(size_t)(id - 1)].vit; }
+  Vec3 actorPos(int id) const { return id == kPlayerId ? player_.pos : bots_[(size_t)(id - 1)].ps.pos; }
+  bool actorAlive(int id) const { return id == kPlayerId ? !pv_.dead : !bots_[(size_t)(id - 1)].vit.dead; }
+  int actorCount() const { return 1 + (int)bots_.size(); }
+  const char* actorName(int id) const { return id == kPlayerId ? "TU" : bots_[(size_t)(id - 1)].name; }
+  /// Ciclo día/noche y clima: fase inicial (0 = mediodía, 0.5 = medianoche; negativa = al azar según el reloj) y clima fijo ("" = automático).
+  void setAmbience(float phase, const std::string& weather);
+  const Ambience& ambience() const { return amb_; }
   float lookSensitivity = 0.0022f;  // rad por píxel
 
+  // --- menús y partida (game/menu.cpp) ---
+  enum class Screen { Playing, Menu, Maps, Settings, Paused, Results };
+  static constexpr int kKillLimit = 15;  // límite de bajas de la web (rules.js)
+  Screen screen() const { return screen_; }
+  void setScreen(Screen s) { screen_ = s; }
+  /// Lee los ajustes guardados en `prefFile` (sobre `defaults`) y los aplica. Si prefFile está vacío no se guarda nada.
+  void initSettings(const std::string& prefFile, const Settings& defaults);
+  const Settings& settings() const { return set_; }
+  /// Botón atrás / Esc: true si el juego lo consumió (pausa, vuelve de un submenú...). false = salir de la aplicación.
+  bool handleBack();
+  /// Empieza una partida nueva con el mapa elegido (puede recargar el mapa).
+  bool startMatch();
+  /// Termina la partida ya (capturas y pruebas): gana `winner` (0 = jugador).
+  void endMatch(int winner);
+  /// Reparte bajas de prueba para la captura de resultados.
+  void debugScores();
+  /// true cuando se pidió salir (atrás en el menú principal).
+  bool wantsQuit() const { return quit_; }
+  const std::string& mapId() const { return map_.id; }
+
   /// Rayo contra el mapa y los muñecos vivos.
-  RayResult castRay(const Vec3& o, const Vec3& d, float maxDist) const;
+  RayResult castRay(const Vec3& o, const Vec3& d, float maxDist, int exclude = -1) const;
   Vec3 aimDir() const;  // dirección de la mira (incluye el retroceso de la vista)
   Vec3 eye() const { return player_.eyePos(params_); }
 
@@ -72,10 +127,41 @@ class Game {
   void spawnProjectile(const Vec3& o, const Vec3& dir);
   void updateProjectiles(float dt);
   void explode(const Projectile& p, const Vec3& c);
+  // --- granadas (game_grenade.cpp) ---
+  void updateGrenades(float dt);
+  void explodeGrenade(const Grenade& g);
+  bool botThrowGrenade(Bot& b, int id, const Vec3& tgt, float td, const Vec3& eye);
+  void drawGrenades(const Vec3& eye, const Vec3& fwd);
   bool damageDummy(int i, float dmg, bool head);
   void updatePickups(float dt, InputState& in, bool pressPickup);
   void spawnDrop(const WeaponSlot& s);
+  void spawnDropAt(const WeaponSlot& s, const Vec3& pos);
   void setupObjects();
+  // --- bots (game_bots.cpp) ---
+  void setupBots();
+  void stepBots(float dt);
+  void botThink(Bot& b, int id, float dt);
+  void respawnActor(int id);
+  int pickSpawnFor(int id);
+  void killActor(int victim, int attacker, bool head, const char* weapon);
+  bool los(const Vec3& a, const Vec3& b) const;
+  void botShoot(Bot& b, int id);
+  void botGrant(Bot& b, int pick);
+  bool botSetGoal(Bot& b, int gi);
+  int botStartNode(const Bot& b);
+  bool botFollow(Bot& b, float out[2], bool replanned = false);
+  void botChooseGoal(Bot& b, int id);
+  int botFindCover(const Bot& b, const Vec3& threat);
+  int botFlankNode(const Bot& b, const Vec3& ls);
+  void botListen(Bot& b, int id);
+  void botReposition(Bot& b);
+  void botSafe(const Bot& b, float& wx, float& wz, float dist) const;
+  void botAlert(Bot& b, const Vec3& from);
+  void drawBot(const Bot& b, int bi);
+  void addFeed(const char* text);
+  void applyPads(PlayerState& s);
+  float rnd() { return brng_.uni(); }
+  float rr(float a, float b) { return a + (b - a) * brng_.uni(); }
   void setTip(const char* msg);
 
   WeaponTable weapons_;
@@ -88,18 +174,66 @@ class Game {
   WeaponState wpn_;
   WeaponEvents ev_;
   Fx fx_;
+  Ambience amb_;
+  Weather weather_;
+  float ambPhase_ = -1;
+  std::string ambWeather_;
   std::vector<Dummy> dummies_;
   std::vector<PickSpot> picks_;
   Projectile proj_[kMaxProjectiles];
+  Grenade gren_[kMaxGrenades];
+  int grenades_ = 2;      // granadas del jugador
+  float throwT_ = 0;      // >0: animación de lanzar en curso (la granada sale al llegar a 0)
   float acc_ = 0, time_ = 0, fov_ = kBaseFov, flashT_ = 0, flashRot_ = 0, hitT_ = 0, killT_ = 0, tipT_ = 0, pickCd_ = 0, ammoReq_ = 0, fps_ = 60;
   bool hitHead_ = false, enemyAimed_ = false;
-  int kills_ = 0, nearPick_ = -1, spawnIndex_ = 0;
+  int nearPick_ = -1, spawnIndex_ = 0;
+  NavGraph nav_;
+  std::vector<Bot> bots_;
+  int botCount_ = 5;
+  bool useDummies_ = false;
+  Vitals pv_;
+  Rng brng_;
+  float lastShot_[kMaxActors] = {};   // reloj de partida del último disparo de cada combatiente (los bots oyen)
+  struct HitInd { Vec3 from; float t = 0; };
+  HitInd hitInd_[4];
+  int hitIndN_ = 0;
+  float hurtFlash_ = 0, deadT_ = 0;
+  struct Feed { char text[48] = ""; float t = 0; };
+  Feed feed_[4];
   size_t mapPickCount_ = 0;  // las primeras entradas de picks_ son del mapa; después, hasta kMaxDrops soltadas
   char tip_[64] = "";
   char prompt_[96] = "";
   bool hasPrompt_ = false;
   Vec3 muzzle_;
   bool glReady_ = false;
+  // --- menús ---
+  Screen screen_ = Screen::Playing, settingsBack_ = Screen::Menu;
+  Settings set_;
+  std::string prefFile_;
+  struct UiBtn { float x = 0, y = 0, w = 0, h = 0; const char* label = ""; int id = 0; bool sel = false; };
+  UiBtn ui_[16];
+  int uiN_ = 0;
+  float menuT_ = 0;
+  struct ResultRow { const char* name = ""; int kills = 0, deaths = 0; bool me = false; };
+  ResultRow res_[kMaxActors];
+  int resN_ = 0, resWinner_ = 0, pendingWinner_ = -1;
+  bool quit_ = false;
+  void layoutUi();
+  void uiAction(int id);
+  void drawUi();
+  void applySettings(bool save);
+  // --- modelos .glb (armas y soldado) ---
+  std::vector<WeaponModel> wmods_;
+  SoldierModel soldier_;
+  bool soldierOk_ = false;
+  SoldierRig rigs_[kMaxBots];
+  SoldierOut sout_;
+  int botGpu_[kMaxBots] = {};
+  int botLod_ = -1;
+  const WeaponModel* wmodel(const WeaponDef* d) const;
+  void uploadModels();
+  void rebuildBotModels();
+  float botDead_[kMaxBots] = {};
 };
 
 }  // namespace av

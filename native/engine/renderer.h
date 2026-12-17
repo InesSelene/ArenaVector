@@ -6,6 +6,7 @@
 
 #include "data.h"
 #include "gltf_loader.h"
+#include "model.h"
 #include "vmath.h"
 
 namespace av {
@@ -15,6 +16,14 @@ inline float renderScaleOf(Quality q) { return q == Quality::Baja ? 0.6f : (q ==
 inline const char* qualityName(Quality q) { return q == Quality::Baja ? "Baja" : (q == Quality::Media ? "Media" : "Alta"); }
 
 struct CameraView { Vec3 eye; float yaw = 0, pitch = 0, fovY = 72.0f * kDeg; };
+
+/// Estado visual dinámico (ciclo día/noche y clima): lo calcula el juego y se aplica al render sin tocar la geometría.
+struct Look {
+  MapEnv env;                       // niebla, luces y color de fondo ya modulados
+  Vec3 skyTint{1, 1, 1};            // multiplica la textura del cielo
+  Vec3 emitTint{1, 1, 1};           // multiplica el emisivo de los materiales con luz (los «unlit» no cambian)
+  float nv = 0;                     // visión nocturna 0..1 (capa verde en pantalla)
+};
 
 /// Vértice de objetos dinámicos (cajas/prismas con color y luz hemisférica+sol): 20 bytes.
 struct ObjVert { float x, y, z; int8_t nx, ny, nz, emit; uint8_t r, g, b, a; };
@@ -31,8 +40,13 @@ class Renderer {
   void setQuality(Quality q);
   Quality quality() const { return quality_; }
 
-  /// Sube el mapa (posiciones/normales comprimidas) y fija el ambiente (niebla, luces).
-  void uploadMap(const GltfScene& scene, const MapEnv& env);
+  /// Sube el mapa (posiciones/normales/UV comprimidos), carga las texturas de `data/textures` y el cielo, y prepara la sombra estática.
+  void uploadMap(const GltfScene& scene, const MapData& map);
+  /// Ambiente actual (se puede llamar en cada fotograma; solo cambia uniformes).
+  void setLook(const Look& l) { look_ = l; }
+  /// Sombras: Baja = apagadas, Media 1024, Alta 2048 (mapa estático, se dibuja una vez por cambio de calidad).
+  static int shadowSizeOf(Quality q) { return q == Quality::Baja ? 0 : (q == Quality::Media ? 1024 : 2048); }
+  float timeSeconds = 0;  // reloj para el pulso de la lava
 
   void beginFrame(const CameraView& cam);  // dibuja el mapa en el FBO de escala (o directo) y lo copia a pantalla
 
@@ -48,6 +62,13 @@ class Renderer {
   /// Pasada del arma en pantalla: borra la profundidad y usa su propio FOV y planos (el arma no atraviesa paredes).
   void beginViewmodel(const CameraView& cam, float fovY, float zn, float zf);
   void flushViewmodel();
+  // --- Modelos con huesos rígidos (soldado, armas): VBO/IBO en GPU, un dibujo por modelo ---
+  /// Sube un modelo (vértices + índices uint32). Devuelve su id o -1. `cloneModel` comparte el VBO y tiene IBO propio (un atuendo por soldado).
+  int createModel(const ModelVert* v, int nv, const uint32_t* idx, int ni);
+  int cloneModel(int base);
+  void setModelIndices(int id, const uint32_t* idx, int ni);
+  /// Dibuja ahora (pasada actual: mundo o arma en pantalla). bones: matrices completas (modelo -> mundo), máx. 16. tint: mezcla con un color (destello de daño).
+  void drawModel(int id, const Mat4* bones, int nBones, const ModelPal* pal, int nPal, const Vec3& tint = {0, 0, 0}, float tintAmt = 0);
   /// Proyecta un punto del mundo a píxeles de pantalla (con la vista del mundo). false si queda detrás de la cámara.
   bool project(const Vec3& p, float& sx, float& sy) const;
   /// Ejes de la cámara del último beginFrame (para billboards).
@@ -69,16 +90,39 @@ class Renderer {
 
  private:
   struct Batch { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool idx32 = false; int material = 0; };
+  /// Material listo para dibujar (tabla `mats` del JSON o, si falta, el del .glb).
+  struct RMat { Vec3 base, emit; float alpha = 1, u = 1, v = 1; bool unlit = false, blend = false, doubleSided = false; int tex = -1; float pulse[3] = {0, 0, 0}; };
+  unsigned loadTexture(const std::string& rel, bool repeat);
+  void buildShadow();
+  void drawSky(const CameraView& cam, float aspect);
   void createTargets();
   void destroyTargets();
   void drawBatches(bool blendPass);
-  void setObjUniforms(const Mat4& vp, float fogDen);
-  void drawDyn(const Mat4& vp, float fogDen);
+  void setObjUniforms(const Mat4& vp, float fogDen, bool shadows);
+  void drawDyn(const Mat4& vp, float fogDen, bool shadows);
   void pushHud(const float* v, int n);
 
   Quality quality_ = Quality::Alta;
   int w_ = 0, h_ = 0, rw_ = 0, rh_ = 0;
   unsigned progScene_ = 0, progHud_ = 0, progBlit_ = 0, progObj_ = 0, progFx_ = 0;
+  struct GpuModel { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool owner = false, used = false; };
+  std::vector<GpuModel> models_;
+  unsigned progMod_ = 0;
+  int umVP_ = -1, umShVP_ = -1, umShOn_ = -1, umShTex_ = -1, umEye_ = -1, umHemiS_ = -1, umHemiG_ = -1, umSunDir_ = -1, umSunCol_ = -1, umFogCol_ = -1, umFogDen_ = -1, umBones_ = -1, umPal_ = -1, umTint_ = -1;
+  Mat4 curVP_{};
+  float curFog_ = 0;
+  bool curShadows_ = true;
+  unsigned progSky_ = 0, progShadow_ = 0, whiteTex_ = 0, skyTex_ = 0, shadowFbo_ = 0, shadowTex_ = 0;
+  int shadowSize_ = 0;
+  bool shadowDirty_ = false, hasSky_ = false;
+  float skyRot_ = 0;
+  Look look_;
+  Mat4 shadowVP_{};
+  Vec3 bmin_, bmax_;
+  std::vector<unsigned> texIds_;     // texturas del mapa (índice = RMat::tex)
+  std::vector<RMat> rmats_;
+  int uTex_ = -1, uUVs_ = -1, uShVP_ = -1, uShOn_ = -1, uShTex_ = -1, uEmitT_ = -1, uSkyTex_ = -1, uSkyR_ = -1, uSkyU_ = -1, uSkyF_ = -1, uSkyTint_ = -1, uSkyRot_ = -1, uSdVP_ = -1;
+  int uoShVP_ = -1, uoShOn_ = -1, uoShTex_ = -1;
   int uVP_ = -1, uEye_ = -1, uHemiS_ = -1, uHemiG_ = -1, uSunDir_ = -1, uSunCol_ = -1, uFogCol_ = -1, uFogDen_ = -1, uBase_ = -1, uEmit_ = -1, uAlpha_ = -1;
   int uHudScr_ = -1, uBlitTex_ = -1;
   int uoVP_ = -1, uoEye_ = -1, uoHemiS_ = -1, uoHemiG_ = -1, uoSunDir_ = -1, uoSunCol_ = -1, uoFogCol_ = -1, uoFogDen_ = -1, ufVP_ = -1;
@@ -86,12 +130,10 @@ class Renderer {
   unsigned fbo_ = 0, colorTex_ = 0, depthRb_ = 0;
   unsigned hudVao_ = 0, hudVbo_ = 0, blitVao_ = 0;
   std::vector<Batch> batches_;
-  std::vector<GltfMaterial> mats_;
-  MapEnv env_;
   Mat4 vp_{};
   Vec3 eye_;
   bool mapReady_ = false;
-  static constexpr int kMaxObjVerts = 16384, kMaxFxVerts = 6144, kMaxHudVerts = 12000;
+  static constexpr int kMaxObjVerts = 16384, kMaxFxVerts = 12288, kMaxHudVerts = 12000;
   ObjVert obj_[kMaxObjVerts];
   FxVert fxA_[kMaxFxVerts], fxB_[kMaxFxVerts];  // A: alfa normal (marcas), B: aditivo
   int objN_ = 0, fxAN_ = 0, fxBN_ = 0;

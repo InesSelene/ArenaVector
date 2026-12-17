@@ -1333,5 +1333,255 @@
     "#ffffff"
    ]
   ]
+ },
+ "sky": {
+  "file": "maps/glacier_sky.png",
+  "rotY": 1.1
+ },
+ "AMB": {
+  "daySeconds": 300,
+  "weatherSeconds": 70,
+  "weights": {
+   "clear": 0.25,
+   "fog": 0.25,
+   "snow": 0.5
+  },
+  "weathers": {
+   "clear": {
+    "label": "Despejado"
+   },
+   "fog": {
+    "label": "Niebla",
+    "fog": 3,
+    "gray": 0.5,
+    "k": 0.9
+   },
+   "rain": {
+    "label": "Lluvia",
+    "fog": 1.8,
+    "gray": 0.6,
+    "k": 0.75,
+    "fx": "rain"
+   },
+   "snow": {
+    "label": "Nieve",
+    "fog": 1.6,
+    "gray": 0.35,
+    "k": 0.95,
+    "fx": "snow"
+   },
+   "ash": {
+    "label": "Ceniza",
+    "fog": 2,
+    "gray": 0.2,
+    "k": 0.8,
+    "fx": "ash",
+    "tint": [
+     1,
+     0.7,
+     0.55
+    ]
+   }
+  }
+ },
+ "mats": {
+  "gFloor": {
+   "base": [
+    0.8392,
+    0.902,
+    0.9451
+   ],
+   "emit": [
+    0.1725,
+    0.2588,
+    0.3373
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.3,
+   "tex": "floor",
+   "u": 24,
+   "v": 24
+  },
+  "gLake": {
+   "base": [
+    0.2471,
+    0.5255,
+    0.7216
+   ],
+   "emit": [
+    0.0549,
+    0.2,
+    0.3137
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.9
+  },
+  "gWall": {
+   "base": [
+    0.8627,
+    0.9137,
+    0.9569
+   ],
+   "emit": [
+    0.1647,
+    0.2275,
+    0.2902
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.3,
+   "tex": "wall",
+   "u": 1,
+   "v": 1
+  },
+  "gRing": {
+   "base": [
+    0.6196,
+    0.7608,
+    0.8627
+   ],
+   "emit": [
+    0.1098,
+    0.1882,
+    0.251
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.4,
+   "tex": "wall",
+   "u": 1,
+   "v": 1
+  },
+  "gGlow": {
+   "base": [
+    0,
+    0,
+    0
+   ],
+   "emit": [
+    0.4941,
+    0.9098,
+    1
+   ],
+   "alpha": 1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "gGlass": {
+   "base": [
+    0.7686,
+    0.8941,
+    1
+   ],
+   "emit": [
+    0.6235,
+    0.8157,
+    0.9608
+   ],
+   "alpha": 0.1,
+   "unlit": true,
+   "spec": 0.3
+  },
+  "gRib": {
+   "base": [
+    0.9137,
+    0.949,
+    0.9725
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.5
+  },
+  "gMetal": {
+   "base": [
+    0.8941,
+    0.9294,
+    0.9529
+   ],
+   "emit": [
+    0.2902,
+    0.3529,
+    0.4
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.55,
+   "tex": "metal",
+   "u": 1,
+   "v": 1
+  },
+  "gTrim": {
+   "base": [
+    0.5608,
+    0.8275,
+    0.9569
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.2,
+   "tex": "trim",
+   "u": 1,
+   "v": 1
+  },
+  "gIce": {
+   "base": [
+    0.7216,
+    0.8863,
+    0.9647
+   ],
+   "emit": [
+    0.0706,
+    0.2275,
+    0.3216
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.8
+  },
+  "gSnow": {
+   "base": [
+    0.949,
+    0.9725,
+    1
+   ],
+   "emit": [
+    0.1725,
+    0.2235,
+    0.2745
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.08
+  },
+  "gCrate": {
+   "base": [
+    0.6627,
+    0.749,
+    0.8235
+   ],
+   "emit": [
+    0,
+    0,
+    0
+   ],
+   "alpha": 1,
+   "unlit": false,
+   "spec": 0.15,
+   "tex": "crate",
+   "u": 1,
+   "v": 1
+  }
  }
 }
