@@ -23,9 +23,11 @@ try {
   if (only === 'armory') {
     await ev(() => __av.game.openArmory()); await sleep(1500); await shot('armory_a');
     if (process.env.CFG) { await ev((c) => { __av.game.armory.setCfg(JSON.parse(c)); }, process.env.CFG); await sleep(1200); await shot('armory_b'); }
+    // una captura por arma (con CFG si se define y el arma lo admite)
+    if (onlyW || process.env.ALL) for (const k of wk) { await ev((k) => __av.game.armory.pick(k), k); await sleep(700); if (process.env.CFG) { await ev((c) => __av.game.armory.setCfg(JSON.parse(c)), process.env.CFG); await sleep(500); } await shot(`armory_${k}`); }
     console.log('errores:', errors.length ? errors.join('\n') : 'ninguno'); throw 0;
   }
-  await p.click('#bPractice'); await sleep(500);
+  await ev(() => document.getElementById('bPractice').click()); await sleep(800);
   await ev(() => { __av.forceActive(true); __av.god = true; }); await p.waitForFunction(() => window.__av.me, { timeout: 60000 }); await sleep(1500);
   if (errors.length) console.log('ERR', errors.join(' / '));
   await ev(() => { const m = __av.me; m.c.position.set(-4, 0.2, -20); m.vx = m.vz = 0; __av.game.yaw = 0.3; __av.game.pitch = 0.02; }); await sleep(600);

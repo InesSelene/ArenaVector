@@ -51,3 +51,16 @@ export function createTextures(scene, { size = 512, bump = true } = {}) {
   if (TX.floor.n) TX.floor.n.uScale = TX.floor.n.vScale = 24;
   return TX;
 }
+
+/** Mapa de brillo (especular) compartido para el metal de las armas: cepillado, arañazos y desgaste. 256 px, una sola instancia por escena. */
+const SCR = new WeakMap();
+export function weaponScratch(scene) {
+  if (SCR.has(scene)) return SCR.get(scene);
+  const S = 256, t = new B.DynamicTexture('wScratch', { width: S, height: S }, scene, true), g = t.getContext();
+  g.fillStyle = '#b4b4b4'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 520; i++) { const v = 150 + Math.random() * 105 | 0; g.fillStyle = `rgba(${v},${v},${v},${0.18 + Math.random() * 0.3})`; g.fillRect(rnd(0, S), rnd(0, S), rnd(18, 90), 1); } // cepillado
+  for (let i = 0; i < 64; i++) { g.strokeStyle = `rgba(255,255,255,${rnd(0.3, 0.8)})`; g.lineWidth = 1; const x = rnd(0, S), y = rnd(0, S); g.beginPath(); g.moveTo(x, y); g.lineTo(x + rnd(-26, 26), y + rnd(-8, 8)); g.stroke(); } // arañazos que brillan
+  for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(40,40,40,${rnd(0.2, 0.5)})`; const w = rnd(3, 14); g.fillRect(rnd(0, S), rnd(0, S), w, rnd(2, w)); } // manchas mates
+  t.update(); t.wrapU = t.wrapV = B.Texture.WRAP_ADDRESSMODE;
+  SCR.set(scene, t); return t;
+}
