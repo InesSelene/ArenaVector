@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "assets.h"
+#include "audio.h"
 #include "game.h"
 #include "gl_api.h"
 #include "touch_layout.h"
@@ -26,13 +27,13 @@ using namespace av;
 
 static void usage() {
   std::fprintf(stderr,
-               "Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH]\n"
+               "Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH] [--mute]\n"
                "             [--host N] [--join IP[:puerto]] [--multi 0|1|3|4] [--net-wait MS] [--autobegin] [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I] [--bots N] [--dummies] [--lookbot] [--time 0..1] [--weather rain|snow|ash|fog|clear]]\n");
 }
 
 int main(int argc, char** argv) {
   std::string mapId = "kepler", dataDir = ARENA_DATA_DIR, shotPath, posArg, weaponArg;
-  bool touchArg = false;
+  bool touchArg = false, muteArg = false;
   Insets insetsArg;
   int frames = 30, W = 1280, H = 720, fireFrames = 0, fireFrom = 0, reloadFrame = -1, spawnArg = -1;
   bool adsArg = false, lookBot = false;
@@ -56,6 +57,7 @@ int main(int argc, char** argv) {
     auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };
     if (a == "--map") mapId = next();
     else if (a == "--data") dataDir = next();
+    else if (a == "--mute") muteArg = true;                              // sin sonido (no abre el dispositivo de audio)
     else if (a == "--shot") shotPath = next();
     else if (a == "--frames") frames = std::atoi(next());
     else if (a == "--pos") posArg = next();
@@ -112,6 +114,11 @@ int main(int argc, char** argv) {
   if (botsArg >= 0) game.setBots(botsArg);
   game.setDummies(dummiesArg);
   if (!game.loadData(mapId, err)) { std::fprintf(stderr, "Error al cargar datos: %s\n", err.c_str()); return 1; }
+  if (!shot && !muteArg) {  // audio: muestras MP3 + SDL; sin dispositivo (xvfb, CI) el juego sigue mudo
+    const int ns = audio().loadSamples();
+    if (audioDeviceStart()) audio().setEnabled(true);
+    std::printf("[arena] audio: %d muestras, %s\n", ns, audio().enabled() ? "dispositivo abierto" : "mudo (sin dispositivo)");
+  }
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0) { std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
@@ -259,6 +266,7 @@ int main(int argc, char** argv) {
       if (cap == 30) { const double el = (double)(SDL_GetPerformanceCounter() - now) / (double)SDL_GetPerformanceFrequency(); if (el < 1.0 / 30.0) SDL_Delay((Uint32)((1.0 / 30.0 - el) * 1000.0)); }
     }
   }
+  audioDeviceStop();
   game.shutdownGL();
   SDL_GL_DeleteContext(ctx);
   SDL_DestroyWindow(win);

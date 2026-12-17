@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "assets.h"
+#include "audio.h"
 #include "game.h"
 #include "touch_layout.h"
 
@@ -422,9 +423,11 @@ void onCmd(android_app* app, int32_t cmd) {
       break;  // el tamaño se comprueba cada fotograma
     case APP_CMD_RESUME:
       g.resumed = true; g.lastTime = nowSec();
+      audioDevicePause(false);
       break;
     case APP_CMD_PAUSE:
       g.resumed = false;
+      audioDevicePause(true);  // sin sonido en segundo plano
       if (g.game.screen() == Game::Screen::Playing) g.in.backPress = true;  // al volver, la partida está en pausa
       resetTouch();
       break;
@@ -489,6 +492,11 @@ void android_main(android_app* app) {
   std::string err;
   g.dataOk = g.game.loadData("kepler", err);
   if (!g.dataOk) LOGE("Error al cargar datos: %s", err.c_str());
+  {  // audio: muestras MP3 de data/sfx + OpenSL ES; si falla el dispositivo el juego sigue mudo
+    const int n = audio().loadSamples();
+    if (audioDeviceStart()) audio().setEnabled(true);
+    LOGI("audio: %d muestras, dispositivo %s", n, audio().enabled() ? "OK" : "no disponible (mudo)");
+  }
   {  // ajustes guardados en el almacenamiento interno de la aplicación; por defecto calidad Baja (móviles de gama baja) y 30 FPS
     Settings def; def.quality = 0; def.fpsCap = 60;
     std::string pref;
@@ -506,12 +514,14 @@ void android_main(android_app* app) {
       if (src) src->process(app, src);
       if (app->destroyRequested) {
         stopGL();
+        audioDeviceStop();
         return;
       }
       timeout = g.active() ? 0 : -1;
     }
     if (app->destroyRequested) {
       stopGL();
+      audioDeviceStop();
       return;
     }
     if (g.active() && g.dpy != EGL_NO_DISPLAY) frame();

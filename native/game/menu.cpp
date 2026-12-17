@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "audio.h"
 #include "game.h"
 #include "hud.h"
 #include "ui.h"
@@ -39,6 +40,7 @@ void Game::initSettings(const std::string& prefFile, const Settings& defaults) {
 
 void Game::applySettings(bool save) {
   clampSettings(set_);
+  audio().setVolume((float)set_.vol / 100.0f);
   renderer_.setQuality(set_.quality == 0 ? Quality::Baja : (set_.quality == 1 ? Quality::Media : Quality::Alta));
   if (save && !prefFile_.empty()) saveSettings(prefFile_, set_);
 }

@@ -19,7 +19,7 @@
   },
   {
    "path": "maps/foundry_sky.png",
-   "bytes": 159796
+   "bytes": 163553
   },
   {
    "path": "maps/foundry.glb",
@@ -31,7 +31,7 @@
   },
   {
    "path": "maps/garden_sky.png",
-   "bytes": 187285
+   "bytes": 184210
   },
   {
    "path": "maps/garden.glb",
@@ -43,7 +43,7 @@
   },
   {
    "path": "maps/glacier_sky.png",
-   "bytes": 190608
+   "bytes": 190726
   },
   {
    "path": "maps/glacier.glb",
@@ -55,7 +55,7 @@
   },
   {
    "path": "maps/kepler_sky.png",
-   "bytes": 112449
+   "bytes": 112434
   },
   {
    "path": "maps/kepler.glb",
@@ -64,6 +64,90 @@
   {
    "path": "maps/kepler.json",
    "bytes": 10550
+  },
+  {
+   "path": "sfx/arc.mp3",
+   "bytes": 3387
+  },
+  {
+   "path": "sfx/boom.mp3",
+   "bytes": 21359
+  },
+  {
+   "path": "sfx/bounce.mp3",
+   "bytes": 3805
+  },
+  {
+   "path": "sfx/carbine.mp3",
+   "bytes": 6940
+  },
+  {
+   "path": "sfx/charge.mp3",
+   "bytes": 4432
+  },
+  {
+   "path": "sfx/CREDITOS.md",
+   "bytes": 400
+  },
+  {
+   "path": "sfx/empty.mp3",
+   "bytes": 2551
+  },
+  {
+   "path": "sfx/launcher.mp3",
+   "bytes": 11746
+  },
+  {
+   "path": "sfx/mag_in.mp3",
+   "bytes": 5268
+  },
+  {
+   "path": "sfx/mag_out.mp3",
+   "bytes": 5268
+  },
+  {
+   "path": "sfx/pin.mp3",
+   "bytes": 6940
+  },
+  {
+   "path": "sfx/pistol.mp3",
+   "bytes": 8612
+  },
+  {
+   "path": "sfx/pump.mp3",
+   "bytes": 6940
+  },
+  {
+   "path": "sfx/rack.mp3",
+   "bytes": 6104
+  },
+  {
+   "path": "sfx/rail.mp3",
+   "bytes": 11746
+  },
+  {
+   "path": "sfx/rifle.mp3",
+   "bytes": 5268
+  },
+  {
+   "path": "sfx/shell.mp3",
+   "bytes": 3805
+  },
+  {
+   "path": "sfx/shotgun.mp3",
+   "bytes": 9448
+  },
+  {
+   "path": "sfx/smg.mp3",
+   "bytes": 3805
+  },
+  {
+   "path": "sfx/suppressed.mp3",
+   "bytes": 5268
+  },
+  {
+   "path": "sfx/vent.mp3",
+   "bytes": 10075
   },
   {
    "path": "soldier.glb",
@@ -99,11 +183,15 @@
   },
   {
    "path": "ui/icons.json",
-   "bytes": 1633
+   "bytes": 2898
   },
   {
    "path": "ui/icons.png",
-   "bytes": 23774
+   "bytes": 40062
+  },
+  {
+   "path": "ui/workshop.glb",
+   "bytes": 498088
   },
   {
    "path": "weapons.json",

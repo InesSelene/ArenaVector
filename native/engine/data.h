@@ -27,6 +27,10 @@ struct WeaponDef {
   float adsK = 1, moveK = 1;  // accesorios: velocidad de apuntado y de movimiento
   bool supp = false, noflash = false;  // accesorios: silenciado, sin fogonazo
   std::string color;  // "#rrggbb" del HUD
+  // perfil de sonido del disparo (`snd` de weapons.json; ver audio.h ShotProf)
+  std::string sndSfx, sndWave = "square";
+  float sndF0 = 1400, sndF1 = 220, sndDur = 0.13f, sndVol = 0.2f;
+  bool sndThump = false;
   bool start = false;
   /// Color "#rrggbb" como flotantes (gamma).
   Vec3 rgb() const;

@@ -109,7 +109,7 @@ jobs:
           fi
           "$BT/apksigner" verify --verbose ArenaVectorNativo.apk
           ls -l ArenaVectorNativo.apk
-          unzip -l ArenaVectorNativo.apk | grep -E "lib/|AndroidManifest|assets/data/(weapons|maps/kepler)"
+          unzip -l ArenaVectorNativo.apk | grep -E "lib/|AndroidManifest|assets/data/(weapons|sfx/rifle|maps/kepler)"
 
       - uses: actions/upload-artifact@v4
         with:
