@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "rules.h"
 #include "stb_easy_font.h"
 
 namespace av {
@@ -167,6 +168,56 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
       else std::snprintf(buf, sizeof buf, "%s  %d / %d", o.def->shortName.c_str(), o.ammo, o.reserve);
       hudText(r, px, py + 92 * k, 2.0f * k, buf, 0.6f, 0.65f, 0.7f, 1);
     }
+  }
+  // vida y escudo (abajo a la izquierda; con táctil, sobre el joystick queda libre)
+  {
+    const float bx = 18 * k, bw = 220 * k, bh = 11 * k;
+    const float y1 = H - 62 * k - (h.touch ? 150 * k : 0), y2 = y1 + 24 * k;
+    const bool lowHp = h.hp < 35;
+    bar(r, bx, y1, bw, bh, h.sh / kShieldMax, 0.3f, 0.75f, 1.0f);
+    bar(r, bx, y2, bw, bh, h.hp / kHealthMax, lowHp ? 1.0f : 0.35f, lowHp ? 0.25f : 0.95f, lowHp ? 0.2f : 0.4f);
+    char b[16];
+    std::snprintf(b, sizeof b, "%d", (int)std::lround(h.sh));
+    hudText(r, bx + bw + 10 * k, y1 - 3 * k, 2.2f * k, b, 0.55f, 0.85f, 1.0f, 0.95f);
+    std::snprintf(b, sizeof b, "%d", (int)std::lround(h.hp));
+    hudText(r, bx + bw + 10 * k, y2 - 3 * k, 2.2f * k, b, lowHp ? 1.0f : 0.6f, lowHp ? 0.35f : 1.0f, lowHp ? 0.3f : 0.6f, 0.95f);
+  }
+  // destello rojo al recibir daño y viñeta con la vida baja
+  if (h.hurt > 0.01f || h.hp < 35) {
+    const float a = std::max(h.hurt * 0.5f, h.hp < 35 && !h.dead ? (35 - h.hp) / 35.0f * 0.3f : 0.0f), far = std::sqrt(W * W + H * H) * 0.5f + 4;
+    for (int i = 0; i < 4; ++i) r.hudRing(cx, cy, H * (0.38f + 0.12f * (float)i), far, 40, 0, 6.2832f, 0.8f, 0.05f, 0.05f, a * 0.5f);
+  }
+  // indicadores de dirección del daño: cuñas rojas alrededor de la mira
+  for (const HudState::Ind& d : h.ind) {
+    if (d.a <= 0.01f) continue;
+    const float R0 = 110 * k, R1 = R0 + 34 * k, aa = d.ang;
+    const float sx = std::sin(aa), sy = -std::cos(aa), px = -sy, py = sx;  // radial y tangente (pantalla)
+    r.hudTri(cx + sx * R1, cy + sy * R1, cx + sx * R0 + px * 16 * k, cy + sy * R0 + py * 16 * k, cx + sx * R0 - px * 16 * k, cy + sy * R0 - py * 16 * k, 1.0f, 0.15f, 0.1f, clampf(d.a, 0, 1) * 0.9f);
+  }
+  // arriba a la derecha: marcador y últimas bajas
+  {
+    float y = 14 * k;
+    for (int i = 0; i < h.nScores; ++i) {
+      char b[40];
+      std::snprintf(b, sizeof b, "%s %d", h.scoreName[i], h.scoreKills[i]);
+      const float w = hudTextWidth(b, 2.0f * k);
+      hudText(r, W - 16 * k - w, y, 2.0f * k, b, h.scoreMe[i] ? 0.5f : 0.85f, h.scoreMe[i] ? 0.9f : 0.85f, h.scoreMe[i] ? 1.0f : 0.85f, 0.95f);
+      y += 22 * k;
+    }
+    y += 10 * k;
+    for (int i = 0; i < 4; ++i) {
+      if (!h.feed[i] || h.feedA[i] <= 0.01f) continue;
+      const float w = hudTextWidth(h.feed[i], 1.8f * k);
+      hudText(r, W - 16 * k - w, y, 1.8f * k, h.feed[i], 1.0f, 0.8f, 0.5f, clampf(h.feedA[i], 0, 1));
+      y += 20 * k;
+    }
+  }
+  if (h.dead) {
+    r.hudRect(0, 0, W, H, 0.35f, 0.0f, 0.0f, 0.4f);
+    hudTextCentered(r, cx, cy - 40 * k, 5 * k, "ELIMINADO", 1.0f, 0.3f, 0.25f, 1.0f);
+    char b[40];
+    std::snprintf(b, sizeof b, "REAPARECES EN %d", (int)std::ceil(h.respawnIn));
+    hudTextCentered(r, cx, cy + 20 * k, 2.6f * k, b, 1, 1, 1, 0.95f);
   }
   // arriba a la izquierda: bajas y FPS
   {

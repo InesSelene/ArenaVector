@@ -1,0 +1,605 @@
+// Bots y combate entre combatientes (jugador = 0, bots = 1..N): IA, daño con escudo/vida, bajas, reaparición y dibujo.
+// Port de client/src/game/bots.js (sin granadas, que el nativo aún no tiene) con la dificultad «Veterano» fija.
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "game.h"
+#include "viewmodel.h"
+
+namespace av {
+
+namespace {
+constexpr float kStep = 1.0f / 60.0f;
+constexpr float kPickRespawn = 30.0f;
+const BotDiff D;
+const char* const kBotNames[Game::kMaxBots] = {"Kestrel", "Orion", "Vega", "Talos", "Nova", "Rook", "Zeta"};
+const Vec3 kBotColors[Game::kMaxBots] = {{1.0f, 0.3f, 0.28f}, {1.0f, 0.65f, 0.15f}, {0.35f, 0.9f, 0.4f}, {0.85f, 0.35f, 0.95f}, {1.0f, 0.9f, 0.25f}, {0.2f, 0.9f, 0.85f}, {0.95f, 0.95f, 0.95f}};
+const char* const kBotWeapons[] = {"rifle", "rifle", "smg", "carbine", "pistol", "shotgun"};
+/// Armas que un bot sabe usar (el lanzacohetes y el arco no).
+int wantOf(const std::string& k) {
+  if (k == "rail" || k == "rifle" || k == "carbine") return 4;
+  if (k == "smg" || k == "shotgun") return 3;
+  if (k == "pistol") return 1;
+  return 0;
+}
+float angDiff(float a, float b) { return std::atan2(std::sin(a - b), std::cos(a - b)); }
+/// Yaw (convención del jugador: adelante = (-sin, -cos)) que mira hacia (dx, dz).
+float yawOf(float dx, float dz) { return std::atan2(-dx, -dz); }
+inline float hdist(const Vec3& a, const Vec3& b) { return std::hypot(a.x - b.x, a.z - b.z); }
+// cajas de impacto de un combatiente (pies en pos)
+inline Vec3 bodyC(const Vec3& p) { return {p.x, p.y + 0.65f, p.z}; }
+inline Vec3 headC(const Vec3& p) { return {p.x, p.y + 1.5f, p.z}; }
+const Vec3 kBodyH{0.36f, 0.65f, 0.36f}, kHeadH{0.18f, 0.18f, 0.18f};
+}  // namespace
+
+bool Game::los(const Vec3& a, const Vec3& b) const {
+  const Vec3 d = b - a;
+  const float L = length(d);
+  if (L < 1e-3f) return true;
+  return world_.raycast(a, d * (1.0f / L), L) < 0;
+}
+
+void Game::addFeed(const char* text) {
+  for (int i = 3; i > 0; --i) feed_[i] = feed_[i - 1];
+  std::snprintf(feed_[0].text, sizeof feed_[0].text, "%s", text);
+  feed_[0].t = 5.0f;
+}
+
+void Game::applyPads(PlayerState& s) {
+  if (!s.grounded) return;
+  for (const MapPad& p : map_.pads)
+    if (std::hypot(s.pos.x - p.pos.x, s.pos.z - p.pos.z) < 1.2f && s.pos.y < p.pos.y + 0.3f) { s.vel = p.vel; s.grounded = false; }
+}
+
+/* ---------- alta de bots y reaparición ---------- */
+
+void Game::setupBots() {
+  bots_.clear();
+  bots_.reserve(kMaxBots);
+  for (float& t : lastShot_) t = -99.0f;
+  pv_ = Vitals{};
+  if (useDummies_) return;
+  for (int i = 0; i < botCount_ && i < kMaxBots; ++i) {
+    Bot b;
+    b.name = kBotNames[i];
+    b.color = kBotColors[i];
+    b.wpn.rng.s ^= 0x9e3779b9u * (uint32_t)(i + 1);
+    bots_.push_back(std::move(b));
+  }
+  for (int i = 0; i < (int)bots_.size(); ++i) respawnActor(i + 1);
+}
+
+int Game::pickSpawnFor(int id) {
+  int best = 0;
+  float bd = -1;
+  for (size_t i = 0; i < map_.spawns.size(); ++i) {
+    float d = 1e9f;
+    for (int o = 0; o < actorCount(); ++o) {
+      if (o == id || !actorAlive(o)) continue;
+      d = std::min(d, length(actorPos(o) - map_.spawns[i]));
+    }
+    d += rr(0, 14.0f);
+    if (d > bd) { bd = d; best = (int)i; }
+  }
+  return best;
+}
+
+void Game::respawnActor(int id) {
+  const int si = pickSpawnFor(id);
+  if (id == kPlayerId) {
+    respawn(si);
+    pv_.reset();
+    wpn_.init(weapons_);
+    deadT_ = 0;
+    return;
+  }
+  Bot& b = bots_[(size_t)(id - 1)];
+  const Vec3 s = map_.spawns[(size_t)si];
+  b.ps = PlayerState{};
+  b.ps.pos = {s.x, s.y + 0.05f, s.z};
+  b.ps.yaw = yawOf(-s.x, -s.z);
+  b.vit.reset();
+  b.wpn.init(weapons_);
+  b.wpn.equip(1, nullptr, 0, 0);
+  const WeaponDef* d = weapons_.find(kBotWeapons[(size_t)(rnd() * 6.0f) % 6]);
+  if (d) b.wpn.equip(0, d, d->mag, d->reserve);
+  b.st = Bot::Patrol; b.plen = 0; b.pi = 0; b.goal = -1; b.tid = -1; b.hasLast = b.hasThreat = false; b.gk = 0;
+  b.react = 0; b.pauseT = b.pulseT = 0; b.coverCd = 0; b.think = 0.2f;
+}
+
+/* ---------- daño y bajas ---------- */
+
+void Game::damageActor(int victim, float amt, int attacker, bool head, const Vec3& from, const char* weapon) {
+  if (victim < 0 || victim >= actorCount()) return;
+  Vitals& v = vitalsOf(victim);
+  if (v.dead || !(amt > 0)) return;
+  const bool self = victim == attacker;
+  const bool killed = v.damage(amt, self, time_);
+  if (victim == kPlayerId) {
+    hurtFlash_ = 0.16f;
+    if (!self) {  // indicador de dirección del golpe (hasta 4 a la vez)
+      HitInd& h = hitInd_[hitIndN_ & 3];
+      ++hitIndN_;
+      h.from = from; h.t = 1.6f;
+    }
+  } else {
+    Bot& b = bots_[(size_t)(victim - 1)];
+    b.flash = 0.12f;
+    if (!self) botAlert(b, from);
+  }
+  if (killed) killActor(victim, attacker, head, weapon);
+}
+
+void Game::killActor(int victim, int attacker, bool head, const char* weapon) {
+  if (attacker >= 0 && attacker < actorCount() && attacker != victim) vitalsOf(attacker).kills++;
+  char b[48];
+  if (attacker >= 0 && attacker != victim && attacker < actorCount()) std::snprintf(b, sizeof b, "%s > %s%s", actorName(attacker), actorName(victim), head ? " *" : "");
+  else std::snprintf(b, sizeof b, "%s se ha caido (%s)", actorName(victim), weapon ? weapon : "");
+  addFeed(b);
+  if (attacker == kPlayerId && victim != kPlayerId) { killT_ = 0.45f; hitHead_ = head; }
+  if (victim == kPlayerId) {
+    deadT_ = 0;
+    spawnDropAt(wpn_.cur(), player_.pos);
+  } else {
+    Bot& bt = bots_[(size_t)(victim - 1)];
+    bt.st = Bot::Dead; bt.plen = 0; bt.tid = -1;
+    spawnDropAt(bt.wpn.cur(), bt.ps.pos);
+  }
+}
+
+/* ---------- navegación del bot ---------- */
+
+int Game::botStartNode(const Bot& b) {
+  const Vec3& p = b.ps.pos;
+  int ci[5];
+  float cd[5];
+  int cn = 0;
+  for (int i = 0; i < nav_.nodeCount(); ++i) {
+    if (nav_.off(i) || (i == b.bad && time_ < b.badT)) continue;
+    const Vec3& n = nav_.node(i);
+    const float d = std::hypot(n.x - p.x, n.z - p.z) + std::fabs(n.y - p.y) * 2.5f;
+    if (d >= 25) continue;
+    int pos = cn < 5 ? cn++ : 5;
+    if (pos == 5) { if (d >= cd[4]) continue; pos = 4; }
+    while (pos > 0 && cd[pos - 1] > d) { cd[pos] = cd[pos - 1]; ci[pos] = ci[pos - 1]; --pos; }
+    cd[pos] = d; ci[pos] = i;
+  }
+  if (!cn) return nav_.nearest(p);
+  const Vec3 o{p.x, p.y + 0.6f, p.z};
+  for (int k = 0; k < cn; ++k) {
+    const Vec3& n = nav_.node(ci[k]);
+    if (cd[k] < 1.2f || los(o, {n.x, n.y + 0.6f, n.z})) return ci[k];
+  }
+  return ci[0];
+}
+
+bool Game::botSetGoal(Bot& b, int gi) {
+  const int from = botStartNode(b);
+  b.plen = from >= 0 && gi >= 0 ? nav_.path(from, gi, b.path, Bot::kPath) : 0;
+  b.pi = 0;
+  if (b.plen > 1) {  // si el segundo nodo queda más cerca que el primero, salta el primero
+    const Vec3 &a = nav_.node(b.path[0]), &c = nav_.node(b.path[1]), &p = b.ps.pos;
+    if (std::hypot(c.x - p.x, c.z - p.z) < std::hypot(c.x - a.x, c.z - a.z)) b.pi = 1;
+  }
+  b.goal = gi; b.goalT = 22.0f;
+  return b.plen > 0;
+}
+
+bool Game::botFollow(Bot& b, float out[2], bool replanned) {
+  if (b.plen == 0 || b.pi >= b.plen) return false;
+  const Vec3& n = nav_.node(b.path[b.pi]);
+  const Vec3& p = b.ps.pos;
+  const float dx = n.x - p.x, dz = n.z - p.z, d = std::hypot(dx, dz);
+  const bool last = b.pi == b.plen - 1;
+  if (d < (last ? 0.9f : 1.3f) || (d < 2.2f && std::fabs(n.y - p.y) > 2.5f)) { ++b.pi; return botFollow(b, out, replanned); }
+  // desviado: replanificar una vez y seguir andando
+  if (d > 16 && b.pi == 0 && b.goal >= 0 && !replanned) { if (botSetGoal(b, b.goal)) return botFollow(b, out, true); return false; }
+  out[0] = dx / d; out[1] = dz / d;
+  return true;
+}
+
+void Game::botChooseGoal(Bot& b, int id) {
+  const Vec3& p = b.ps.pos;
+  const WeaponDef* cur = b.wpn.cur().def;
+  const int mine = std::max(1, cur ? wantOf(cur->key) : 1);
+  if (rnd() < (mine <= 1 ? 0.9f : 0.3f + 0.4f * D.agg)) {
+    int best = -1;
+    float bd = 1e9f;
+    for (int i = 0; i < (int)picks_.size(); ++i) {
+      const PickSpot& s = picks_[(size_t)i];
+      if (!s.on || !s.def) continue;
+      const int w = wantOf(s.def->key);
+      if (!w || w <= mine - (mine <= 3 ? 0 : 1) || s.def == cur) continue;
+      const float d = hdist(s.pos, p) + std::fabs(s.pos.y - p.y) * 3.0f;
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best >= 0 && bd < 90) {
+      const int gi = nav_.nearest(picks_[(size_t)best].pos, 6.0f);
+      if (gi >= 0 && botSetGoal(b, gi)) { b.hasWant = true; b.wantPick = best; b.wantPos = picks_[(size_t)best].pos; return; }
+    }
+  }
+  b.hasWant = false;
+  // cazar: los bots agresivos van hacia la zona de un enemigo (aproximada) en vez de pasear
+  if (rnd() < D.agg * 0.55f) {
+    int cand[kMaxActors], n = 0;
+    for (int o = 0; o < actorCount(); ++o) if (o != id && actorAlive(o)) cand[n++] = o;
+    if (n) {
+      const Vec3 q = actorPos(cand[(int)(rnd() * (float)n) % n]);
+      const int gi = nav_.nearest({q.x + rr(-6, 6), q.y, q.z + rr(-6, 6)});
+      if (gi >= 0 && hdist(nav_.node(gi), p) > 6 && botSetGoal(b, gi)) return;
+    }
+  }
+  for (int k = 0; k < 6; ++k) {
+    const int gi = (int)(rnd() * (float)nav_.nodeCount()) % nav_.nodeCount();
+    if (hdist(nav_.node(gi), p) < 12) continue;
+    if (botSetGoal(b, gi)) return;
+  }
+}
+
+int Game::botFindCover(const Bot& b, const Vec3& threat) {
+  const Vec3& p = b.ps.pos;
+  const Vec3 te{threat.x, threat.y + 1.5f, threat.z};
+  int ci[10];
+  float cd[10];
+  int cn = 0;
+  for (int i = 0; i < nav_.nodeCount(); ++i) {
+    const Vec3& n = nav_.node(i);
+    const float d = std::hypot(n.x - p.x, n.z - p.z) + std::fabs(n.y - p.y) * 2.0f;
+    if (d <= 3 || d >= 30) continue;
+    int pos = cn < 10 ? cn++ : 10;
+    if (pos == 10) { if (d >= cd[9]) continue; pos = 9; }
+    while (pos > 0 && cd[pos - 1] > d) { cd[pos] = cd[pos - 1]; ci[pos] = ci[pos - 1]; --pos; }
+    cd[pos] = d; ci[pos] = i;
+  }
+  for (int k = 0; k < cn; ++k) { const Vec3& n = nav_.node(ci[k]); if (!los(te, {n.x, n.y + 1.4f, n.z})) return ci[k]; }
+  return -1;
+}
+
+int Game::botFlankNode(const Bot& b, const Vec3& ls) {
+  const Vec3& p = b.ps.pos;
+  const float ax = p.x - ls.x, az = p.z - ls.z, al = std::hypot(ax, az) > 1e-6f ? std::hypot(ax, az) : 1.0f;
+  int ci[5];
+  float cs[5];
+  int cn = 0;
+  for (int i = 0; i < nav_.nodeCount(); ++i) {
+    if (nav_.off(i)) continue;
+    const Vec3& n = nav_.node(i);
+    const float dx = n.x - ls.x, dz = n.z - ls.z, d = std::hypot(dx, dz);
+    if (d < 5 || d > 16 || std::fabs(n.y - ls.y) > 3) continue;
+    const float cs0 = (dx * ax + dz * az) / (d * al);  // 1 = de frente (lado del bot), -1 = a la espalda
+    if (cs0 > 0.3f) continue;
+    const float sc = -std::fabs(cs0 + 0.35f) * 3 - hdist(n, p) * 0.03f + rnd();
+    int pos = cn < 5 ? cn++ : 5;
+    if (pos == 5) { if (sc <= cs[4]) continue; pos = 4; }
+    while (pos > 0 && cs[pos - 1] < sc) { cs[pos] = cs[pos - 1]; ci[pos] = ci[pos - 1]; --pos; }
+    cs[pos] = sc; ci[pos] = i;
+  }
+  const Vec3 te{ls.x, ls.y + 1.4f, ls.z};
+  for (int k = 0; k < cn; ++k) { const Vec3& n = nav_.node(ci[k]); if (los({n.x, n.y + 1.5f, n.z}, te)) return ci[k]; }
+  return -1;
+}
+
+void Game::botListen(Bot& b, int id) {
+  int best = -1;
+  float bd = 1e9f;
+  for (int o = 0; o < actorCount(); ++o) {
+    if (o == id || !actorAlive(o) || time_ - lastShot_[o] > 0.5f) continue;
+    const float d = length(actorPos(o) - b.ps.pos);
+    if (d < D.hear && d < bd) { bd = d; best = o; }
+  }
+  if (best < 0) return;
+  const Vec3 q = actorPos(best);
+  if (b.st != Bot::Chase || !b.hasLast || length(q - b.lastSeen) > 6) {
+    b.lastSeen = q; b.threat = q; b.hasLast = b.hasThreat = true;
+    b.st = Bot::Chase; b.chaseT = 8; b.plen = 0; b.gk = 0; b.lookT = 0; b.flanked = false;
+  }
+}
+
+void Game::botReposition(Bot& b) {
+  const Vec3& p = b.ps.pos;
+  int c[64], n = 0;
+  for (int i = 0; i < nav_.nodeCount() && n < 64; ++i) {
+    const Vec3& nd = nav_.node(i);
+    const float d = hdist(nd, p);
+    if (d > 4 && d < 14 && std::fabs(nd.y - p.y) < 2) c[n++] = i;
+  }
+  for (int k = 0; k < 4 && n; ++k) {
+    const int j = (int)(rnd() * (float)n) % n, gi = c[j];
+    c[j] = c[--n];
+    if (botSetGoal(b, gi)) { b.rpT = 3; return; }
+  }
+}
+
+void Game::botSafe(const Bot& b, float& wx, float& wz, float dist) const {
+  if (!(wx || wz) || !b.ps.grounded) return;
+  const float l = std::hypot(wx, wz);
+  const Vec3 o{b.ps.pos.x + wx / l * dist, b.ps.pos.y + 0.7f, b.ps.pos.z + wz / l * dist};
+  if (world_.raycast(o, {0, -1, 0}, 2.4f) >= 0) return;  // hay suelo a <= 1,7 m de caída (bajar de una plataforma está bien; la lava no tiene suelo)
+  wx = wz = 0;
+}
+
+void Game::botAlert(Bot& b, const Vec3& from) {
+  if (b.st == Bot::Dead) return;
+  if (b.tid < 0 && b.st != Bot::Cover) { b.lastSeen = from; b.hasLast = true; b.st = Bot::Chase; b.chaseT = 6; b.plen = 0; }
+  b.hurtAt = time_; b.threat = from; b.hasThreat = true;
+}
+
+void Game::botGrant(Bot& b, int pick) {
+  if (pick < 0 || pick >= (int)picks_.size()) return;
+  PickSpot& s = picks_[(size_t)pick];
+  if (!s.on || !s.def) return;
+  const WeaponDef* def = s.def;
+  auto consume = [&]() { s.on = false; s.respawnT = kPickRespawn; };
+  if (b.wpn.cur().def == def) {
+    if (!def->hasHeat && b.wpn.addAmmo(def, s.drop ? s.ammo + s.reserve : def->mag + def->reserve)) consume();
+    return;
+  }
+  const int ammo = s.drop ? s.ammo : def->mag, reserve = s.drop ? s.reserve : def->reserve;
+  consume();
+  spawnDropAt(b.wpn.cur(), b.ps.pos);
+  b.wpn.equip(0, def, ammo, reserve);
+}
+
+/* ---------- disparo de un bot ---------- */
+
+void Game::botShoot(Bot& b, int id) {
+  const WeaponDef& def = *b.wpn.cur().def;
+  if (b.tid < 0 || !actorAlive(b.tid)) return;
+  const Vec3 eye{b.ps.pos.x, b.ps.pos.y + 1.6f, b.ps.pos.z}, tgt = actorPos(b.tid);
+  const float td = length(tgt - eye);
+  const float aimY = rnd() < D.head ? 1.62f : 1.25f;  // a la cabeza (según dificultad) o al pecho
+  const Vec3 base = normalize(Vec3{tgt.x, tgt.y + aimY, tgt.z} - eye);
+  const float sp = (0.03f + td * 0.0016f + def.spread * 0.6f) * D.acc;
+  float acc[kMaxActors] = {};
+  bool hd[kMaxActors] = {};
+  const Vec3 col = def.rgb();
+  for (int p = 0; p < def.pellets; ++p) {
+    const Vec3 d = b.wpn.jitter(base, sp);
+    const RayResult h = castRay(eye, d, def.range, id);
+    const float dist = h.kind == RayResult::None ? std::min(def.range, 120.0f) : h.dist;
+    const Vec3 end = eye + d * dist;
+    fx_.tracer(eye + d * 0.7f + Vec3{0, -0.25f, 0}, end, col, def.pellets > 1 ? 0.016f : 0.025f, 0.07f);
+    if (h.kind == RayResult::World) fx_.impact(end, h.normal, col, 2, p < 3);
+    else if (h.kind == RayResult::Actor && h.actor >= 0 && h.actor < kMaxActors) {
+      acc[h.actor] += def.dmg * D.dmg * (h.head ? def.head : 1.0f);
+      hd[h.actor] |= h.head;
+      fx_.hitSpark(end, d * -1.0f, {1.0f, 0.8f, 0.5f}, 3);
+    }
+  }
+  for (int o = 0; o < actorCount() && o < kMaxActors; ++o) if (acc[o] > 0) damageActor(o, acc[o], id, hd[o], b.ps.pos, def.name.c_str());
+  lastShot_[id] = time_;
+  b.muzzle = 0.06f;
+}
+
+/* ---------- IA ---------- */
+
+void Game::stepBots(float dt) {
+  for (int i = 0; i < (int)bots_.size(); ++i) {
+    Bot& b = bots_[(size_t)i];
+    const int id = i + 1;
+    b.vit.tick(time_, dt);
+    b.flash = std::max(0.0f, b.flash - dt);
+    b.muzzle = std::max(0.0f, b.muzzle - dt);
+    if (b.vit.dead) {
+      b.st = Bot::Dead;
+      b.ps.vel.x *= 0.8f; b.ps.vel.z *= 0.8f;
+      if (time_ >= b.vit.respawnAt) respawnActor(id);
+      continue;
+    }
+    botThink(b, id, dt);
+  }
+}
+
+void Game::botThink(Bot& b, int id, float dt) {
+  const WeaponDef* W = b.wpn.cur().def;
+  if (!W) return;
+  const Vec3 pos = b.ps.pos, eye{pos.x, pos.y + 1.6f, pos.z};
+  b.think -= dt; b.scan -= dt; b.goalT -= dt; b.react -= dt; b.strafeT -= dt; b.jumpT -= dt; b.lostT += dt; b.pauseT -= dt; b.pulseT -= dt;
+  const bool navReady = nav_.nodeCount() > 0;
+
+  // --- percepción
+  if (b.scan <= 0) {
+    b.scan = D.scan + rnd() * 0.06f;
+    int best = -1;
+    float bd = 1e9f;
+    for (int o = 0; o < actorCount(); ++o) {
+      if (o == id || !actorAlive(o)) continue;
+      const Vec3 q = actorPos(o);
+      const float d = length(pos - q);
+      if (d < bd && d < 60 && los(eye, {q.x, q.y + 1.3f, q.z})) { bd = d; best = o; }
+    }
+    if (best >= 0) {
+      if (best != b.tid) { b.react = rr(D.react0, D.react1); b.seenT = 0; b.flanked = false; if (b.st != Bot::Cover) { b.st = Bot::Combat; b.plen = 0; } }
+      b.tid = best; b.lostT = 0;
+    } else if (b.tid >= 0 && b.lostT > 0.5f) {
+      if (actorAlive(b.tid)) { b.lastSeen = actorPos(b.tid); b.hasLast = true; }
+      b.tid = -1;
+      if (b.st == Bot::Combat) { b.st = Bot::Chase; b.chaseT = 7; b.plen = 0; b.gk = 0; }
+    } else if (b.tid < 0 && b.st != Bot::Cover) botListen(b, id);
+  }
+  bool hasTgt = false;
+  Vec3 tgt;
+  float td = 1e9f;
+  if (b.tid >= 0 && actorAlive(b.tid)) { tgt = actorPos(b.tid); hasTgt = true; td = length(pos - tgt); b.lastSeen = tgt; b.hasLast = true; } else b.tid = -1;
+  if (hasTgt) { b.threat = tgt; b.hasThreat = true; b.seenT += dt; }
+  // escudo bajo: buscar cobertura
+  const bool weak = b.vit.sh < D.retreat && time_ - b.hurtAt < 3.0f;
+  const bool dry = b.wpn.reloading() && hasTgt && td < 14 && D.agg >= 0.6f;  // recargando con el enemigo cerca: los listos se cubren
+  if ((weak || dry) && b.st != Bot::Cover && (hasTgt || b.hasThreat) && b.coverCd < time_) {
+    const int ci = navReady ? botFindCover(b, hasTgt ? tgt : b.threat) : -1;
+    if (ci >= 0 && botSetGoal(b, ci)) { b.st = Bot::Cover; b.coverT = 7; b.gk = 0; }
+    b.coverCd = time_ + 8 - 3 * D.agg;
+  }
+
+  float wx = 0, wz = 0, spd = 1;
+  bool jump = false, wantReload = false, wantFace = false;
+  float faceYaw = 0;
+  bool shooting = false;  // el bot quiere disparar si apunta
+  // --- movimiento según el estado
+  if (b.st == Bot::Cover) {
+    b.coverT -= dt;
+    float f[2];
+    if (botFollow(b, f)) { wx = f[0]; wz = f[1]; } else if (b.coverT > 2.5f) b.coverT = 2.5f;  // llegó: espera a recuperar escudo
+    if (hasTgt && D.agg >= 0.6f) { faceYaw = yawOf(tgt.x - pos.x, tgt.z - pos.z); wantFace = true; shooting = true; }  // dispara mientras se retira
+    if (b.coverT <= 0 || b.vit.sh > 95 - D.agg * 35) {  // escudo recuperado: volver a la pelea (los agresivos, flanqueando)
+      b.plen = 0;
+      b.st = hasTgt ? Bot::Combat : (b.hasLast && rnd() < 0.3f + D.agg * 0.7f ? Bot::Chase : Bot::Patrol);
+      if (b.st == Bot::Chase) { b.chaseT = 8; b.flanked = false; b.gk = 0; }
+    }
+  } else if (b.st == Bot::Chase) {
+    b.chaseT -= dt;
+    const Vec3 ls = b.lastSeen;
+    if (b.plen == 0 && b.hasLast && navReady) {
+      int gi = -1;
+      if (!b.flanked) { b.flanked = true; if (rnd() < D.flank) { gi = botFlankNode(b, ls); b.gk = gi >= 0 ? 1 : 0; } }
+      if (gi < 0) { gi = nav_.nearest(ls); b.gk = 0; }
+      if (!(gi >= 0 && botSetGoal(b, gi))) b.chaseT = 0;
+    }
+    if (b.hasLast && W->reload > 0 && b.wpn.cur().ammo < W->mag / 2) wantReload = true;  // recarga táctica mientras busca
+    float f[2];
+    if (botFollow(b, f)) { wx = f[0]; wz = f[1]; }
+    else if (b.gk == 1) { b.gk = 0; b.plen = 0; b.chaseT = std::max(b.chaseT, 5.0f); }  // en posición de flanqueo: ahora a por él
+    else if (b.hasLast) {
+      const float dx = ls.x - pos.x, dz = ls.z - pos.z, d = std::hypot(dx, dz);
+      if (d > 2.5f) { wx = dx / d; wz = dz / d; }
+      else { b.lookT += dt; faceYaw = b.ps.yaw + std::sin(time_ * 2) * 2; wantFace = true; spd = 0.2f; if (b.lookT > 1.6f) b.chaseT = 0; }
+    }
+    if (b.chaseT <= 0) { b.st = Bot::Patrol; b.plen = 0; b.hasLast = false; b.lookT = 0; }
+  } else if (b.st == Bot::Combat && hasTgt) {
+    faceYaw = yawOf(tgt.x - pos.x, tgt.z - pos.z); wantFace = true;
+    if (b.strafeT < 0) { b.strafe = rnd() < 0.5f ? -1 : 1; b.strafeT = (0.5f + rnd() * 1.3f) * (1 - 0.45f * D.agg); }
+    // adelante/lateral del cuerpo en el mundo (adelante = (-sin, -cos))
+    const float fx = -std::sin(b.ps.yaw), fz = -std::cos(b.ps.yaw);
+    const float want = W->key == "shotgun" ? 7.0f : (W->key == "pistol" ? 12.0f : 16.0f);
+    const bool finish = D.agg >= 0.6f && actorAlive(b.tid) && vitalsOf(b.tid).sh <= 0 && b.wpn.cur().ammo > 0;  // enemigo sin escudo: rematar
+    const float adv = td > want * 1.25f ? 1.0f : (td < want * 0.5f ? -0.7f : (finish ? 0.8f : 0.1f + D.agg * 0.2f));
+    const float sw = 0.85f + D.agg * 0.15f;
+    float f[2];
+    const bool rp = b.rpT > 0 && botFollow(b, f);
+    if (rp) { wx = f[0]; wz = f[1]; b.rpT -= dt; }  // reubicándose (estaba encajonado): se mueve sin dejar de disparar
+    else { b.rpT = 0; wx = fx * adv + fz * (float)b.strafe * sw; wz = fz * adv - fx * (float)b.strafe * sw; }
+    if (b.jumpT < 0) { b.jumpT = (1.4f + rnd() * 2.6f) * (1.1f - D.agg * 0.4f); if (td > 5 && rnd() < 0.55f) jump = true; }
+    shooting = true;
+  } else {
+    if (b.st != Bot::Patrol) b.st = Bot::Patrol;
+    if (b.think > 0) spd = 0;
+    else if (navReady) {
+      if (b.plen == 0 || b.goalT <= 0) botChooseGoal(b, id);
+      float f[2];
+      if (botFollow(b, f)) { wx = f[0]; wz = f[1]; spd = 0.9f; b.lost = 0; }
+      else if (b.plen == 0 && (b.lost += dt) > 1) {  // sin camino posible desde aquí: andar hacia el centro del mapa
+        const float l = std::hypot(pos.x, pos.z) > 1e-3f ? std::hypot(pos.x, pos.z) : 1.0f;
+        wx = -pos.x / l; wz = -pos.z / l;
+        if (b.lost > 3) b.lost = 0;
+      } else if (b.plen > 0) {
+        if (b.hasWant) botGrant(b, b.wantPick);
+        b.plen = 0; b.hasWant = false;
+        b.think = (0.3f + rnd() * 0.8f) * (1 - 0.6f * D.agg);
+      }
+      if (W->reload > 0 && b.wpn.cur().ammo < W->mag * 0.6f) wantReload = true;  // recarga táctica sin enemigos
+    }
+  }
+  // recoger lo que buscaba al pasar cerca
+  if (b.hasWant && b.st == Bot::Patrol && b.wantPick >= 0 && hdist(b.wantPos, pos) < 1.5f && std::fabs(b.wantPos.y - pos.y) < 1.4f) { botGrant(b, b.wantPick); b.hasWant = false; b.plen = 0; }
+  // orientación
+  const float turn = wantFace ? D.turn : 4.5f;
+  if (!wantFace && (wx || wz)) { faceYaw = yawOf(wx, wz); wantFace = true; }
+  if (wantFace) b.ps.yaw += angDiff(faceYaw, b.ps.yaw) * std::min(1.0f, dt * turn);
+  if (!hasTgt) b.ps.pitch *= 0.9f;
+  else b.ps.pitch = std::atan2(tgt.y + 1.25f - (pos.y + 1.6f), hdist(tgt, pos)) * 0.6f;
+
+  // --- disparo (mismo WeaponState que el jugador)
+  WeaponInput wi;
+  const std::string& type = W->type;
+  if (shooting && hasTgt) {
+    const float dy = angDiff(yawOf(tgt.x - pos.x, tgt.z - pos.z), b.ps.yaw);
+    const bool inRange = td < W->range * 0.8f && (W->key != "shotgun" || td < 18);
+    const bool can = b.react <= 0 && std::fabs(dy) <= 0.22f && inRange && b.pauseT <= 0 && b.pulseT <= 0;
+    wi.fire = can;
+    wi.firePressed = can && type != "auto" && type != "beam";
+  }
+  // como en la web, la reserva de los bots es infinita; sin balas recargan siempre
+  if (b.wpn.cur().reserve < W->mag) b.wpn.addAmmo(W, W->mag);
+  if (b.wpn.cur().ammo <= 0) wantReload = true;
+  wi.reload = wantReload && !b.wpn.reloading() && b.wpn.cur().ammo < W->mag && b.wpn.cur().reserve > 0;
+  WeaponEvents ev;
+  b.wpn.step(dt, wi, ev);
+  const float calm = 1.2f - D.agg * 0.6f;  // los agresivos hacen menos pausas
+  for (int s = 0; s < ev.shots; ++s) {
+    botShoot(b, id);
+    if (type == "auto" || type == "beam") { if (rnd() < 0.12f * calm) b.pauseT = 0.6f; b.pulseT = std::max(b.pulseT, 0.12f - W->rate); }
+    else if (type == "charge") b.pulseT = 0.6f + rnd() * 0.3f;
+    else b.pulseT = (0.15f + rnd() * 0.15f) * calm + std::max(0.0f, 0.12f - W->rate);
+  }
+
+  // --- mover (sin caerse de puentes en combate)
+  const bool tryMove = (wx || wz) && spd > 0.3f;  // intención de moverse ANTES de los filtros de borde (para detectar atascos)
+  const bool hazard = map_.killY > -1e8f;         // mapa con abismo (lava): nunca avanzar ni saltar hacia el vacío
+  if (b.st == Bot::Combat || hazard) botSafe(b, wx, wz, hazard ? 1.3f : 0.9f);
+  if (hazard && jump && b.ps.grounded) {
+    float sx = b.ps.vel.x, sz = b.ps.vel.z;
+    botSafe(b, sx, sz, 3.2f);
+    if (!(sx || sz) && (b.ps.vel.x || b.ps.vel.z)) jump = false;
+    if (wx || wz) { float qx = wx, qz = wz; botSafe(b, qx, qz, 3.2f); if (!(qx || qz)) jump = false; }
+  }
+  const float l = std::hypot(wx, wz);
+  if (l > 1) { wx /= l; wz /= l; }
+  controllerStepWish(b.ps, params_, world_, dt, {wx * spd, 0, wz * spd}, jump);
+  applyPads(b.ps);
+  b.animT += dt * std::hypot(b.ps.vel.x, b.ps.vel.z);
+  if (map_.killY > -1e8f && b.ps.pos.y < map_.killY) { damageActor(id, 999.0f, id, false, b.ps.pos, "lava"); return; }
+  if (b.ps.pos.y < params_.fallLimit) { damageActor(id, 999.0f, id, false, b.ps.pos, "vacio"); return; }
+  // atascos: comparar con la posición de hace 0.6 s
+  b.refT += dt;
+  if (b.refT > 0.6f) {
+    const float moved = std::hypot(pos.x - b.ref.x, pos.z - b.ref.z);
+    if (tryMove && moved < 0.7f) {
+      ++b.stuck;
+      if ((b.stuck == 1 || b.stuck == 3) && b.ps.grounded && (wx || wz || !hazard)) { b.ps.vel.y = params_.jumpSpeed; b.ps.grounded = false; }
+      else if (b.st == Bot::Combat) { b.strafe = -b.strafe; b.strafeT = 1; if (b.stuck >= 2 && navReady) botReposition(b); }
+      else {
+        if (b.plen > 0 && b.pi < b.plen) { b.bad = b.path[b.pi]; b.badT = time_ + 5; }
+        b.plen = 0; b.goalT = 0; b.gk = 0;
+        if (b.st == Bot::Chase && b.stuck >= 4) b.chaseT = 0;
+      }
+      if (b.stuck >= 6) { b.stuck = 0; if (b.st != Bot::Combat && b.st != Bot::Cover) { b.st = Bot::Patrol; b.think = 0; b.hasWant = false; } }
+    } else b.stuck = std::max(0, b.stuck - 1);
+    b.ref = b.ps.pos; b.refT = 0;
+  }
+}
+
+/* ---------- dibujo ---------- */
+
+static Vec3 mix3(const Vec3& a, const Vec3& b, float t) { return a + (b - a) * t; }
+
+void Game::drawBot(const Bot& b) {
+  Renderer& r = renderer_;
+  const Vec3 fl{1.0f, 0.25f, 0.2f};
+  const float hit = clampf(b.flash / 0.12f, 0, 1);
+  const Vec3 armor = mix3(b.color, fl, hit), suit = mix3({0.17f, 0.19f, 0.23f}, fl, hit), skin = mix3({0.30f, 0.33f, 0.38f}, fl, hit);
+  const Mat4 M = makeTRS(b.ps.pos, 0, b.ps.yaw, 0, 1);
+  const float sp = std::min(1.0f, std::hypot(b.ps.vel.x, b.ps.vel.z) / 5.0f), sw = std::sin(b.animT * 2.2f) * 0.7f * sp;
+  auto box = [&](const Vec3& c, float hx, float hy, float hz, const Vec3& col, float em = 0) { r.objBox(mul(M, makeTRS(c, 0, 0, 0, 1)), {hx, hy, hz}, col, em); };
+  auto limb = [&](float x, float y, float z, float ang, float hx, float hy, float hz, const Vec3& col) {  // gira alrededor de la articulación (x,y,z)
+    r.objBox(mul(mul(M, makeTRS({x, y, z}, ang, 0, 0, 1)), makeTRS({0, -hy, 0}, 0, 0, 0, 1)), {hx, hy, hz}, col, 0);
+  };
+  limb(-0.16f, 0.62f, 0, sw, 0.1f, 0.31f, 0.12f, suit);
+  limb(0.16f, 0.62f, 0, -sw, 0.1f, 0.31f, 0.12f, suit);
+  box({-0.16f, 0.1f, -0.03f}, 0.11f, 0.06f, 0.16f, armor);  // botas (fijas: barato)
+  box({0.16f, 0.1f, -0.03f}, 0.11f, 0.06f, 0.16f, armor);
+  box({0, 0.95f, 0}, 0.28f, 0.33f, 0.17f, armor);
+  box({0, 0.82f, 0.02f}, 0.3f, 0.09f, 0.19f, suit);
+  box({0, 1.02f, -0.175f}, 0.12f, 0.04f, 0.012f, {0.4f, 0.9f, 1.0f}, 1.0f);  // franja del pecho
+  limb(-0.39f, 1.2f, 0, -sw * 0.5f, 0.07f, 0.28f, 0.08f, suit);
+  box({0.34f, 0.98f, -0.28f}, 0.07f, 0.08f, 0.3f, suit);                    // brazo del arma, adelantado
+  box({0, 1.5f, 0}, 0.15f, 0.16f, 0.15f, skin);
+  box({0, 1.52f, -0.14f}, 0.11f, 0.04f, 0.02f, b.color, 1.0f);              // visor del color del bot
+  const WeaponDef* wd = b.wpn.cur().def;
+  const Vec3 wc = wd ? wd->rgb() : Vec3{0.6f, 0.6f, 0.6f};
+  box({0.34f, 1.02f, -0.62f}, 0.04f, 0.06f, 0.34f, {0.12f, 0.13f, 0.15f});   // arma
+  box({0.34f, 1.07f, -0.5f}, 0.02f, 0.02f, 0.2f, wc, 0.7f);
+  if (b.muzzle > 0) box({0.34f, 1.02f, -1.05f}, 0.07f, 0.07f, 0.1f, {1.0f, 0.85f, 0.4f}, 1.0f);
+}
+
+}  // namespace av

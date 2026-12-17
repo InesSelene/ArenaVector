@@ -26,11 +26,16 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
   setupObjects();
   setAmbience(ambPhase_, ambWeather_);
   fx_.clear();
-  kills_ = 0; hitT_ = killT_ = tipT_ = flashT_ = 0; fov_ = kBaseFov;
+  hitT_ = killT_ = tipT_ = flashT_ = 0; fov_ = kBaseFov;
+  time_ = 0;
   for (auto& p : proj_) p.on = false;
+  for (auto& f : feed_) f.t = 0;
+  for (auto& h : hitInd_) h.t = 0;
   respawn(0);
-  std::printf("[arena] mapa %s: %zu triángulos (%zu con colisión), %zu armas, arma inicial: %s, %zu muñecos, %zu armas en el suelo\n", map_.id.c_str(), scene_.triangleCount(),
-              world_.triangleCount(), weapons_.list.size(), wpn_.cur().def ? wpn_.cur().def->name.c_str() : "-", dummies_.size(), picks_.size());
+  nav_.build(map_, world_);
+  setupBots();
+  std::printf("[arena] mapa %s: %zu triángulos (%zu con colisión), %zu armas, arma inicial: %s, %zu muñecos, %zu bots, %zu armas en el suelo, nav %d nodos / %d aristas / %d componentes\n", map_.id.c_str(), scene_.triangleCount(),
+              world_.triangleCount(), weapons_.list.size(), wpn_.cur().def ? wpn_.cur().def->name.c_str() : "-", dummies_.size(), bots_.size(), picks_.size(), nav_.nodeCount(), nav_.edgeCount(), nav_.components());
   return true;
 }
 
@@ -47,7 +52,7 @@ void Game::setAmbience(float phase, const std::string& weather) {
 
 void Game::setupObjects() {
   dummies_.clear();
-  for (size_t i = 1; i < map_.spawns.size() && dummies_.size() < (size_t)kMaxDummies; ++i) {
+  for (size_t i = 1; useDummies_ && i < map_.spawns.size() && dummies_.size() < (size_t)kMaxDummies; ++i) {
     Dummy d;
     d.pos = map_.spawns[i];
     d.yaw = std::atan2(-(-d.pos.x), -(-d.pos.z));  // mira al centro del mapa
@@ -114,7 +119,7 @@ void Game::setTip(const char* msg) { std::snprintf(tip_, sizeof tip_, "%s", msg)
 
 /* ---------- rayos ---------- */
 
-RayResult Game::castRay(const Vec3& o, const Vec3& d, float maxDist) const {
+RayResult Game::castRay(const Vec3& o, const Vec3& d, float maxDist, int exclude) const {
   RayResult r;
   float wd;
   Vec3 wn;
@@ -126,6 +131,15 @@ RayResult Game::castRay(const Vec3& o, const Vec3& d, float maxDist) const {
     Vec3 n;
     if (rayBox(o, d, m.headCenter(), Dummy::headHalf(), maxDist, t, n)) { r.kind = RayResult::Dummy; r.dist = t; r.normal = n; r.dummy = (int)i; r.head = true; maxDist = t; }
     if (rayBox(o, d, m.bodyCenter(), Dummy::bodyHalf(), maxDist, t, n)) { r.kind = RayResult::Dummy; r.dist = t; r.normal = n; r.dummy = (int)i; r.head = false; maxDist = t; }
+  }
+  // combatientes (jugador = 0, bots = 1..): cuerpo y cabeza
+  for (int a = 0; a < actorCount(); ++a) {
+    if (a == exclude || !actorAlive(a)) continue;
+    const Vec3 p = actorPos(a);
+    float t;
+    Vec3 n;
+    if (rayBox(o, d, {p.x, p.y + 1.5f, p.z}, {0.18f, 0.18f, 0.18f}, maxDist, t, n)) { r.kind = RayResult::Actor; r.dist = t; r.normal = n; r.actor = a; r.head = true; maxDist = t; }
+    if (rayBox(o, d, {p.x, p.y + 0.65f, p.z}, {0.36f, 0.65f, 0.36f}, maxDist, t, n)) { r.kind = RayResult::Actor; r.dist = t; r.normal = n; r.actor = a; r.head = false; maxDist = t; }
   }
   return r;
 }
@@ -139,7 +153,7 @@ bool Game::damageDummy(int i, float dmg, bool head) {
   fx_.damageNumber({m.pos.x, m.pos.y + 1.9f, m.pos.z}, dmg, head);
   if (m.hp <= 0) {
     m.hp = 0; m.dead = true; m.respawnT = kDummyRespawn;
-    ++kills_; killT_ = 0.45f;
+    ++pv_.kills; killT_ = 0.45f;
     return true;
   }
   return false;
@@ -159,14 +173,21 @@ void Game::fireShot() {
   const float width = beam ? 0.04f : (rail ? 0.07f : (d.pellets > 1 ? 0.016f : 0.025f)), life = rail ? 0.25f : (beam ? 0.05f : 0.07f);
   float acc[kMaxDummies] = {};
   bool headAcc[kMaxDummies] = {};
+  float accA[kMaxActors] = {};
+  bool headA[kMaxActors] = {};
+  lastShot_[kPlayerId] = time_;
   for (int p = 0; p < d.pellets; ++p) {
     const Vec3 dd = wpn_.jitter(dir, sp);
-    const RayResult h = castRay(o, dd, d.range);
+    const RayResult h = castRay(o, dd, d.range, kPlayerId);
     const float dist = h.kind == RayResult::None ? std::min(d.range, 120.0f) : h.dist;
     const Vec3 end = o + dd * dist;
     fx_.tracer(muzzle_, end, col, width, life);
     if (h.kind == RayResult::World) fx_.impact(end, h.normal, col, beam ? 2 : (p < 3 ? 5 : 2), !beam && p < 3);
-    else if (h.kind == RayResult::Dummy && h.dummy >= 0 && h.dummy < kMaxDummies) {
+    else if (h.kind == RayResult::Actor && h.actor >= 0 && h.actor < kMaxActors) {
+      accA[h.actor] += d.dmg * (h.head ? d.head : 1.0f);
+      headA[h.actor] |= h.head;
+      fx_.hitSpark(end, dd * -1.0f, {1.0f, 0.8f, 0.5f}, beam ? 1 : 4);
+    } else if (h.kind == RayResult::Dummy && h.dummy >= 0 && h.dummy < kMaxDummies) {
       acc[h.dummy] += d.dmg * (h.head ? d.head : 1.0f);
       headAcc[h.dummy] |= h.head;
       fx_.hitSpark(end, dd * -1.0f, {1.0f, 0.8f, 0.5f}, beam ? 1 : 4);
@@ -174,6 +195,12 @@ void Game::fireShot() {
   }
   for (int i = 0; i < kMaxDummies && i < (int)dummies_.size(); ++i)
     if (acc[i] > 0) damageDummy(i, acc[i], headAcc[i]);
+  for (int a = 1; a < kMaxActors && a < actorCount(); ++a)
+    if (accA[a] > 0) {
+      hitT_ = 0.13f; hitHead_ = headA[a];
+      fx_.damageNumber({actorPos(a).x, actorPos(a).y + 1.9f, actorPos(a).z}, accA[a], headA[a]);
+      damageActor(a, accA[a], kPlayerId, headA[a], player_.pos, d.name.c_str());
+    }
 }
 
 void Game::spawnProjectile(const Vec3& o, const Vec3& dir) {
@@ -203,6 +230,27 @@ void Game::explode(const Projectile& p, const Vec3& c) {
     }
     damageDummy(i, d.dmg * std::max(0.15f, 1.0f - dist / R), false);
   }
+  for (int a = 1; a < actorCount(); ++a) {
+    if (!actorAlive(a)) continue;
+    const Vec3 ap = actorPos(a), tp{ap.x, ap.y + 1.0f, ap.z};
+    const float dist = length(tp - c);
+    if (dist >= R) continue;
+    if (dist >= 0.9f) {
+      const Vec3 dir = (tp - c) * (1.0f / dist);
+      float wd;
+      Vec3 wn;
+      if (world_.raycast(c, dir, dist, wd, wn)) continue;
+    }
+    const float dmg = d.dmg * std::max(0.15f, 1.0f - dist / R);
+    hitT_ = 0.13f; hitHead_ = false;
+    fx_.damageNumber({ap.x, ap.y + 1.9f, ap.z}, dmg, false);
+    damageActor(a, dmg, kPlayerId, false, c, d.name.c_str());
+  }
+  {  // autodaño al jugador (el empuje de abajo es el salto con cohete)
+    const Vec3 tp{player_.pos.x, player_.pos.y + 1.0f, player_.pos.z};
+    const float dist = length(tp - c);
+    if (dist < R && !pv_.dead) damageActor(kPlayerId, d.dmg * std::max(0.15f, 1.0f - dist / R), kPlayerId, false, c, d.name.c_str());
+  }
   // empuje al jugador (salto con cohete)
   const Vec3 q{player_.pos.x, player_.pos.y + 1.0f, player_.pos.z};
   const float dq = length(q - c);
@@ -223,7 +271,7 @@ void Game::updateProjectiles(float dt) {
     p.life -= dt;
     if (L > 1e-6f) {
       const Vec3 dir = step * (1.0f / L);
-      const RayResult h = castRay(p.pos, dir, L + 0.15f);
+      const RayResult h = castRay(p.pos, dir, L + 0.15f, kPlayerId);
       if (h.kind != RayResult::None) { p.on = false; explode(p, p.pos + dir * h.dist); continue; }
     }
     p.pos += step;
@@ -234,6 +282,11 @@ void Game::updateProjectiles(float dt) {
 /* ---------- armas del suelo ---------- */
 
 void Game::spawnDrop(const WeaponSlot& s) {
+  const Vec3 f = forwardFromAngles(player_.yaw, 0);
+  spawnDropAt(s, {player_.pos.x + f.x * 2.2f, player_.pos.y, player_.pos.z + f.z * 2.2f});
+}
+
+void Game::spawnDropAt(const WeaponSlot& s, const Vec3& pos) {
   if (!s.def) return;
   PickSpot* slot = nullptr;
   for (size_t i = mapPickCount_; i < picks_.size(); ++i) if (!picks_[i].on) { slot = &picks_[i]; break; }
@@ -242,9 +295,8 @@ void Game::spawnDrop(const WeaponSlot& s) {
     picks_.emplace_back();  // sin reasignar: la capacidad se reservó en setupObjects
     slot = &picks_.back();
   }
-  const Vec3 f = forwardFromAngles(player_.yaw, 0);
   slot->def = s.def; slot->drop = true; slot->on = true; slot->used = false; slot->ttl = kDropTtl;
-  slot->pos = {player_.pos.x + f.x * 2.2f, player_.pos.y, player_.pos.z + f.z * 2.2f};
+  slot->pos = pos;
   slot->ammo = s.ammo; slot->reserve = s.reserve;
 }
 
@@ -295,25 +347,39 @@ void Game::updatePickups(float dt, InputState& in, bool pressPickup) {
 /* ---------- bucle ---------- */
 
 void Game::stepFixed(InputState& in, bool first) {
-  controllerStep(player_, params_, world_, kStep, in.moveY, in.moveX, in.jump);
-  if (player_.pos.y < params_.fallLimit) respawn(spawnIndex_ + 1);
+  const bool dead = pv_.dead;
+  controllerStep(player_, params_, world_, kStep, dead ? 0.0f : in.moveY, dead ? 0.0f : in.moveX, !dead && in.jump);
+  applyPads(player_);
+  if (map_.killY > -1e8f && player_.pos.y < map_.killY && !dead) damageActor(kPlayerId, 999.0f, kPlayerId, false, player_.pos, "lava");  // la lava mata
+  if (player_.pos.y < params_.fallLimit) { if (!dead) damageActor(kPlayerId, 999.0f, kPlayerId, false, player_.pos, "vacio"); else respawn(spawnIndex_ + 1); }
   WeaponInput wi;
-  wi.fire = in.fire; wi.firePressed = first && in.firePress; wi.ads = in.ads;
-  wi.reload = first && in.reloadPress; wi.swap = first && in.switchPress;
+  if (!dead) {
+    wi.fire = in.fire; wi.firePressed = first && in.firePress; wi.ads = in.ads;
+    wi.reload = first && in.reloadPress; wi.swap = first && in.switchPress;
+  }
   wpn_.step(kStep, wi, ev_);
   if (ev_.swapped && wpn_.cur().def) setTip(wpn_.cur().def->name.c_str());
   for (int i = 0; i < ev_.shots; ++i) fireShot();
-  updatePickups(kStep, in, first && in.pickupPress);
+  if (!dead) updatePickups(kStep, in, first && in.pickupPress);
+  else hasPrompt_ = false;
   updateProjectiles(kStep);
   for (auto& m : dummies_) {
     m.flash = std::max(0.0f, m.flash - kStep);
     if (m.dead && (m.respawnT -= kStep) <= 0) { m.dead = false; m.hp = m.maxHp; }
   }
+  // vida, escudo, bots y bajas
+  pv_.tick(time_, kStep);
+  stepBots(kStep);
+  if (dead) { deadT_ += kStep; if (time_ >= pv_.respawnAt) respawnActor(kPlayerId); }
+  hurtFlash_ = std::max(0.0f, hurtFlash_ - kStep);
+  for (auto& h : hitInd_) h.t = std::max(0.0f, h.t - kStep);
+  for (auto& f : feed_) f.t = std::max(0.0f, f.t - kStep);
   fx_.update(kStep);
   time_ += kStep;
   flashT_ = std::max(0.0f, flashT_ - kStep);
-  // ¿la mira apunta a un muñeco?
-  enemyAimed_ = castRay(eye(), aimDir(), 120.0f).kind == RayResult::Dummy;
+  // ¿la mira apunta a un enemigo?
+  const RayResult ar = castRay(eye(), aimDir(), 120.0f, kPlayerId);
+  enemyAimed_ = ar.kind == RayResult::Dummy || ar.kind == RayResult::Actor;
 }
 
 void Game::update(float dt, InputState& in) {
@@ -380,6 +446,12 @@ void Game::render(const InputState& in) {
     if (dot(dv, dv) > 90.0f * 90.0f || dot(dv, fwd) < -3.0f) continue;
     drawDummy(renderer_, m);
   }
+  for (const Bot& b : bots_) {
+    if (b.vit.dead) continue;
+    const Vec3 dv = b.ps.pos - cam.eye;
+    if (dot(dv, dv) > 110.0f * 110.0f || dot(dv, fwd) < -3.0f) continue;
+    drawBot(b);
+  }
   for (int i = 0; i < (int)picks_.size(); ++i) {
     const PickSpot& s = picks_[(size_t)i];
     if (!s.on) continue;
@@ -401,7 +473,7 @@ void Game::render(const InputState& in) {
   renderer_.flushWorld();
 
   // arma en pantalla
-  if (wpn_.cur().def) {
+  if (wpn_.cur().def && !pv_.dead) {
     ViewmodelParams vp;
     vp.def = wpn_.cur().def;
     vp.ads = wpn_.ads(); vp.swapT = wpn_.swapProgress(); vp.reloadP = wpn_.reloadProgress(); vp.kick = wpn_.kick();
@@ -418,11 +490,25 @@ void Game::render(const InputState& in) {
   hs.wpn = &wpn_;
   hs.spreadPx = wpn_.spread(std::sqrt(player_.vel.x * player_.vel.x + player_.vel.z * player_.vel.z), player_.grounded) * (H * 0.5f) / std::tan(fov_ * 0.5f);
   hs.enemyAimed = enemyAimed_;
-  hs.hitT = hitT_; hs.killT = killT_; hs.hitHead = hitHead_; hs.kills = kills_; hs.fps = fps_;
+  hs.hitT = hitT_; hs.killT = killT_; hs.hitHead = hitHead_; hs.kills = pv_.kills; hs.fps = fps_;
   hs.prompt = hasPrompt_ ? prompt_ : nullptr;
   hs.tip = tip_; hs.tipT = tipT_;
   hs.touch = in.touch.enabled;
   hs.nv = amb_.nightVision();
+  hs.hp = pv_.hp; hs.sh = pv_.sh; hs.dead = pv_.dead; hs.respawnIn = std::max(0.0f, pv_.respawnAt - time_);
+  hs.hurt = hurtFlash_ / 0.16f;
+  for (int i = 0; i < 4; ++i) {
+    const HitInd& h = hitInd_[i];
+    if (h.t <= 0) continue;
+    const Vec3 d{h.from.x - player_.pos.x, 0, h.from.z - player_.pos.z};
+    const float sy = std::sin(player_.yaw), cy = std::cos(player_.yaw);
+    const float fwdc = -sy * d.x - cy * d.z, rgt = cy * d.x - sy * d.z;
+    hs.ind[i].ang = std::atan2(rgt, fwdc); hs.ind[i].a = h.t / 1.6f * 1.4f;
+  }
+  for (int i = 0; i < 4; ++i) { hs.feed[i] = feed_[i].text; hs.feedA[i] = feed_[i].t > 0 ? feed_[i].t : 0; }
+  hs.nScores = std::min(8, actorCount());
+  for (int i = 0; i < hs.nScores; ++i) { hs.scoreName[i] = actorName(i); hs.scoreKills[i] = i == 0 ? pv_.kills : bots_[(size_t)(i - 1)].vit.kills; hs.scoreMe[i] = i == 0; }
+  if (bots_.empty()) hs.nScores = 0;
   drawHud(renderer_, hs, in);
   // etiquetas 3D proyectadas: nombres de las armas cercanas, vida de muñecos y números de daño
   const float k = std::max(1.0f, H / 720.0f);
@@ -446,6 +532,19 @@ void Game::render(const InputState& in) {
     const float w = 46.0f * k;
     renderer_.hudRect(sx - w * 0.5f - 1, sy - 1, w + 2, 6 * k + 2, 0, 0, 0, 0.6f);
     renderer_.hudRect(sx - w * 0.5f, sy, w * (m.hp / m.maxHp), 6 * k, 0.9f, 0.25f, 0.2f, 0.95f);
+  }
+  for (const Bot& b : bots_) {  // nombre y barra de vida de los bots a la vista
+    if (b.vit.dead) continue;
+    const Vec3 top{b.ps.pos.x, b.ps.pos.y + 1.95f, b.ps.pos.z};
+    const float d = length(top - cam.eye);
+    if (d > 45.0f || d < 1.0f || !los(cam.eye, top)) continue;
+    float sx, sy;
+    if (!renderer_.project(top, sx, sy)) continue;
+    const float a = clampf((45.0f - d) / 15.0f, 0, 1);
+    hudTextCentered(renderer_, sx, sy - 18 * k, 1.8f * k, b.name, b.color.x, b.color.y, b.color.z, a);
+    const float w = 46.0f * k, f = (b.vit.hp + b.vit.sh) / (kHealthMax + kShieldMax);
+    renderer_.hudRect(sx - w * 0.5f - 1, sy - 1, w + 2, 6 * k + 2, 0, 0, 0, 0.6f * a);
+    renderer_.hudRect(sx - w * 0.5f, sy, w * f, 6 * k, 0.9f, 0.25f, 0.2f, 0.95f * a);
   }
   for (int i = 0; i < Fx::kNums; ++i) {
     const Fx::DmgNum& n = fx_.nums()[i];

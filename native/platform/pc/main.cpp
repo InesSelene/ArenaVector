@@ -25,7 +25,7 @@ using namespace av;
 static void usage() {
   std::fprintf(stderr,
                "Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH]\n"
-               "             [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I] [--time 0..1] [--weather rain|snow|ash|fog|clear]]\n");
+               "             [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I] [--bots N] [--dummies] [--time 0..1] [--weather rain|snow|ash|fog|clear]]\n");
 }
 
 int main(int argc, char** argv) {
@@ -34,6 +34,8 @@ int main(int argc, char** argv) {
   int frames = 30, W = 1280, H = 720, fireFrames = 0, fireFrom = 0, reloadFrame = -1, spawnArg = -1;
   bool adsArg = false;
   float timeArg = -1;
+  int botsArg = -1;
+  bool dummiesArg = false;
   std::string weatherArg;
   float yawArg = 0, pitchArg = 0;
   bool haveYaw = false, havePitch = false;
@@ -54,6 +56,8 @@ int main(int argc, char** argv) {
     else if (a == "--ads") adsArg = true;
     else if (a == "--reload") reloadFrame = std::atoi(next());
     else if (a == "--spawn") spawnArg = std::atoi(next());
+    else if (a == "--bots") botsArg = std::atoi(next());                 // número de bots (por defecto 5)
+    else if (a == "--dummies") dummiesArg = true;                        // muñecos inmóviles en lugar de bots (pruebas)
     else if (a == "--time") timeArg = (float)std::atof(next());       // fase del día 0..1 (0 mediodía, 0.5 medianoche)
     else if (a == "--weather") weatherArg = next();                    // rain|snow|ash|fog|clear
     else if (a == "--touch") touchArg = true;  // dibuja los controles táctiles (vista previa de Android)
@@ -67,6 +71,8 @@ int main(int argc, char** argv) {
   Game game;
   std::string err;
   game.setAmbience(timeArg, weatherArg);
+  if (botsArg >= 0) game.setBots(botsArg);
+  game.setDummies(dummiesArg);
   if (!game.loadData(mapId, err)) { std::fprintf(stderr, "Error al cargar datos: %s\n", err.c_str()); return 1; }
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0) { std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
