@@ -32,6 +32,23 @@ export class Fx {
     this.list.push({ m: t, life, fade: life > 0.1 ? life : 0, pool: true });
     if (kind) this.impact(b, normal, kind);
   }
+  /** Trazadora de bala: un trazo corto y fino que VIAJA desde la boca hasta el impacto (no una barra fija que, de cerca, parece salir de otro sitio). */
+  streak(a, b, hex, thick = 0.012, kind = 'wall', normal = null, len = 5, speed = 320) {
+    const L = V3.Distance(a, b); if (L < 0.1) return;
+    const t = this._box();
+    t.material = mat('tr' + hex, '#000000', { em: hex, noLight: 1 });
+    t.scaling.set(thick, thick, 0.05); t.position.copyFrom(a); t.lookAt(b); t.visibility = 1;
+    this.list.push({ m: t, life: 1e9, pool: true, streak: true, a: a.clone(), b: b.clone(), dir: b.subtract(a).normalize(), L, s: 0, sp: speed, len: Math.min(len, L), kind, normal, hit: false, tmp: new V3() });
+  }
+  /** Fogonazo breve (billboard) en p, para soldados ajenos: barato, de un pool pequeño. */
+  muzzleFlash(p, hex, size = 0.35) {
+    if (!this.mfPool) { this.mfPool = []; this.mfT = null; }
+    let m = this.mfPool.find((q) => !q.isEnabled());
+    if (!m) { if (this.mfPool.length >= 6) return; m = MB.CreatePlane('mf', { size: 1 }, this.scene); m.billboardMode = B.Mesh.BILLBOARDMODE_ALL; m.isPickable = false; this.mfPool.push(m); }
+    if (!this.mfMat) { const t = new B.DynamicTexture('mfT', { width: 64, height: 64 }, this.scene, true), g = t.getContext(), r = g.createRadialGradient(32, 32, 1, 32, 32, 31); r.addColorStop(0, '#fff'); r.addColorStop(0.3, '#ffd9a0'); r.addColorStop(1, '#000'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); t.update(); this.mfMat = new B.StandardMaterial('mfM', this.scene); this.mfMat.emissiveTexture = t; this.mfMat.disableLighting = true; this.mfMat.diffuseColor = B.Color3.Black(); this.mfMat.specularColor = B.Color3.Black(); this.mfMat.alphaMode = B.Engine.ALPHA_ADD; this.mfMat.disableDepthWrite = true; this.mfMat.backFaceCulling = false; this.mfMat.fogEnabled = false; }
+    m.material = this.mfMat; m.position.copyFrom(p); m.scaling.setAll(size * (0.8 + Math.random() * 0.5)); m.setEnabled(true);
+    this.list.push({ m, life: 0.05, mf: true });
+  }
   spark(p, hex, d = 0.15, life = 0.12) { this.impact(p, null, 'wall'); }
   /** Explosión: destello, bola de fuego, onda expansiva en anillo, chispas, humo y luz breve. */
   boom(p, radius = 4.5) {
@@ -163,7 +180,17 @@ export class Fx {
 
   update(dt) {
     for (let i = this.list.length - 1; i >= 0; i--) {
-      const f = this.list[i]; f.life -= dt;
+      const f = this.list[i];
+      if (f.streak) {
+        f.s += f.sp * dt;
+        if (!f.hit && f.s >= f.L) { f.hit = true; if (f.kind) this.impact(f.b, f.normal, f.kind); }
+        const head = Math.min(f.s, f.L), tail = Math.max(0, f.s - f.len);
+        if (tail >= f.L) { f.m.setEnabled(false); this.pool.push(f.m); this.list.splice(i, 1); continue; }
+        f.tmp.copyFrom(f.dir).scaleInPlace((head + tail) / 2); f.m.position.copyFrom(f.a).addInPlace(f.tmp); f.m.scaling.z = Math.max(0.05, head - tail);
+        continue;
+      }
+      f.life -= dt;
+      if (f.mf) { if (f.life <= 0) { f.m.setEnabled(false); this.list.splice(i, 1); } continue; }
       if (f.fade) f.m.visibility = Math.max(0, f.life / f.fade);
       if (f.kind) {
         const t = 1 - f.life / f.max, e = 1 - (1 - t) * (1 - t);

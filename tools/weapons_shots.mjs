@@ -34,9 +34,10 @@ try {
   const setW = (k, a = 6) => ev((k, a) => { const g = __av.game; g.inv.slots[g.inv.cur] = { k, a, r: 20, h: 0 }; g.vm.setWeapon(k, g.P[g.myId].lo, true, g.cfgFor ? g.cfgFor(k) : undefined); g.reloadT = 0; }, k, a);
   if (only === 'muzzle') {
     for (const k of wk) for (const mode of ['hip', 'ads']) {
+      if (process.env.CFG) await ev((k, c) => { localStorage.setItem('av3-armory', JSON.stringify({ [k]: JSON.parse(c) })); __av.game.WA = {}; }, k, process.env.CFG);
       await setW(k, 30); await sleep(300);
       if (mode === 'ads') { await p.mouse.down({ button: 'right' }); await sleep(900); }
-      await ev(() => { const g = __av.game; g.fireT = 0; g.fx.update = () => {}; g.vm.flashT = 1e9; g.vm.kick(); g.vm.flashT = 1e9; g.shoot(false); });
+      await ev(() => { const g = __av.game; g.fireT = 0; const up = g.fx.update.bind(g.fx); g.vm.flashT = 1e9; g.vm.kick(); g.vm.flashT = 1e9; g.shoot(false); up(0.012); g.fx.update = () => {}; });
       await sleep(250); await shot(`muzzle_${k}_${mode}`);
       await ev(() => { const g = __av.game; delete g.fx.update; g.vm.flashT = 0; g.vm.flash.isVisible = false; });
       if (mode === 'ads') { await p.mouse.up({ button: 'right' }); await sleep(300); }

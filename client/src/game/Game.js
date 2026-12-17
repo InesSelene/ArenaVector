@@ -386,7 +386,8 @@ export class Game {
         const r = imp.find((q) => q.end === ends[i]), hitSomething = r && r.normal;
         const kind = r && r.normal ? kindOf(r.mat) : null;
         const rail = s.k === 'rail';
-        this.fx.tracer(mz, ends[i], W.col, W.type === 'beam' ? 0.04 : rail ? 0.07 : s.k === 'shotgun' ? 0.016 : 0.025, W.type === 'beam' && Math.random() < 0.6 ? null : kind, r ? r.normal : null, rail ? 0.25 : 0.07);
+        if (W.type === 'beam' || rail) this.fx.tracer(mz, ends[i], W.col, W.type === 'beam' ? 0.04 : 0.07, W.type === 'beam' && Math.random() < 0.6 ? null : kind, r ? r.normal : null, rail ? 0.25 : 0.07);
+        else this.fx.streak(mz, ends[i], W.col, s.k === 'shotgun' ? 0.01 : 0.013, kind, r ? r.normal : null, s.k === 'shotgun' ? 3 : 5);
         if (hitSomething && (i === 0 || n > 1 && i < 3) && W.type !== 'beam') this.fx.decal(ends[i], r.normal);
       }
       this.audio.play(W.type === 'beam' ? 'beam' : 'shot', 1, W.snd);
@@ -406,6 +407,17 @@ export class Game {
       for (const [v, h] of hl) this.damage(v, h.d, this.myId, h.h, wn, [this.me.c.position.x, this.me.c.position.z], wk);
       if (!melee) this.net.broadcast({ t: 'fx', id: this.myId, w: s.k, o: arr(mz), e: ends.map(arr), sp: W.supp ? 1 : 0 });
     } else this.net.send({ t: 'shot', sp: !melee && W.supp ? 1 : 0, w: melee ? 'melee' : s.k, o: melee ? null : arr(mz), e: ends.map(arr), hits: hl.map(([v, h]) => [v, Math.round(h.d), h.h]) });
+  }
+  /** Boca del arma del soldado de otro jugador/bot (para que sus trazadoras y fogonazos salgan del arma y no del ojo); fb = origen recibido. */
+  muzzleOf(id, fb) {
+    const e = this.ENT && this.ENT[id], w = e && e.s && e.s.weapon;
+    if (!w || !w.muzzle || !w.isEnabled()) return fb;
+    w.computeWorldMatrix(true); return w.muzzle.getAbsolutePosition().clone();
+  }
+  /** Trazadoras + fogonazo de un disparo ajeno. */
+  remoteShot(id, W, o, ends, supp) {
+    const mz = this.muzzleOf(id, o); if (!supp && !this.fx.lowQ) this.fx.muzzleFlash(mz, W.col, W.type === 'beam' ? 0.2 : W.dmg > 40 ? 0.55 : 0.35);
+    for (const x of ends) { if (W.type === 'beam' || W === WEAPONS.rail) this.fx.tracer(mz, x, W.col); else this.fx.streak(mz, x, W.col, 0.014, 'wall', null, 5); }
   }
   /** Casquillo expulsado por el lado derecho del arma. */
   casingOut(W, key) {
@@ -839,7 +851,7 @@ export class Game {
       d.id = id; this.applyState(d); this.net.broadcast(d, id);
       p.w = WEAPONS[d.w] ? d.w : p.w; p.am = d.am | 0; p.rs = d.rs | 0;
     } else if (d.t === 'shot') {
-      const W = WEAPONS[d.w]; if (W && d.o) { const e = (d.e || []).slice(0, 8); for (const x of e) this.fx.tracer(new V3(...d.o), new V3(...x), W.col); this.net.broadcast({ t: 'fx', id, w: d.w, o: d.o, e, sp: d.sp ? 1 : 0 }, id); this.audio.play('shot', this.volAt(this.posOf(id)), d.sp ? SUPP : W.snd); this.lastFire[id] = now(); this.loud[id] = [this.bots.t, d.sp ? 0.3 : 1]; }
+      const W = WEAPONS[d.w]; if (W && d.o) { const e = (d.e || []).slice(0, 8); this.remoteShot(id, W, new V3(...d.o), e.map((x) => new V3(...x)), d.sp); this.net.broadcast({ t: 'fx', id, w: d.w, o: d.o, e, sp: d.sp ? 1 : 0 }, id); this.audio.play('shot', this.volAt(this.posOf(id)), d.sp ? SUPP : W.snd); this.lastFire[id] = now(); this.loud[id] = [this.bots.t, d.sp ? 0.3 : 1]; }
       if (p.dead) return;
       const max = d.w === 'melee' ? MELEE : W ? W.dmg * W.head * W.pellets * 1.2 : 0, from = this.posOf(id);
       for (const [v, dm, h] of (d.hits || []).slice(0, 8)) if (this.P[v]) this.damage(v, Math.min(+dm || 0, max), id, !!h, d.w === 'melee' ? 'golpe' : W.name, from ? [from.x, from.z] : null, d.w === 'melee' ? '' : d.w);
@@ -882,7 +894,7 @@ export class Game {
     else if (t === 'join') { this.addPlayer(d.id, d.name, d.lo); this.hud.feed(`${esc(d.name)} entró`); }
     else if (t === 'leave') { const n = this.P[d.id] && this.P[d.id].name; this.removePlayer(d.id); this.hud.feed(`${esc(n || 'Alguien')} salió`); }
     else if (t === 'st') this.applyState(d);
-    else if (t === 'fx') { const W = WEAPONS[d.w] || WEAPONS.rifle; for (const e of d.e) this.fx.tracer(new V3(...d.o), new V3(...e), W.col); this.audio.play(W.type === 'beam' ? 'beam' : 'shot', this.volAt(this.posOf(d.id)), d.sp ? SUPP : W.snd); this.lastFire[d.id] = now(); }
+    else if (t === 'fx') { const W = WEAPONS[d.w] || WEAPONS.rifle; this.remoteShot(d.id, W, new V3(...d.o), d.e.map((x) => new V3(...x)), d.sp); this.audio.play(W.type === 'beam' ? 'beam' : 'shot', this.volAt(this.posOf(d.id)), d.sp ? SUPP : W.snd); this.lastFire[d.id] = now(); }
     else if (t === 'ps') {
       this.timeLeft = d.rt;
       for (const [id, hp, sh, dead, k, de] of d.l) { const p = this.P[id]; if (!p) continue; Object.assign(p, { hp, sh, dead: !!dead, k, d: de }); }
