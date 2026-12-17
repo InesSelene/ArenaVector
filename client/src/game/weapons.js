@@ -35,8 +35,8 @@ const RT = {};
 function reticleMat(scene, style, color) {
   const key = 'ret' + style + color;
   if (RT[key] && !RT[key].getScene().isDisposed) return RT[key];
-  const t = new B.DynamicTexture(key, { width: 128, height: 128 }, scene, true), g = t.getContext();
-  g.clearRect(0, 0, 128, 128); g.strokeStyle = color; g.fillStyle = color; g.lineCap = 'round'; g.shadowColor = color; g.shadowBlur = 8;
+  const t = new B.DynamicTexture(key, { width: 256, height: 256 }, scene, true), g = t.getContext();
+  g.clearRect(0, 0, 256, 256); g.scale(2, 2); g.strokeStyle = color; g.fillStyle = color; g.lineCap = 'round'; g.shadowColor = color; g.shadowBlur = 3;
   if (style === 'red') { g.lineWidth = 2; g.beginPath(); g.arc(64, 64, 7, 0, 7); g.fill(); }
   else if (style === 'holo') { g.lineWidth = 4; g.beginPath(); g.arc(64, 64, 38, 0, 7); g.stroke(); g.beginPath(); g.arc(64, 64, 4.5, 0, 7); g.fill(); for (const a of [0, 1.5708, 3.1416, 4.7124]) { g.beginPath(); g.moveTo(64 + Math.cos(a) * 38, 64 + Math.sin(a) * 38); g.lineTo(64 + Math.cos(a) * 50, 64 + Math.sin(a) * 50); g.stroke(); } }
   else { g.lineWidth = 3; g.beginPath(); g.arc(64, 64, 3.5, 0, 7); g.fill(); g.beginPath(); g.moveTo(64, 74); g.lineTo(54, 98); g.moveTo(64, 74); g.lineTo(74, 98); g.stroke(); }
@@ -52,14 +52,14 @@ function glassMat(scene, kind, rgb) {
   const key = 'glass' + kind;
   if (GL[key] && !GL[key].getScene().isDisposed) return GL[key];
   const t = new B.DynamicTexture(key, { width: 64, height: 64 }, scene, true), g = t.getContext(), c = rgb.join(',');
-  g.clearRect(0, 0, 64, 64);
-  const rd = g.createRadialGradient(32, 32, 8, 32, 32, 46); rd.addColorStop(0, `rgba(${c},0.07)`); rd.addColorStop(1, `rgba(${c},0.34)`);
+  g.clearRect(0, 0, 64, 64); if (kind === 'ocular') g.globalAlpha = 0.1; // lente del ocular: casi transparente para ver nítido al apuntar
+  const rd = g.createRadialGradient(32, 32, 8, 32, 32, 46); rd.addColorStop(0, `rgba(${c},0.12)`); rd.addColorStop(0.7, `rgba(${c},0.38)`); rd.addColorStop(1, `rgba(${c},0.62)`);
   g.fillStyle = rd; g.fillRect(0, 0, 64, 64);
-  const st = g.createLinearGradient(0, 64, 64, 0); st.addColorStop(0.18, 'rgba(255,255,255,0)'); st.addColorStop(0.3, 'rgba(255,255,255,0.2)'); st.addColorStop(0.4, 'rgba(255,255,255,0)'); st.addColorStop(0.55, 'rgba(255,255,255,0.08)'); st.addColorStop(0.62, 'rgba(255,255,255,0)');
+  const st = g.createLinearGradient(0, 64, 64, 0); st.addColorStop(0.12, 'rgba(255,255,255,0)'); st.addColorStop(0.28, `rgba(${c},0.75)`); st.addColorStop(0.34, 'rgba(255,255,255,0.55)'); st.addColorStop(0.42, 'rgba(255,255,255,0)'); st.addColorStop(0.55, `rgba(${c},0.3)`); st.addColorStop(0.63, 'rgba(255,255,255,0)');
   g.fillStyle = st; g.fillRect(0, 0, 64, 64);
   t.hasAlpha = true; t.update();
   const m = new B.StandardMaterial(key, scene);
-  m.diffuseTexture = t; m.useAlphaFromDiffuseTexture = true; m.emissiveColor = new B.Color3(0.55, 0.55, 0.6); m.disableLighting = true; m.specularColor = B.Color3.Black(); m.backFaceCulling = false;
+  m.diffuseTexture = t; m.useAlphaFromDiffuseTexture = true; m.emissiveColor = new B.Color3(0.8, 0.8, 0.85); m.disableLighting = true; m.specularColor = B.Color3.Black(); m.backFaceCulling = false;
   m.emissiveFresnelParameters = new B.FresnelParameters({ bias: 0.55, power: 2, leftColor: B.Color3.White(), rightColor: new B.Color3(0.4, 0.5, 0.6) });
   return (GL[key] = m);
 }
@@ -86,6 +86,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     const sp = weaponScratch(scene); st.specularTexture = sp; lt.specularTexture = sp; an.specularTexture = sp;
   }
   const gm = mat('gEm' + key, '#000000', { em: WEAPONS[key].col, noLight: true });
+  const mr = mat('wRingM', '#a8946a', { spec: 0.95, pow: 90 }); // anillos / capuchas metálicas (segundo tono de las ópticas)
   let cur = g;
   const A = (m, mt, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { m.parent = cur; m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.material = mt; m.isPickable = false; return m; };
   const PX = (poly, x0, x1, c, mt) => (x0 < x1 ? A(K.px(poly, x0, x1, c), mt) : A(K.px(poly, x1, x0, c), mt));
@@ -118,10 +119,12 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     for (const z of [-0.3, 0.3]) for (const s of [-1, 1]) {
       A(Bx(0.009, 0.026, len * 0.26, 0.002), st, s * (rw / 2 + 0.0045), ry - 0.007, zc + z * len); Sx(s, s * (rw / 2 + 0.0092), ry - 0.006, zc + z * len, 0.004);
     }
-    if (lever) { Cx(0.007, 0.012, lt, rw / 2 + 0.014, ry - 0.006, zc); A(Bx(0.005, 0.005, 0.024, 0.001), lt, rw / 2 + 0.022, ry - 0.006, zc); }
+    if (lever) { // palanca de liberación rápida: leva, brazo inclinado y bola de agarre
+      Cx(0.0085, 0.014, lt, rw / 2 + 0.0145, ry - 0.006, zc); A(Bx(0.006, 0.006, 0.034, 0.0015), lt, rw / 2 + 0.026, ry - 0.011, zc - 0.014, -0.55, 0, 0);
+      A(K.screw(0.0062, '+x'), mr, rw / 2 + 0.0295, ry - 0.0185, zc - 0.029); }
   };
   /* --- cristal con tinte + retícula; solo en primera persona (o armero con glass) --- */
-  const GLASS_TINT = { holo: [120, 190, 255], red: [255, 200, 120], lens: [150, 205, 255] };
+  const GLASS_TINT = { holo: [120, 190, 255], red: [255, 200, 120], lens: [150, 205, 255], ocular: [170, 210, 255], acog: [255, 150, 60], scope: [150, 90, 255] };
   const Glass = (w, hh, x, y, z, kind = 'holo', round = false) => {
     if (!forView && !glassOpt) return;
     const m = round ? MB.CreateDisc('keep', { radius: w / 2, tessellation: 28 }, scene) : MB.CreatePlane('keep', { width: w, height: hh }, scene);
@@ -129,6 +132,15 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
   };
   const Ret = (style, size, x, y, z, col) => { if (!forView) return; const m = MB.CreatePlane('keep', { size }, scene); A(m, reticleMat(scene, style, col || ret || '#ff4b4b'), x, y, z); m.renderingGroupId = 1; };
   const Plug = (r, y, z) => { if (!forView) return; const m = MB.CreateDisc('keep', { radius: r, tessellation: 28 }, scene); A(m, plugMat(scene), 0, y, z); m.renderingGroupId = 1; m.alphaIndex = 0; };
+  /* tapa abatible de lente: disco con bisagra, abierto hacia arriba; dir +1 = abre hacia delante, -1 hacia atrás */
+  const FlipCap = (r, y, z, dir) => {
+    const hinge = new B.TransformNode('cap', scene); hinge.parent = cur; hinge.position.set(0, y + r, z); hinge.rotation.x = -1.75 * dir;
+    const was = cur; cur = hinge;
+    A(Lh([[0, 0], [r + 0.006, 0], [r + 0.006, 0.008], [r + 0.002, 0.011], [0, 0.011]], 24), st, 0, -r, 0);
+    A(Lh([[r - 0.004, 0.0105], [r + 0.0065, 0.0105], [r + 0.0065, 0.0125], [r - 0.004, 0.0125]], 24), mr, 0, -r, 0);
+    Cx(0.0055, 0.03, mr, 0, 0.002, 0); for (const sx of [-0.02, 0.02]) A(Bx(0.008, 0.008, 0.012, 0.002), st, sx, 0.0, 0);
+    cur = was; hinge.getChildMeshes().forEach((m) => { m.isPickable = false; });
+  };
   /* torreta de ajuste con tapa estriada */
   const Turret = (x, y, z, rz, dm = 0.024, hh = 0.03) => {
     const dx = -Math.sin(rz), dy = Math.cos(rz), at = (k) => [x + dx * k, y + dy * k, z];
@@ -155,6 +167,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     PZ(oc(2 * hw + 0.004, 0.012, 0.005, top + 0.01), zc - L / 2 - 0.002, zc + L / 2 + 0.006, 0.004, an);   // capucha
     for (let i = 0; i < 5; i++) D(0.008, 0.024, '+y', 0, top + 0.0182, zc - 0.04 + i * 0.016, dk);
     A(Bx(0.03, 0.004, 0.012, 0.001), tc, 0, top + 0.0185, zc + L / 2 + 0.006);
+    A(Bx(2 * hw + 0.008, 0.004, 0.006, 0.001), mr, 0, top + 0.0135, zc - L / 2 - 0.004); both((s) => D(0.004, 0.012, s > 0 ? '+x' : '-x', s * (hw + 0.0013), sl + 0.012, zc + 0.002, gm));
     A(Bx(2 * hw - 0.016, 0.008, 0.012, 0.003), st, 0, y0 + 0.004, zc + L / 2 - 0.004);                  // peana delantera
     A(Bx(0.024, 0.008, 0.03, 0.003), st, 0, y0 + 0.006, zc - 0.03); D(0.012, 0.008, '+z', 0, y0 + 0.007, zc - 0.0145, gm); // emisor
     Glass(2 * hw - 0.022, wH, 0, sl, zc + 0.038, 'holo'); Ret('holo', 0.044, 0, sl, zc + 0.036, ret || '#ff4b4b');
@@ -167,7 +180,8 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     PX(off([[-0.045, -0.018], [-0.045, 0.012], [-0.02, 0.026], [0.045, 0.026], [0.045, -0.018]], zc - 0.002, ry + 0.021), -0.026, 0.026, 0.005, an); // cuña inferior
     both((s) => { PX(off([[-0.017, -0.02], [-0.017, 0.022], [0.017, 0.022], [0.017, -0.02]], zr - 0.004, ry + 0.045), ...xr(s, 0.022, 0.034), 0.003, an); PX(off([[-0.02, -0.003], [0.02, -0.003], [0.02, 0.003], [-0.02, 0.003]], zc - 0.005, ry + 0.03), ...xr(s, 0.0345, 0.0357), 0, gm); Sx(s, s * 0.0343, ry + 0.056, zr - 0.012, 0.0035); });
     A(Ring(0.0235, 0.0345, 0.016, 24), an, 0, cy, zr);
-    A(Ring(0.0235, 0.0262, 0.0185, 24), lt, 0, cy, zr);                                                 // canto brillante
+    A(Ring(0.0235, 0.0262, 0.0185, 24), mr, 0, cy, zr);                                                 // canto metálico
+    both((s) => D(0.0035, 0.01, s > 0 ? '+x' : '-x', s * 0.0358, cy, zr + 0.003, gm));
     PZ(oc(0.05, 0.012, 0.004, cy + 0.036), zr - 0.05, zr + 0.012, 0.003, an);                           // visera superior
     A(Bx(0.02, 0.003, 0.03, 0.001), tc, 0, cy + 0.0425, zr - 0.02);
     A(Bx(0.034, 0.02, 0.016, 0.004), an, 0, ry + 0.045, zc - 0.036);                                    // cola trasera
@@ -186,7 +200,10 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     A(Lh([[0.0386, -0.1], [0.0386, -0.095], [0.0386, -0.088]], 28), lt, 0, cy, zc);
     Turret(0, cy + R + 0.012, zc - 0.03, 0); Turret(R + 0.012, cy, zc - 0.03, -Math.PI / 2);
     A(Bx(0.026, 0.012, 0.13, 0.004), an, 0, cy + R + 0.004, zc + 0.07); A(K.tube([[0, cy + R + 0.0135, zc + 0.01], [0, cy + R + 0.0135, zc + 0.13]], 0.0032, 5), gm); // asa con fibra óptica
-    Plug(0.0287, cy, rim + 0.004); Glass(0.057, 0, 0, cy, rim + 0.0025, 'lens', true); Glass(0.09, 0, 0, cy, zc + 0.18, 'lens', true);
+    A(Lh([[0.0545, 0.147], [0.0575, 0.147], [0.0575, 0.153], [0.0545, 0.153]], 28), mr, 0, cy, zc); A(Lh([[0.0437, -0.14], [0.0453, -0.14], [0.0453, -0.133], [0.0437, -0.133]], 28), mr, 0, cy, zc); // anillos metálicos
+    for (let i = 0; i < 5; i++) D(0.0025, 0.007, '+y', 0, cy + R + 0.0345, zc + 0.012 + i * 0.012, gm); D(0.012, 0.0022, '+y', 0, cy + R + 0.0345, zc + 0.085, gm);               // grabados luminosos en el asa
+    if (!forView) { FlipCap(0.057, cy, zc + 0.186, 1); FlipCap(0.03, cy, rim - 0.004, -1); }
+    Plug(0.0287, cy, rim + 0.004); Glass(0.057, 0, 0, cy, rim + 0.0025, 'ocular', true); Glass(0.09, 0, 0, cy, zc + 0.18, 'acog', true);
     return { type: 'lens', zoom: 2, eye: [cy, rim - 0.15], ring: { r: 0.0285, d: 0.15 }, kind: 'acog' };
   };
   // Telescopio 4x: tubo largo, ocular ancho, campana con parasol, tres anillos, torretas estriadas y dial de paralaje
@@ -201,7 +218,12 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     for (const z of [-0.082, 0.04, 0.1]) A(Lh([[0.0368, z], [0.0368, z + 0.002]], 30), lt, 0, cy, zc);
     Turret(0, cy + R + 0.014, zc - 0.02, 0, 0.028, 0.034); Turret(R + 0.014, cy, zc - 0.02, -Math.PI / 2, 0.028, 0.034);
     Cx(0.022, 0.02, an, -R - 0.012, cy, zc + 0.02, 16); Cx(0.025, 0.006, lt, -R - 0.025, cy, zc + 0.02, 16); // dial de paralaje
-    Plug(0.0325, cy, rim + 0.004); Glass(0.064, 0, 0, cy, rim + 0.0025, 'lens', true); Glass(0.1, 0, 0, cy, zc + 0.3, 'lens', true);
+    A(Lh([[0.0585, 0.285], [0.0605, 0.285], [0.0605, 0.294], [0.0585, 0.294]], 30), mr, 0, cy, zc); A(Lh([[0.0448, -0.232], [0.0465, -0.232], [0.0465, -0.222], [0.0448, -0.222]], 30), mr, 0, cy, zc);
+    for (const z of [-0.082, 0.04, 0.1]) A(Lh([[0.0368, z - 0.003], [0.0378, z - 0.003], [0.0378, z - 0.0012], [0.0368, z - 0.0012]], 30), mr, 0, cy, zc);
+    for (let i = 0; i < 7; i++) D(0.0022, i % 2 ? 0.006 : 0.01, '+y', 0, cy + R + 0.0415, zc - 0.015 + (i - 3) * 0.006, gm);                                                           // marcas de torreta luminosas
+    for (let i = 0; i < 5; i++) D(0.0022, 0.009, '+x', R + 0.0415, cy, zc - 0.02 + (i - 2) * 0.006, gm);
+    if (!forView) { FlipCap(0.0605, cy, zc + 0.3, 1); FlipCap(0.038, cy, rim - 0.004, -1); }
+    Plug(0.0325, cy, rim + 0.004); Glass(0.064, 0, 0, cy, rim + 0.0025, 'ocular', true); Glass(0.1, 0, 0, cy, zc + 0.3, 'scope', true);
     return { type: 'scope', zoom: 4, eye: [cy, rim - 0.4], ring: { r: 0.0315, d: 0.4 }, kind: 'scope' };
   };
   // Alza de hierro: bloque trasero con muesca en U y punto delantero protegido por alas, ambos sobre una base. La línea de mira pasa por la punta del punto.

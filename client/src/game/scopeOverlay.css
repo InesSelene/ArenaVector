@@ -1,6 +1,9 @@
-/* Ocular de ACOG / telescopio: dentro del aro, viñeta suave; fuera, oscurecido progresivo hacia los bordes. */
+/* Ocular de ACOG / telescopio. El círculo (--r) es el aro interior de la óptica 3D.
+   Telescopio: viñeta suave dentro del cristal, aro negro limpio y nítido, y fuera todo negro.
+   ACOG: aro negro fino y el entorno oscurecido de forma progresiva (se sigue viendo el mundo). */
 #scopeOverlay{position:absolute;inset:0;pointer-events:none;
-  background:radial-gradient(circle at 50% 50%,rgba(0,0,0,0) 0,rgba(0,0,0,0) calc(var(--r) * .55),rgba(4,8,14,.28) calc(var(--r) * .86),rgba(2,4,8,.62) var(--r),rgba(2,4,8,.7) calc(var(--r) * 1.04),rgba(2,4,8,.5) calc(var(--r) * 1.4),rgba(2,4,8,.78) calc(var(--r) * 2.4))}
-#scopeOverlay svg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);clip-path:circle(50% at 50% 50%)}
+  background:radial-gradient(circle at 50% 50%,rgba(0,0,0,0) 0,rgba(0,0,0,0) calc(var(--r) * .6),rgba(2,4,8,.2) calc(var(--r) * .86),rgba(0,0,0,.5) calc(var(--r) * .975),rgba(0,0,0,.96) calc(var(--r) * .992),#000 calc(var(--r) * 1.004),rgba(0,0,0,.55) calc(var(--r) * 1.12),rgba(2,4,8,.5) calc(var(--r) * 1.5),rgba(2,4,8,.78) calc(var(--r) * 2.6))}
+#scopeOverlay[data-kind=scope]{background:radial-gradient(circle at 50% 50%,rgba(0,0,0,0) 0,rgba(0,0,0,0) calc(var(--r) * .55),rgba(2,4,8,.16) calc(var(--r) * .8),rgba(0,0,0,.42) calc(var(--r) * .95),rgba(0,0,0,.92) calc(var(--r) * .992),#000 calc(var(--r) * 1.004),#000 100%)}
+#scopeOverlay svg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);clip-path:circle(50% at 50% 50%);shape-rendering:geometricPrecision}
 /* el HUD ya no dibuja su propia lente: la óptica 3D + este ocular la sustituyen */
 #scope{display:none!important}
