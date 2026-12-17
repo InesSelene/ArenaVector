@@ -105,10 +105,10 @@ export function buildWorkshop(scene, { shadows = false } = {}) {
 
   /* --- luces: 1 direccional (con sombra suave en calidad alta) + 1 puntual cálida --- */
   const key = new B.DirectionalLight('awKey', new V3(0.45, -1, 0.55).normalize(), scene);
-  key.position = new V3(-3, Y0 + 7, -4); key.diffuse = C3('#ffe2bd'); key.specular = C3('#ffe2bd'); key.intensity = 0.8;
+  key.position = new V3(-3, Y0 + 7, -4); key.diffuse = C3('#ffe2bd'); key.specular = C3('#ffe2bd'); key.intensity = 1.15;
   key.shadowMinZ = 1; key.shadowMaxZ = 20;
   const lamp = new B.PointLight('awLampL', root.lamp.clone(), scene);
-  lamp.diffuse = C3('#ffb067'); lamp.specular = C3('#ffcf99'); lamp.intensity = 1.5; lamp.range = 14;
+  lamp.diffuse = C3('#ffb067'); lamp.specular = C3('#ffcf99'); lamp.intensity = 1.9; lamp.range = 14;
   lamp.parent = null;
   let sg = null;
   if (shadows) {

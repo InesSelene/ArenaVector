@@ -35,8 +35,8 @@ const RT = {};
 function reticleMat(scene, style, color) {
   const key = 'ret' + style + color;
   if (RT[key] && !RT[key].getScene().isDisposed) return RT[key];
-  const t = new B.DynamicTexture(key, { width: 128, height: 128 }, scene, true), g = t.getContext();
-  g.clearRect(0, 0, 128, 128); g.strokeStyle = color; g.fillStyle = color; g.lineCap = 'round'; g.shadowColor = color; g.shadowBlur = 8;
+  const t = new B.DynamicTexture(key, { width: 256, height: 256 }, scene, true), g = t.getContext();
+  g.clearRect(0, 0, 256, 256); g.scale(2, 2); g.strokeStyle = color; g.fillStyle = color; g.lineCap = 'round'; g.shadowColor = color; g.shadowBlur = 3;
   if (style === 'red') { g.lineWidth = 2; g.beginPath(); g.arc(64, 64, 7, 0, 7); g.fill(); }
   else if (style === 'holo') { g.lineWidth = 4; g.beginPath(); g.arc(64, 64, 38, 0, 7); g.stroke(); g.beginPath(); g.arc(64, 64, 4.5, 0, 7); g.fill(); for (const a of [0, 1.5708, 3.1416, 4.7124]) { g.beginPath(); g.moveTo(64 + Math.cos(a) * 38, 64 + Math.sin(a) * 38); g.lineTo(64 + Math.cos(a) * 50, 64 + Math.sin(a) * 50); g.stroke(); } }
   else { g.lineWidth = 3; g.beginPath(); g.arc(64, 64, 3.5, 0, 7); g.fill(); g.beginPath(); g.moveTo(64, 74); g.lineTo(54, 98); g.moveTo(64, 74); g.lineTo(74, 98); g.stroke(); }
@@ -52,14 +52,14 @@ function glassMat(scene, kind, rgb) {
   const key = 'glass' + kind;
   if (GL[key] && !GL[key].getScene().isDisposed) return GL[key];
   const t = new B.DynamicTexture(key, { width: 64, height: 64 }, scene, true), g = t.getContext(), c = rgb.join(',');
-  g.clearRect(0, 0, 64, 64);
-  const rd = g.createRadialGradient(32, 32, 8, 32, 32, 46); rd.addColorStop(0, `rgba(${c},0.07)`); rd.addColorStop(1, `rgba(${c},0.34)`);
+  g.clearRect(0, 0, 64, 64); if (kind === 'ocular') g.globalAlpha = 0.1; // lente del ocular: casi transparente para ver nítido al apuntar
+  const rd = g.createRadialGradient(32, 32, 8, 32, 32, 46); rd.addColorStop(0, `rgba(${c},0.12)`); rd.addColorStop(0.7, `rgba(${c},0.38)`); rd.addColorStop(1, `rgba(${c},0.62)`);
   g.fillStyle = rd; g.fillRect(0, 0, 64, 64);
-  const st = g.createLinearGradient(0, 64, 64, 0); st.addColorStop(0.18, 'rgba(255,255,255,0)'); st.addColorStop(0.3, 'rgba(255,255,255,0.2)'); st.addColorStop(0.4, 'rgba(255,255,255,0)'); st.addColorStop(0.55, 'rgba(255,255,255,0.08)'); st.addColorStop(0.62, 'rgba(255,255,255,0)');
+  const st = g.createLinearGradient(0, 64, 64, 0); st.addColorStop(0.12, 'rgba(255,255,255,0)'); st.addColorStop(0.28, `rgba(${c},0.75)`); st.addColorStop(0.34, 'rgba(255,255,255,0.55)'); st.addColorStop(0.42, 'rgba(255,255,255,0)'); st.addColorStop(0.55, `rgba(${c},0.3)`); st.addColorStop(0.63, 'rgba(255,255,255,0)');
   g.fillStyle = st; g.fillRect(0, 0, 64, 64);
   t.hasAlpha = true; t.update();
   const m = new B.StandardMaterial(key, scene);
-  m.diffuseTexture = t; m.useAlphaFromDiffuseTexture = true; m.emissiveColor = new B.Color3(0.55, 0.55, 0.6); m.disableLighting = true; m.specularColor = B.Color3.Black(); m.backFaceCulling = false;
+  m.diffuseTexture = t; m.useAlphaFromDiffuseTexture = true; m.emissiveColor = new B.Color3(0.8, 0.8, 0.85); m.disableLighting = true; m.specularColor = B.Color3.Black(); m.backFaceCulling = false;
   m.emissiveFresnelParameters = new B.FresnelParameters({ bias: 0.55, power: 2, leftColor: B.Color3.White(), rightColor: new B.Color3(0.4, 0.5, 0.6) });
   return (GL[key] = m);
 }
@@ -86,6 +86,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     const sp = weaponScratch(scene); st.specularTexture = sp; lt.specularTexture = sp; an.specularTexture = sp;
   }
   const gm = mat('gEm' + key, '#000000', { em: WEAPONS[key].col, noLight: true });
+  const mr = mat('wRingM', '#a8946a', { spec: 0.95, pow: 90 }); // anillos / capuchas metálicas (segundo tono de las ópticas)
   let cur = g;
   const A = (m, mt, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { m.parent = cur; m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.material = mt; m.isPickable = false; return m; };
   const PX = (poly, x0, x1, c, mt) => (x0 < x1 ? A(K.px(poly, x0, x1, c), mt) : A(K.px(poly, x1, x0, c), mt));
@@ -118,10 +119,12 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     for (const z of [-0.3, 0.3]) for (const s of [-1, 1]) {
       A(Bx(0.009, 0.026, len * 0.26, 0.002), st, s * (rw / 2 + 0.0045), ry - 0.007, zc + z * len); Sx(s, s * (rw / 2 + 0.0092), ry - 0.006, zc + z * len, 0.004);
     }
-    if (lever) { Cx(0.007, 0.012, lt, rw / 2 + 0.014, ry - 0.006, zc); A(Bx(0.005, 0.005, 0.024, 0.001), lt, rw / 2 + 0.022, ry - 0.006, zc); }
+    if (lever) { // palanca de liberación rápida: leva, brazo inclinado y bola de agarre
+      Cx(0.0085, 0.014, lt, rw / 2 + 0.0145, ry - 0.006, zc); A(Bx(0.006, 0.006, 0.034, 0.0015), lt, rw / 2 + 0.026, ry - 0.011, zc - 0.014, -0.55, 0, 0);
+      A(K.screw(0.0062, '+x'), mr, rw / 2 + 0.0295, ry - 0.0185, zc - 0.029); }
   };
   /* --- cristal con tinte + retícula; solo en primera persona (o armero con glass) --- */
-  const GLASS_TINT = { holo: [120, 190, 255], red: [255, 200, 120], lens: [150, 205, 255] };
+  const GLASS_TINT = { holo: [120, 190, 255], red: [255, 200, 120], lens: [150, 205, 255], ocular: [170, 210, 255], acog: [255, 150, 60], scope: [150, 90, 255] };
   const Glass = (w, hh, x, y, z, kind = 'holo', round = false) => {
     if (!forView && !glassOpt) return;
     const m = round ? MB.CreateDisc('keep', { radius: w / 2, tessellation: 28 }, scene) : MB.CreatePlane('keep', { width: w, height: hh }, scene);
@@ -129,6 +132,15 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
   };
   const Ret = (style, size, x, y, z, col) => { if (!forView) return; const m = MB.CreatePlane('keep', { size }, scene); A(m, reticleMat(scene, style, col || ret || '#ff4b4b'), x, y, z); m.renderingGroupId = 1; };
   const Plug = (r, y, z) => { if (!forView) return; const m = MB.CreateDisc('keep', { radius: r, tessellation: 28 }, scene); A(m, plugMat(scene), 0, y, z); m.renderingGroupId = 1; m.alphaIndex = 0; };
+  /* tapa abatible de lente: disco con bisagra, abierto hacia arriba; dir +1 = abre hacia delante, -1 hacia atrás */
+  const FlipCap = (r, y, z, dir) => {
+    const hinge = new B.TransformNode('cap', scene); hinge.parent = cur; hinge.position.set(0, y + r, z); hinge.rotation.x = -1.75 * dir;
+    const was = cur; cur = hinge;
+    A(Lh([[0, 0], [r + 0.006, 0], [r + 0.006, 0.008], [r + 0.002, 0.011], [0, 0.011]], 24), st, 0, -r, 0);
+    A(Lh([[r - 0.004, 0.0105], [r + 0.0065, 0.0105], [r + 0.0065, 0.0125], [r - 0.004, 0.0125]], 24), mr, 0, -r, 0);
+    Cx(0.0055, 0.03, mr, 0, 0.002, 0); for (const sx of [-0.02, 0.02]) A(Bx(0.008, 0.008, 0.012, 0.002), st, sx, 0.0, 0);
+    cur = was; hinge.getChildMeshes().forEach((m) => { m.isPickable = false; });
+  };
   /* torreta de ajuste con tapa estriada */
   const Turret = (x, y, z, rz, dm = 0.024, hh = 0.03) => {
     const dx = -Math.sin(rz), dy = Math.cos(rz), at = (k) => [x + dx * k, y + dy * k, z];
@@ -155,6 +167,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     PZ(oc(2 * hw + 0.004, 0.012, 0.005, top + 0.01), zc - L / 2 - 0.002, zc + L / 2 + 0.006, 0.004, an);   // capucha
     for (let i = 0; i < 5; i++) D(0.008, 0.024, '+y', 0, top + 0.0182, zc - 0.04 + i * 0.016, dk);
     A(Bx(0.03, 0.004, 0.012, 0.001), tc, 0, top + 0.0185, zc + L / 2 + 0.006);
+    A(Bx(2 * hw + 0.008, 0.004, 0.006, 0.001), mr, 0, top + 0.0135, zc - L / 2 - 0.004); both((s) => D(0.004, 0.012, s > 0 ? '+x' : '-x', s * (hw + 0.0013), sl + 0.012, zc + 0.002, gm));
     A(Bx(2 * hw - 0.016, 0.008, 0.012, 0.003), st, 0, y0 + 0.004, zc + L / 2 - 0.004);                  // peana delantera
     A(Bx(0.024, 0.008, 0.03, 0.003), st, 0, y0 + 0.006, zc - 0.03); D(0.012, 0.008, '+z', 0, y0 + 0.007, zc - 0.0145, gm); // emisor
     Glass(2 * hw - 0.022, wH, 0, sl, zc + 0.038, 'holo'); Ret('holo', 0.044, 0, sl, zc + 0.036, ret || '#ff4b4b');
@@ -167,7 +180,8 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     PX(off([[-0.045, -0.018], [-0.045, 0.012], [-0.02, 0.026], [0.045, 0.026], [0.045, -0.018]], zc - 0.002, ry + 0.021), -0.026, 0.026, 0.005, an); // cuña inferior
     both((s) => { PX(off([[-0.017, -0.02], [-0.017, 0.022], [0.017, 0.022], [0.017, -0.02]], zr - 0.004, ry + 0.045), ...xr(s, 0.022, 0.034), 0.003, an); PX(off([[-0.02, -0.003], [0.02, -0.003], [0.02, 0.003], [-0.02, 0.003]], zc - 0.005, ry + 0.03), ...xr(s, 0.0345, 0.0357), 0, gm); Sx(s, s * 0.0343, ry + 0.056, zr - 0.012, 0.0035); });
     A(Ring(0.0235, 0.0345, 0.016, 24), an, 0, cy, zr);
-    A(Ring(0.0235, 0.0262, 0.0185, 24), lt, 0, cy, zr);                                                 // canto brillante
+    A(Ring(0.0235, 0.0262, 0.0185, 24), mr, 0, cy, zr);                                                 // canto metálico
+    both((s) => D(0.0035, 0.01, s > 0 ? '+x' : '-x', s * 0.0358, cy, zr + 0.003, gm));
     PZ(oc(0.05, 0.012, 0.004, cy + 0.036), zr - 0.05, zr + 0.012, 0.003, an);                           // visera superior
     A(Bx(0.02, 0.003, 0.03, 0.001), tc, 0, cy + 0.0425, zr - 0.02);
     A(Bx(0.034, 0.02, 0.016, 0.004), an, 0, ry + 0.045, zc - 0.036);                                    // cola trasera
@@ -186,7 +200,10 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     A(Lh([[0.0386, -0.1], [0.0386, -0.095], [0.0386, -0.088]], 28), lt, 0, cy, zc);
     Turret(0, cy + R + 0.012, zc - 0.03, 0); Turret(R + 0.012, cy, zc - 0.03, -Math.PI / 2);
     A(Bx(0.026, 0.012, 0.13, 0.004), an, 0, cy + R + 0.004, zc + 0.07); A(K.tube([[0, cy + R + 0.0135, zc + 0.01], [0, cy + R + 0.0135, zc + 0.13]], 0.0032, 5), gm); // asa con fibra óptica
-    Plug(0.0287, cy, rim + 0.004); Glass(0.057, 0, 0, cy, rim + 0.0025, 'lens', true); Glass(0.09, 0, 0, cy, zc + 0.18, 'lens', true);
+    A(Lh([[0.0545, 0.147], [0.0575, 0.147], [0.0575, 0.153], [0.0545, 0.153]], 28), mr, 0, cy, zc); A(Lh([[0.0437, -0.14], [0.0453, -0.14], [0.0453, -0.133], [0.0437, -0.133]], 28), mr, 0, cy, zc); // anillos metálicos
+    for (let i = 0; i < 5; i++) D(0.0025, 0.007, '+y', 0, cy + R + 0.0345, zc + 0.012 + i * 0.012, gm); D(0.012, 0.0022, '+y', 0, cy + R + 0.0345, zc + 0.085, gm);               // grabados luminosos en el asa
+    if (!forView) { FlipCap(0.057, cy, zc + 0.186, 1); FlipCap(0.03, cy, rim - 0.004, -1); }
+    Plug(0.0287, cy, rim + 0.004); Glass(0.057, 0, 0, cy, rim + 0.0025, 'ocular', true); Glass(0.09, 0, 0, cy, zc + 0.18, 'acog', true);
     return { type: 'lens', zoom: 2, eye: [cy, rim - 0.15], ring: { r: 0.0285, d: 0.15 }, kind: 'acog' };
   };
   // Telescopio 4x: tubo largo, ocular ancho, campana con parasol, tres anillos, torretas estriadas y dial de paralaje
@@ -201,7 +218,12 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
     for (const z of [-0.082, 0.04, 0.1]) A(Lh([[0.0368, z], [0.0368, z + 0.002]], 30), lt, 0, cy, zc);
     Turret(0, cy + R + 0.014, zc - 0.02, 0, 0.028, 0.034); Turret(R + 0.014, cy, zc - 0.02, -Math.PI / 2, 0.028, 0.034);
     Cx(0.022, 0.02, an, -R - 0.012, cy, zc + 0.02, 16); Cx(0.025, 0.006, lt, -R - 0.025, cy, zc + 0.02, 16); // dial de paralaje
-    Plug(0.0325, cy, rim + 0.004); Glass(0.064, 0, 0, cy, rim + 0.0025, 'lens', true); Glass(0.1, 0, 0, cy, zc + 0.3, 'lens', true);
+    A(Lh([[0.0585, 0.285], [0.0605, 0.285], [0.0605, 0.294], [0.0585, 0.294]], 30), mr, 0, cy, zc); A(Lh([[0.0448, -0.232], [0.0465, -0.232], [0.0465, -0.222], [0.0448, -0.222]], 30), mr, 0, cy, zc);
+    for (const z of [-0.082, 0.04, 0.1]) A(Lh([[0.0368, z - 0.003], [0.0378, z - 0.003], [0.0378, z - 0.0012], [0.0368, z - 0.0012]], 30), mr, 0, cy, zc);
+    for (let i = 0; i < 7; i++) D(0.0022, i % 2 ? 0.006 : 0.01, '+y', 0, cy + R + 0.0415, zc - 0.015 + (i - 3) * 0.006, gm);                                                           // marcas de torreta luminosas
+    for (let i = 0; i < 5; i++) D(0.0022, 0.009, '+x', R + 0.0415, cy, zc - 0.02 + (i - 2) * 0.006, gm);
+    if (!forView) { FlipCap(0.0605, cy, zc + 0.3, 1); FlipCap(0.038, cy, rim - 0.004, -1); }
+    Plug(0.0325, cy, rim + 0.004); Glass(0.064, 0, 0, cy, rim + 0.0025, 'ocular', true); Glass(0.1, 0, 0, cy, zc + 0.3, 'scope', true);
     return { type: 'scope', zoom: 4, eye: [cy, rim - 0.4], ring: { r: 0.0315, d: 0.4 }, kind: 'scope' };
   };
   // Alza de hierro: bloque trasero con muesca en U y punto delantero protegido por alas, ambos sobre una base. La línea de mira pasa por la punta del punto.
@@ -260,21 +282,50 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
   // cargador como nodo aparte para animarlo en la recarga; sz = tamaño aproximado para ampliarlo / decorar el rápido
   let magNode = null;
   const Mag = (x, y, z, tilt, sz, build) => {
-    const sc = cfg.mag === 'ext' ? 1.38 : 1, dir = new V3(0, -Math.cos(tilt), -Math.sin(tilt)), off2 = dir.scale((sz.h * (sc - 1)) / 2);
-    magNode = new B.TransformNode('mag', scene); magNode.parent = g; magNode.position.set(x + off2.x, y + off2.y, z + off2.z); magNode.rotation.x = tilt; magNode.scaling.y = sc;
-    const was = cur; cur = magNode; build(); cur = was;
+    const box = !!sz.box && cfg.mag !== 'std', sc = cfg.mag === 'ext' ? (box ? 1.45 : 1.38) : 1, dir = new V3(0, -Math.cos(tilt), -Math.sin(tilt)), off2 = dir.scale((sz.h * (sc - 1)) / 2);
+    magNode = new B.TransformNode('mag', scene); magNode.parent = g; magNode.position.set(x + off2.x, y + off2.y, z + off2.z); magNode.rotation.x = tilt; g.magScale = box ? 1 : sc;
+    const was = cur; cur = magNode;
+    if (box && cfg.mag === 'ext') MagExt(sz.w, sz.h * sc, sz.d); else if (box && cfg.mag === 'fast') MagFast(sz.w, sz.h, sz.d); else build();
+    cur = was;
     const P = (m, mt, mx, my, mz2) => { m.parent = magNode; m.position.set(mx, my, mz2); m.material = mt; m.isPickable = false; return m; };
-    if (cfg.mag === 'fast') { P(Bx(sz.w + 0.012, 0.022, sz.d + 0.012, 0.004), gm, 0, -sz.h / 2 + 0.005, 0); P(Bx(sz.w + 0.004, 0.02, sz.d + 0.004, 0.004), tc, 0, sz.h * 0.28, 0); }
-    if (cfg.mag === 'ext') P(Bx(sz.w + 0.01, 0.02, sz.d + 0.01, 0.004), st, 0, -sz.h / 2 + 0.005, 0);
+    if (!box && cfg.mag === 'fast') { P(Bx(sz.w + 0.012, 0.022, sz.d + 0.012, 0.004), gm, 0, -sz.h / 2 + 0.005, 0); P(Bx(sz.w + 0.004, 0.02, sz.d + 0.004, 0.004), tc, 0, sz.h * 0.28, 0); }
+    if (!box && cfg.mag === 'ext') P(Bx(sz.w + 0.03, 0.03, sz.d + 0.03, 0.006), tc, 0, -sz.h / 2 + 0.006, 0);
     g.magRest = magNode.position.clone(); g.magDir = dir;
   };
   // cargador estándar de cajón: cuerpo de polímero con labio de acero, nervios, ventana de munición brillante y placa de base de equipo
-  const MagBox = (w, h, d, win = true) => {
-    PX([[-d / 2 + 0.004, -h / 2], [-d / 2 - 0.002, h / 2], [d / 2 + 0.002, h / 2], [d / 2 - 0.004, -h / 2]], -w / 2, w / 2, 0.004, pm);
+  const MagBox = (w, h, d, win = true, oz = 0) => {
+    PX([[-d / 2 + 0.004 + oz, -h / 2], [-d / 2 - 0.002 + oz, h / 2], [d / 2 + 0.002 + oz, h / 2], [d / 2 - 0.004 + oz, -h / 2]], -w / 2, w / 2, 0.004, pm);
+    A(Bx(w + 0.004, 0.012, d + 0.006, 0.003), st, 0, h / 2 - 0.004, oz);
+    A(Bx(w + 0.006, 0.016, d + 0.004, 0.004), tc, 0, -h / 2 + 0.004, oz);
+    both((s) => { for (let i = 0; i < 4; i++) D(d * 0.62, 0.007, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0006), -h / 2 + 0.03 + i * 0.016, oz); if (win) D(d * 0.34, h * 0.45, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0008), h * 0.12, oz, gm); });
+    D(w * 0.6, d * 0.7, '-y', 0, -h / 2 - 0.0016, oz, gm);
+  };
+  // cargador AMPLIADO: más largo, curvado hacia delante y con base ensanchada (escalón + placa) para distinguirlo a simple vista
+  const MagExt = (w, h, d) => {
+    const N = 6, cv = d * 1.5, zc = (t) => cv * t * t, dd = (t) => (d / 2) * (1 + 0.16 * t), yy = (t) => h / 2 - t * h;
+    const back = [], front = [];
+    for (let i = N; i >= 0; i--) { const t = i / N; back.push([zc(t) - dd(t), yy(t)]); }
+    for (let i = 0; i <= N; i++) { const t = i / N; front.push([zc(t) + dd(t), yy(t)]); }
+    PX(back.concat(front), -w / 2, w / 2, 0.004, pm);
     A(Bx(w + 0.004, 0.012, d + 0.006, 0.003), st, 0, h / 2 - 0.004, 0);
-    A(Bx(w + 0.006, 0.016, d + 0.004, 0.004), tc, 0, -h / 2 + 0.004, 0);
-    both((s) => { for (let i = 0; i < 4; i++) D(d * 0.62, 0.007, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0006), -h / 2 + 0.03 + i * 0.016, 0); if (win) D(d * 0.34, h * 0.45, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0008), h * 0.12, 0, gm); });
-    D(w * 0.6, d * 0.7, '-y', 0, -h / 2 - 0.0016, 0, gm);
+    const zb = zc(1), bw = d * 1.16;
+    A(Bx(w + 0.03, 0.026, bw + 0.05, 0.006), tc, 0, -h / 2 + 0.002, zb);           // base ensanchada
+    A(Bx(w + 0.014, 0.012, bw + 0.02, 0.003), st, 0, -h / 2 + 0.02, zb);            // escalón
+    A(Bx(w + 0.008, 0.016, d * 1.1, 0.004), tc, 0, h * 0.34, zc(0.34));             // banda de color
+    both((s) => { for (let i = 0; i < 6; i++) { const t = 0.4 + i * 0.09; D(dd(t) * 1.2, 0.007, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0006), yy(t), zc(t)); } D(d * 0.3, h * 0.3, s > 0 ? '+x' : '-x', s * (w / 2 + 0.0008), h * 0.2, zc(0.3), gm); });
+    D(w * 0.7, bw * 0.8, '-y', 0, -h / 2 - 0.0125, zb, gm);
+  };
+  // cargador RÁPIDO: dos cargadores unidos por una abrazadera (estilo "jungle") + lengüeta de tirón; la pistola lleva embudo y lengüeta
+  const MagFast = (w, h, d) => {
+    if (key === 'pistol') {
+      MagBox(w, h, d, false); A(Bx(w + 0.022, 0.02, d + 0.026, 0.004), tc, 0, -h / 2 + 0.002, 0); A(Bx(w * 0.5, 0.05, 0.008, 0.003), lt, 0, -h / 2 - 0.02, -d / 2 - 0.004); return;
+    }
+    MagBox(w, h, d, true);
+    const oz = d + 0.012; MagBox(w, h, d, false, oz);
+    A(Bx(w + 0.012, h * 0.2, 2 * d + 0.03, 0.004), tc, 0, h * 0.18, oz / 2);          // abrazadera
+    A(Bx(w + 0.01, 0.014, 2 * d + 0.02, 0.003), st, 0, -h * 0.2, oz / 2);
+    A(Bx(w * 0.5, 0.045, 0.01, 0.003), lt, 0, -h / 2 - 0.02, -d / 2 - 0.006);          // lengüeta
+    A(Bx(w * 0.5, 0.045, 0.01, 0.003), lt, 0, -h / 2 - 0.02, oz + d / 2 + 0.006);
   };
   // palanca de carga lateral (nodo aparte para animarla en la recarga)
   let boltNode = null;
@@ -312,7 +363,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       A(Lh([[0, zE - 0.052], [0.024, zE - 0.052], [0.03, zE - 0.046], [0.03, zE - 0.01], [0.024, zE], [0.012, zE], [0.012, zE - 0.008]], 12), st, 0, 0.01, 0); A(Lh([[0.0125, zE + 0.0004], [0, zE + 0.0004]], 10), dk, 0, 0.01, 0);
       A(Lh([[0.026, zE - 0.028], [0.0315, zE - 0.028], [0.0315, zE - 0.022], [0.026, zE - 0.022]], 12), tc, 0, 0.01, 0);
       PZ(oc(0.082, 0.06, 0.01, -0.082), 0.035, 0.135, 0.004, st);                                               // pozo del cargador
-      Mag(0, -0.14, 0.08, 0.3, { w: 0.07, h: 0.2, d: 0.09 }, () => MagBox(0.066, 0.2, 0.09));
+      Mag(0, -0.14, 0.08, 0.3, { w: 0.07, h: 0.2, d: 0.09, box: 1 }, () => MagBox(0.066, 0.2, 0.09));
       Guard(-0.085, -0.066, 0.13, 0.06);
       PX([[-0.178, -0.06], [-0.094, -0.06], [-0.1, -0.11], [-0.118, -0.2], [-0.185, -0.205], [-0.185, -0.13]], -0.026, 0.026, 0.005, pm);   // empuñadura
       both((s) => { for (let i = 0; i < 5; i++) D(0.03, 0.005, s > 0 ? '+x' : '-x', s * 0.0266, -0.092 - i * 0.02, -0.142 - i * 0.0035); }); PX([[-0.185, -0.2], [-0.12, -0.2], [-0.118, -0.212], [-0.186, -0.212]], -0.028, 0.028, 0.003, tc);
@@ -335,7 +386,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       PX([[-0.0, 0.1], [0.08, 0.1], [0.1, 0.092], [0.0, 0.092]], 0.0296, 0.0303, 0, dk); PX([[0.0, 0.1], [0.08, 0.1], [0.1, 0.092], [0.0, 0.092]], -0.0303, -0.0296, 0, dk);
       both((s) => { for (let i = 0; i < 6; i++) D(0.0035, 0.052, s > 0 ? '+x' : '-x', s * 0.0297, 0.066, -0.075 + i * 0.0065, dk); for (let i = 0; i < 4; i++) D(0.012, 0.007, s > 0 ? '+x' : '-x', s * 0.0297, 0.052 + i * 0.012, 0.15 + dz * 0.5, dk); D(0.12, 0.007, s > 0 ? '+x' : '-x', s * 0.0297, 0.04, 0.07, gm); });
       D(0.05, 0.026, '+x', 0.0297, 0.083, 0.07, dk);
-      cur = g; Mag(0, -0.1, -0.06, 0.15, { w: 0.05, h: 0.13, d: 0.07 }, () => { MagBox(0.04, 0.13, 0.066, false); });
+      cur = g; Mag(0, -0.1, -0.06, 0.15, { w: 0.05, h: 0.13, d: 0.07, box: 1 }, () => { MagBox(0.04, 0.13, 0.066, false); });
       nativeIron = () => Iron(0.106, -0.06, 0.09, 0.19 + dz, 0.038, 0.028, 0.032);
       mz = 0.3 + dz; by = 0.03; mw = 0.03; ry = 0.108; rz0 = -0.02; rz1 = 0.14; oz = 0.04; showRail = cfg.optic !== 'iron';
       grip = new V3(0, -0.1, -0.06); fore = new V3(0, -0.13, -0.02); charge = new V3(0, 0.08, 0); break;
@@ -347,7 +398,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       for (let r = 0; r < 4; r++) for (let c = 0; c < 6; c++) { const a = r * 0.82 - 1.2 + (c % 2) * 0; D(0.014, 0.01, '+y', 0, 0.02 + Math.cos(a) * 0.0392, 0.205 + c * 0.03).rotation.z = 0; }
       for (const s of [-1, 1]) for (let c = 0; c < 6; c++) D(0.014, 0.012, s > 0 ? '+x' : '-x', s * 0.0392, 0.02, 0.205 + c * 0.03);
       A(Lh([[0.0345, zE - 0.062], [0.0345, zE - 0.05], [0.0285, zE - 0.05], [0.0285, zE - 0.038]], 14), gm, 0, 0.02, 0); A(Lh([[0.022, zE - 0.02], [0.026, zE - 0.016], [0.026, zE], [0.012, zE], [0.012, zE - 0.006]], 12), lt, 0, 0.02, 0); A(Lh([[0.0125, zE + 0.0004], [0, zE + 0.0004]], 8), dk, 0, 0.02, 0);
-      Mag(0, -0.2, 0.06, 0.04, { w: 0.05, h: 0.3, d: 0.08 }, () => MagBox(0.05, 0.3, 0.08));
+      Mag(0, -0.2, 0.06, 0.04, { w: 0.05, h: 0.3, d: 0.08, box: 1 }, () => MagBox(0.05, 0.3, 0.08));
       Guard(-0.075, -0.056, 0.12, 0.055);
       PX([[-0.185, -0.056], [-0.098, -0.056], [-0.105, -0.11], [-0.122, -0.2], [-0.19, -0.2], [-0.19, -0.13]], -0.025, 0.025, 0.005, pm); both((s) => { for (let i = 0; i < 4; i++) D(0.03, 0.005, s > 0 ? '+x' : '-x', s * 0.0256, -0.09 - i * 0.02, -0.146 - i * 0.004); });
       // culata plegable de tubo: dos varillas y almohadilla
@@ -366,7 +417,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
       A(Lh([[0.0, zE - 0.08], [0.02, zE - 0.08], [0.02, zE - 0.07], [0.0, zE - 0.07]].slice(0, 4), 10), lt, 0, 0.02, 0);
       A(Lh([[0, zE - 0.07], [0.022, zE - 0.07], [0.028, zE - 0.062], [0.028, zE - 0.02], [0.022, zE - 0.012], [0.022, zE], [0.011, zE], [0.011, zE - 0.008]], 12), st, 0, 0.02, 0); A(Lh([[0.0115, zE + 0.0004], [0, zE + 0.0004]], 8), dk, 0, 0.02, 0);
       for (let i = 0; i < 3; i++) A(Lh([[0.0285, zE - 0.054 + i * 0.012], [0.0285, zE - 0.048 + i * 0.012]], 12), gm, 0, 0.02, 0);
-      Mag(0, -0.14, 0.06, 0.12, { w: 0.06, h: 0.19, d: 0.08 }, () => MagBox(0.058, 0.19, 0.08));
+      Mag(0, -0.14, 0.06, 0.12, { w: 0.06, h: 0.19, d: 0.08, box: 1 }, () => MagBox(0.058, 0.19, 0.08));
       PZ(oc(0.07, 0.05, 0.01, -0.095), 0.03, 0.12, 0.004, st);
       Guard(-0.09, -0.07, 0.13, 0.055);
       PX([[-0.18, -0.07], [-0.094, -0.07], [-0.104, -0.11], [-0.12, -0.2], [-0.185, -0.2], [-0.185, -0.13]], -0.025, 0.025, 0.005, pm); both((s) => { for (let i = 0; i < 4; i++) D(0.03, 0.005, s > 0 ? '+x' : '-x', s * 0.0256, -0.1 - i * 0.02, -0.145 - i * 0.004); });
@@ -465,7 +516,7 @@ export function buildWeapon(key, hex, parent, pos, tc, { forView = false, cfg: c
   const gf = (() => { const hg = { rifle: [-0.06, 0.26], smg: [-0.06, 0.12], carbine: [-0.055, 0.3], shotgun: [-0.095, 0.3], rail: [-0.06, 0.3], launcher: [-0.135, 0.22], arc: [-0.135, 0.2] }[key]; return hg && Grip(hg[0], hg[1]); })();
   if (gf) fore = gf;
   mergeChildren(g, false);
-  if (magNode) mergeChildren(magNode, false);
+  if (magNode) { mergeChildren(magNode, false); magNode.scaling.y = g.magScale || 1; } // escalar DESPUÉS de fusionar: la fusión hornea la matriz mundial y una escala no uniforme del padre deforma/espeja el cargador
   for (const n of [boltNode, slideNode, ...(g.fins || [])]) if (n) mergeChildren(n, false);
   g.bolt = boltNode; g.slide = slideNode;
   g.magNode = magNode;
@@ -496,10 +547,10 @@ export function drawIcon(g, key, w, h, color = '#fff') {
   g.restore();
 }
 const iconCache = {};
-export function iconURL(key, color = '#ffffff') {
-  const k = key + color;
+export function iconURL(key, color = '#ffffff', w = 160) {
+  const k = key + color + w;
   if (iconCache[k]) return iconCache[k];
-  const c = document.createElement('canvas'); c.width = 160; c.height = 80;
-  drawIcon(c.getContext('2d'), key, 160, 80, color);
+  const c = document.createElement('canvas'); c.width = w; c.height = w / 2;
+  drawIcon(c.getContext('2d'), key, w, w / 2, color);
   return (iconCache[k] = c.toDataURL());
 }
