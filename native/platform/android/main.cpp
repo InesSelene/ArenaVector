@@ -31,9 +31,10 @@ using namespace av;
 namespace {
 
 struct Pointer {
-  enum Role { None, Joy, Look, Jump } role = None;
+  enum Role { None, Joy, Look, Button } role = None;
   int id = -1;
   float lastX = 0, lastY = 0;
+  int button = -1;  // TouchBtn pulsado (role == Button)
 };
 
 struct App {
@@ -144,33 +145,66 @@ void stopGL() {
 void resetTouch() {
   for (auto& p : g.ptrs) p = Pointer{};
   g.in.moveX = g.in.moveY = 0;
-  g.in.jump = false;
+  g.in.jump = g.in.fire = g.in.ads = false;
   g.in.touch.joyActive = false;
-  g.in.touch.jumpDown = false;
+  for (auto& b : g.in.touch.btn) b.down = false;
 }
 
+/// Botones del lado derecho, en proporción a la altura de la pantalla (horizontal).
 void layoutTouch() {
   TouchHud& t = g.in.touch;
   t.enabled = true;
-  t.jumpR = g.h * 0.11f;
-  t.jumpX = g.w * 0.88f;
-  t.jumpY = g.h * 0.70f;
   t.joyRadius = g.h * 0.14f;
+  const float u = g.h, W = (float)g.w;
+  auto set = [&](TouchBtn b, float x, float y, float r) { t.btn[b].x = x; t.btn[b].y = y; t.btn[b].r = r; };
+  set(BtnFire, W - u * 0.20f, u * 0.62f, u * 0.115f);
+  set(BtnAds, W - u * 0.43f, u * 0.76f, u * 0.075f);
+  set(BtnJump, W - u * 0.15f, u * 0.88f, u * 0.075f);
+  set(BtnReload, W - u * 0.40f, u * 0.50f, u * 0.06f);
+  set(BtnSwitch, W - u * 0.14f, u * 0.36f, u * 0.06f);
+  set(BtnPickup, W - u * 0.55f, u * 0.32f, u * 0.07f);
+}
+
+/// Botón bajo (x, y) o -1. Se usa un radio algo mayor que el dibujado para que sea fácil de pulsar.
+int hitButton(float x, float y) {
+  const TouchHud& t = g.in.touch;
+  for (int b = 0; b < BtnCount; ++b) {
+    const TouchButton& k = t.btn[b];
+    if (!k.visible || k.r <= 0) continue;
+    float dx = x - k.x, dy = y - k.y;
+    if (dx * dx + dy * dy < k.r * k.r * 1.44f) return b;
+  }
+  return -1;
+}
+
+void pressButton(int b, bool down) {
+  TouchHud& t = g.in.touch;
+  t.btn[b].down = down;
+  switch (b) {
+    case BtnFire: g.in.fire = down; if (down) g.in.firePress = true; break;
+    case BtnAds: if (down) g.in.ads = !g.in.ads; break;  // alterna (más cómodo en táctil)
+    case BtnJump: g.in.jump = down; break;
+    case BtnReload: if (down) g.in.reloadPress = true; break;
+    case BtnSwitch: if (down) g.in.switchPress = true; break;
+    case BtnPickup: if (down) g.in.pickupPress = true; break;
+    default: break;
+  }
 }
 
 void touchDown(int slot, int id, float x, float y) {
   Pointer& p = g.ptrs[slot];
-  p.id = id; p.lastX = x; p.lastY = y;
+  p.id = id; p.lastX = x; p.lastY = y; p.button = -1;
   TouchHud& t = g.in.touch;
-  float dx = x - t.jumpX, dy = y - t.jumpY;
-  if (dx * dx + dy * dy < t.jumpR * t.jumpR * 1.7f) { p.role = Pointer::Jump; g.in.jump = true; t.jumpDown = true; }
+  const int b = hitButton(x, y);
+  if (b >= 0) { p.role = Pointer::Button; p.button = b; pressButton(b, true); }
   else if (x < g.w * 0.5f) { p.role = Pointer::Joy; t.joyActive = true; t.joyBaseX = t.joyKnobX = x; t.joyBaseY = t.joyKnobY = y; }
   else p.role = Pointer::Look;
 }
 
 void touchMove(Pointer& p, float x, float y) {
   TouchHud& t = g.in.touch;
-  if (p.role == Pointer::Look) {
+  // Mirar: zona libre derecha y también arrastrando sobre FUEGO (disparar y apuntar a la vez).
+  if (p.role == Pointer::Look || (p.role == Pointer::Button && p.button == BtnFire)) {
     g.in.lookDX += (x - p.lastX) * 1.5f;
     g.in.lookDY += (y - p.lastY) * 1.5f;
   } else if (p.role == Pointer::Joy) {
@@ -186,7 +220,7 @@ void touchMove(Pointer& p, float x, float y) {
 
 void touchUp(Pointer& p) {
   if (p.role == Pointer::Joy) { g.in.moveX = g.in.moveY = 0; g.in.touch.joyActive = false; }
-  else if (p.role == Pointer::Jump) { g.in.jump = false; g.in.touch.jumpDown = false; }
+  else if (p.role == Pointer::Button && p.button >= 0) pressButton(p.button, false);
   p = Pointer{};
 }
 

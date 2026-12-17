@@ -35,6 +35,8 @@ static Vec3 color3(const json& j, Vec3 def) {
 
 static Vec3 pos3(const json& a) { return babylonToWorld(a[0].get<float>(), a[1].get<float>(), a[2].get<float>()); }
 
+Vec3 WeaponDef::rgb() const { return color3(json(color), {1, 1, 1}); }
+
 const WeaponDef* WeaponTable::find(const std::string& key) const {
   for (auto& w : list) if (w.key == key) return &w;
   return nullptr;
@@ -59,6 +61,21 @@ bool loadWeapons(WeaponTable& out, std::string& err) {
       d.mag = w.value("mag", 0); d.reserve = w.value("reserve", 0); d.pellets = w.value("pellets", 1);
       d.color = w.value("col", "#ffffff");
       d.start = w.value("start", false);
+      d.burst = w.value("burst", 1); d.burstGap = w.value("burstGap", 0.055f); d.charge = w.value("charge", 0.0f);
+      d.reticle = w.value("reticle", "dot"); d.scope = w.value("scope", false); d.shells = w.value("shells", false);
+      if (w.contains("heat")) {
+        const json& h = w["heat"];
+        d.hasHeat = true; d.heatPerShot = h.value("perShot", 0.02f); d.heatCool = h.value("cool", 0.4f);
+        d.heatOver = h.value("over", 1.0f); d.heatResume = h.value("resume", 0.45f);
+      }
+      if (w.contains("projectile")) {
+        const json& p = w["projectile"];
+        d.hasProjectile = true; d.projSpeed = p.value("speed", 24.0f); d.projRadius = p.value("radius", 4.0f); d.projLife = p.value("life", 5.0f);
+      }
+      if (w.contains("rc")) {
+        const json& r = w["rc"];
+        d.rcV = r.value("v", 0.0f); d.rcH = r.value("h", 0.0f); d.rcRec = r.value("rec", 7.0f); d.rcBloom = r.value("bloom", 0.0f);
+      }
       out.list.push_back(std::move(d));
     }
     for (auto& v : j.at("RC_PAT")) out.recoilPattern.push_back(v.get<float>());

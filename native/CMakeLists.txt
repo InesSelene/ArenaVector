@@ -21,9 +21,7 @@ FetchContent_Declare(stb GIT_REPOSITORY https://github.com/nothings/stb.git GIT_
 set(JSON_BuildTests OFF CACHE INTERNAL "")
 set(JSON_Install OFF CACHE INTERNAL "")
 FetchContent_MakeAvailable(cgltf nlohmann_json)
-if(NOT ANDROID)
-  FetchContent_MakeAvailable(stb) # solo para guardar la captura PNG en PC
-endif()
+FetchContent_MakeAvailable(stb) # stb_easy_font.h (texto del HUD) en todas las plataformas; stb_image_write (captura PNG) solo en PC
 
 # --- Opciones de compilación: pequeño y rápido en móvil ---
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -ffunction-sections -fdata-sections)
@@ -41,6 +39,7 @@ add_library(arena_core STATIC
   engine/assets.cpp
   engine/gltf_loader.cpp
   engine/data.cpp
+  engine/weapon.cpp
   engine/collision.cpp
   engine/controller.cpp)
 target_include_directories(arena_core PUBLIC engine ${cgltf_SOURCE_DIR})
@@ -60,8 +59,9 @@ if(ANDROID)
 endif()
 
 # --- Juego (independiente de la plataforma) ---
-add_library(arena_game STATIC game/game.cpp)
+add_library(arena_game STATIC game/game.cpp game/viewmodel.cpp game/fx.cpp game/hud.cpp)
 target_include_directories(arena_game PUBLIC game)
+target_include_directories(arena_game SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_link_libraries(arena_game PUBLIC arena_render)
 
 if(ANDROID)
@@ -85,5 +85,9 @@ else()
     target_compile_definitions(arena_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
     target_link_libraries(arena_tests PRIVATE arena_core)
     add_test(NAME datos_y_colision COMMAND arena_tests)
+    add_executable(arena_weapon_tests tests/test_weapons.cpp)
+    target_compile_definitions(arena_weapon_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
+    target_link_libraries(arena_weapon_tests PRIVATE arena_game)
+    add_test(NAME armas_y_disparo COMMAND arena_weapon_tests)
   endif()
 endif()
