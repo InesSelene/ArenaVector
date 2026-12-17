@@ -165,11 +165,11 @@ void Game::killActor(int victim, int attacker, bool head, const char* weapon) {
   if (attacker == kPlayerId && victim != kPlayerId) { killT_ = 0.45f; hitHead_ = head; }
   if (victim == kPlayerId) {
     deadT_ = 0;
-    if (!netActive()) spawnDropAt(wpn_.cur(), player_.pos);  // en red las armas del suelo no se sincronizan: no se sueltan
+    spawnDropAt(wpn_.cur(), player_.pos);  // en red solo el anfitrión suelta y difunde (`drop`)
   } else {
     Bot& bt = bots_[(size_t)(victim - 1)];
     bt.st = Bot::Dead; bt.plen = 0; bt.tid = -1;
-    if (!netActive()) spawnDropAt(bt.wpn.cur(), bt.ps.pos);
+    spawnDropAt(bt.wpn.cur(), bt.ps.pos);
   }
   netOnKill(victim, attacker, head, weapon);
 }
@@ -361,7 +361,7 @@ void Game::botGrant(Bot& b, int pick) {
   PickSpot& s = picks_[(size_t)pick];
   if (!s.on || !s.def) return;
   const WeaponDef* def = s.def;
-  auto consume = [&]() { s.on = false; s.respawnT = kPickRespawn; };
+  auto consume = [&]() { s.on = false; s.respawnT = kPickRespawn; pickConsumed(pick); };
   if (b.wpn.cur().def == def) {
     if (!def->hasHeat && b.wpn.addAmmo(def, s.drop ? s.ammo + s.reserve : def->mag + def->reserve)) consume();
     return;
@@ -651,8 +651,8 @@ void Game::drawBot(const Bot& b, int bi) {
     SoldierPose sp;
     sp.vx = b.ps.vel.x; sp.vz = b.ps.vel.z; sp.speed = std::hypot(b.ps.vel.x, b.ps.vel.z);
     sp.pitchUp = b.ps.pitch; sp.air = !b.ps.grounded; sp.dead = b.vit.dead; sp.crouch = b.crouch;
-    sp.reload = b.wpn.reloadProgress(); sp.kick = b.muzzle > 0 ? 1.0f : b.wpn.kick(); sp.hit = clampf(b.flash / 0.12f, 0, 1);
-    sp.ads = (b.st == Bot::Combat) ? 0.5f : 0.0f;
+    sp.reload = b.remote ? (b.nrT > 0 ? 1.0f - b.nrT / b.nrD : 0.0f) : b.wpn.reloadProgress(); sp.kick = b.muzzle > 0 ? 1.0f : b.wpn.kick(); sp.hit = clampf(b.flash / 0.12f, 0, 1);
+    sp.ads = b.remote ? b.nAds : ((b.st == Bot::Combat) ? 0.5f : 0.0f);
     animateSoldier(rg, soldier_, wm, wd ? wd->key.c_str() : "rifle", dt, b.ps.pos, b.ps.yaw, sp, sout_);
     const Vec3 c1 = rgbOf(b.lo.c1);
     ModelPal pal[8];

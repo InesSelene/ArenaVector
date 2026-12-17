@@ -91,18 +91,34 @@ in vec2 vUV;
 in vec3 vSh;
 in vec3 vN;
 uniform sampler2D uTex;
-uniform vec3 uEye, uFogCol, uBase, uEmit, uSunCol, uSunDir;
-uniform float uFogDen, uAlpha, uSpec;
+uniform sampler2D uNrm;
+uniform vec3 uEye, uFogCol, uBase, uEmit, uSunCol, uSunDir, uHemiS, uHemiG;
+uniform float uFogDen, uAlpha, uSpec, uBump;
 out vec4 oCol;
 void main() {
   vec3 ev = uEye - vPos;
   float d = length(ev);
   float f = exp(-d * d * uFogDen * uFogDen);  // niebla EXP2 como Babylon
+  vec3 N = normalize(vN);
+  vec3 hemi = vHemi;
+  float ndl = vNdl;
+  if (uBump > 0.0) {  // mapa de relieve (Media/Alta): marco tangente por derivadas, como el bump de Babylon (nivel 0,7)
+    vec3 dp1 = dFdx(vPos), dp2 = dFdy(vPos);
+    vec2 du1 = dFdx(vUV), du2 = dFdy(vUV);
+    vec3 p2 = cross(dp2, N), p1 = cross(N, dp1);
+    vec3 T = p2 * du1.x + p1 * du2.x, Bt = p2 * du1.y + p1 * du2.y;
+    float inv = inversesqrt(max(max(dot(T, T), dot(Bt, Bt)), 1e-12));
+    vec3 m = texture(uNrm, vUV).xyz * 2.0 - 1.0;
+    m.xy *= uBump;
+    N = normalize(mat3(T * inv, Bt * inv, N) * m);
+    hemi = mix(uHemiG, uHemiS, N.y * 0.5 + 0.5);
+    ndl = max(dot(N, -uSunDir), 0.0);
+  }
   float sh = vNdl > 0.0 ? min(shadowAt(vSh), dynShadowAt(vSh)) : 1.0;
-  vec3 lit = vHemi + uSunCol * (vNdl * sh);
+  vec3 lit = hemi + uSunCol * (ndl * sh);
   vec3 c = (uBase * lit + uEmit) * texture(uTex, vUV).rgb;
   // brillo especular del sol (Blinn-Phong, potencia 48 como StandardMaterial de la web); no lleva la textura
-  if (uSpec > 0.0 && vNdl > 0.0) c += uSunCol * (uSpec * sh * pow(max(dot(normalize(vN), normalize(ev / d - uSunDir)), 0.0), 48.0));
+  if (uSpec > 0.0 && ndl > 0.0) c += uSunCol * (uSpec * sh * pow(max(dot(N, normalize(ev / d - uSunDir)), 0.0), 48.0));
   oCol = vec4(mix(uFogCol, c, f), uAlpha);
 }
 )";
@@ -364,7 +380,7 @@ bool Renderer::init() {
   auto U = [](unsigned p, const char* n) { return glGetUniformLocation(p, n); };
   uVP_ = U(progScene_, "uVP"); uEye_ = U(progScene_, "uEye"); uHemiS_ = U(progScene_, "uHemiS"); uHemiG_ = U(progScene_, "uHemiG");
   uSunDir_ = U(progScene_, "uSunDir"); uSunCol_ = U(progScene_, "uSunCol"); uFogCol_ = U(progScene_, "uFogCol"); uFogDen_ = U(progScene_, "uFogDen");
-  uBase_ = U(progScene_, "uBase"); uEmit_ = U(progScene_, "uEmit"); uAlpha_ = U(progScene_, "uAlpha");
+  uBase_ = U(progScene_, "uBase"); uBump_ = U(progScene_, "uBump"); uNrm_ = U(progScene_, "uNrm"); uEmit_ = U(progScene_, "uEmit"); uAlpha_ = U(progScene_, "uAlpha");
   uTex_ = U(progScene_, "uTex"); uUVs_ = U(progScene_, "uUVs"); uShVP_ = U(progScene_, "uShVP"); uShOn_ = U(progScene_, "uShCfg"); uShTex_ = U(progScene_, "uShTex");
   uoShVP_ = U(progObj_, "uShVP"); uoShOn_ = U(progObj_, "uShCfg"); uoShTex_ = U(progObj_, "uShTex");
   uSkyTex_ = U(progSky_, "uTex"); uSkyR_ = U(progSky_, "uR"); uSkyU_ = U(progSky_, "uU"); uSkyF_ = U(progSky_, "uF"); uSkyTint_ = U(progSky_, "uTint"); uSkyRot_ = U(progSky_, "uRot");
@@ -513,7 +529,8 @@ void Renderer::createTargets() {
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { glBindFramebuffer(GL_FRAMEBUFFER, 0); fail(); return; }
   }
   if (bloomOf(quality_)) {
-    bw_ = std::max(1, rw_ / 4); bh_ = std::max(1, rh_ / 4);
+    const int div = quality_ == Quality::Alta ? 4 : 8;  // Media: mitad de resolución que Alta (más barato)
+    bw_ = std::max(1, rw_ / div); bh_ = std::max(1, rh_ / div);
     for (int i = 0; i < 2; ++i) {
       glGenTextures(1, &bloomTex_[i]);
       glBindTexture(GL_TEXTURE_2D, bloomTex_[i]);
@@ -532,9 +549,22 @@ void Renderer::resize(int w, int h) {
   if (inited_) createTargets();
 }
 
+void Renderer::reloadMapTextures() {
+  for (size_t i = 0; i < texNames_.size(); ++i) {
+    if (texIds_[i]) glDeleteTextures(1, &texIds_[i]);
+    if (nrmIds_[i]) glDeleteTextures(1, &nrmIds_[i]);
+    unsigned nt = 0;
+    texIds_[i] = loadMapTexture(texNames_[i], nt);
+    nrmIds_[i] = nt;
+  }
+  applyAniso();
+}
+
 void Renderer::setQuality(Quality q) {
   const bool shadowChange = shadowSizeOf(q) != shadowSizeOf(quality_);
+  const bool texChange = texSizeOf(q) != texSizeOf(quality_) || bumpOf(q) != bumpOf(quality_);
   quality_ = q;
+  if (inited_ && mapReady_ && texChange) reloadMapTextures();
   if (inited_ && w_ > 0) createTargets();
   if (inited_) { applyAniso(); if (shadowChange || dynShadowSizeOf(q) != dynSize_) shadowDirty_ = true; }
 }
@@ -551,6 +581,7 @@ void Renderer::applyAniso() {
   }
   const float a = std::min(anisoOf(quality_), maxAniso_);
   for (unsigned t : texIds_) { glBindTexture(GL_TEXTURE_2D, t); glTexParameterf(GL_TEXTURE_2D, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY_EXT */, a); }
+  for (unsigned t : nrmIds_) if (t) { glBindTexture(GL_TEXTURE_2D, t); glTexParameterf(GL_TEXTURE_2D, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY_EXT */, a); }
 }
 
 unsigned Renderer::loadTexture(const std::string& rel, bool repeat) {
@@ -573,11 +604,74 @@ unsigned Renderer::loadTexture(const std::string& rel, bool repeat) {
   return t;
 }
 
+/// Intensidad del relieve de cada textura procedural (Textures.js: `bump`).
+static float bumpStrengthOf(const std::string& name) {
+  if (name == "floor" || name == "crate") return 2.5f;
+  if (name == "wall" || name == "metal") return 3.0f;
+  if (name == "trim") return 1.5f;
+  if (name == "armor") return 2.0f;
+  if (name == "suit") return 4.0f;
+  return 2.0f;
+}
+
+/// Textura del mapa según la calidad: Baja 256 px sin relieve; Media/Alta 512 px (la del PNG) con mapa de normales generado al cargar
+/// con el mismo algoritmo que Textures.js (luminancia envolvente, diferencias centrales), de modo que no cuesta nada en el APK.
+unsigned Renderer::loadMapTexture(const std::string& name, unsigned& normalTex) {
+  normalTex = 0;
+  std::vector<uint8_t> file;
+  const std::string rel = "textures/" + name + ".png";
+  if (!assetRead(rel, file)) { LOGE("Falta la textura %s", rel.c_str()); return 0; }
+  int w = 0, h = 0, n = 0;
+  uint8_t* raw = stbi_load_from_memory(file.data(), (int)file.size(), &w, &h, &n, 4);
+  if (!raw) { LOGE("Textura no válida: %s", rel.c_str()); return 0; }
+  std::vector<uint8_t> px(raw, raw + (size_t)w * h * 4);
+  stbi_image_free(raw);
+  const bool bump = bumpOf(quality_);
+  const int maxSide = texSizeOf(quality_);
+  while (w > maxSide && h > maxSide && w % 2 == 0 && h % 2 == 0) {  // reducción 2x2 (promedio)
+    std::vector<uint8_t> r((size_t)(w / 2) * (h / 2) * 4);
+    for (int y = 0; y < h / 2; ++y) for (int x = 0; x < w / 2; ++x) for (int c = 0; c < 4; ++c) {
+      const int i0 = ((2 * y) * w + 2 * x) * 4 + c;
+      r[((size_t)y * (w / 2) + x) * 4 + c] = (uint8_t)((px[i0] + px[i0 + 4] + px[i0 + w * 4] + px[i0 + w * 4 + 4] + 2) / 4);
+    }
+    px.swap(r); w /= 2; h /= 2;
+  }
+  auto upload = [&](const uint8_t* data) {
+    unsigned t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    return t;
+  };
+  const unsigned color = upload(px.data());
+  if (bump) {
+    const float k = bumpStrengthOf(name);
+    std::vector<float> lum((size_t)w * h);
+    for (size_t i = 0; i < lum.size(); ++i) lum[i] = (px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]) / 765.0f;
+    auto L = [&](int x, int y) { return lum[(size_t)((y + h) % h) * w + (size_t)((x + w) % w)]; };
+    std::vector<uint8_t> nm((size_t)w * h * 4);
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+      const float dx = (L(x + 1, y) - L(x - 1, y)) * k, dy = (L(x, y + 1) - L(x, y - 1)) * k, l = std::sqrt(dx * dx + dy * dy + 1.0f);
+      uint8_t* o = &nm[((size_t)y * w + x) * 4];
+      o[0] = (uint8_t)((-dx / l * 0.5f + 0.5f) * 255.0f); o[1] = (uint8_t)((dy / l * 0.5f + 0.5f) * 255.0f); o[2] = (uint8_t)((1.0f / l * 0.5f + 0.5f) * 255.0f); o[3] = 255;
+    }
+    normalTex = upload(nm.data());
+  }
+  return color;
+}
+
 void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
   for (auto& b : batches_) { glDeleteBuffers(1, &b.vbo); glDeleteBuffers(1, &b.ibo); glDeleteVertexArrays(1, &b.vao); }
   batches_.clear();
   for (unsigned t : texIds_) glDeleteTextures(1, &t);
-  texIds_.clear();
+  for (unsigned t : nrmIds_) if (t) glDeleteTextures(1, &t);
+  texIds_.clear(); nrmIds_.clear(); texNames_.clear();
   if (skyTex_) { glDeleteTextures(1, &skyTex_); skyTex_ = 0; }
   look_.env = map.env;
   // --- materiales: tabla del JSON (valores del juego web) o, si falta, los del .glb ---
@@ -593,8 +687,8 @@ void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
       if (!m.tex.empty()) {
         auto ti = texIndex.find(m.tex);
         if (ti == texIndex.end()) {
-          unsigned t = loadTexture("textures/" + m.tex + ".png", true);
-          if (t) { texIds_.push_back(t); ti = texIndex.emplace(m.tex, (int)texIds_.size() - 1).first; }
+          unsigned nt = 0, t = loadMapTexture(m.tex, nt);
+          if (t) { texIds_.push_back(t); nrmIds_.push_back(nt); texNames_.push_back(m.tex); ti = texIndex.emplace(m.tex, (int)texIds_.size() - 1).first; }
         }
         if (ti != texIndex.end()) r.tex = ti->second;
       }
@@ -759,6 +853,8 @@ void Renderer::buildShadow() {
 /// Pinta en el mapa de sombras dinámico los modelos del fotograma anterior (un fotograma de retraso: imperceptible, y sin tocar el juego).
 void Renderer::renderDynShadows() {
   if (!dynFbo_ || !dynSize_) { casters_.clear(); castersPrev_.clear(); return; }
+  // como la web (`shadowEvery`): el mapa de sombras se repinta cada 2 (Alta) o 3 (Media) fotogramas; los intermedios reutilizan el anterior
+  if (++shadowFrame_ % shadowEveryOf(quality_) != 0) { casters_.clear(); return; }
   castersPrev_.swap(casters_);
   casters_.clear();
   glBindFramebuffer(GL_FRAMEBUFFER, dynFbo_);
@@ -797,6 +893,11 @@ void Renderer::drawBatches(bool blendPass) {
     glUniform1f(uAlpha_, m.alpha);
     glUniform1f(uSpec_, m.spec);
     if (m.tex != lastTex) {
+      const unsigned nrm = m.tex >= 0 && !m.blend ? nrmIds_[(size_t)m.tex] : 0;
+      glActiveTexture(GL_TEXTURE3);
+      glBindTexture(GL_TEXTURE_2D, nrm ? nrm : whiteTex_);
+      glActiveTexture(GL_TEXTURE0);
+      glUniform1f(uBump_, nrm ? 0.7f : 0.0f);
       glBindTexture(GL_TEXTURE_2D, m.tex >= 0 ? texIds_[(size_t)m.tex] : whiteTex_);
       glUniform2f(uUVs_, m.tex >= 0 ? m.u : 1.0f, m.tex >= 0 ? m.v : 1.0f);
       lastTex = m.tex;
@@ -865,6 +966,7 @@ void Renderer::beginFrame(const CameraView& cam) {
   glUniform3f(uFogCol_, env.fog.x, env.fog.y, env.fog.z);
   glUniform1f(uFogDen_, env.density);
   glUniform1i(uTex_, 0);
+  glUniform1i(uNrm_, 3);
   glUniform1i(uShTex_, 1);
   glUniform1i(uDyTex_, 2);
   glUniform1f(uDynOn_, dynFbo_ ? 1.0f : 0.0f);
@@ -1155,10 +1257,10 @@ void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* 
   glUniformMatrix4fv(umShVP_, 1, GL_FALSE, shadowVP_.m);
   glUniform1i(umShTex_, 1);
   glUniform1i(umDyTex_, 2);
-  glUniform1f(umDynOn_, 0.0f);  // los modelos solo reciben la sombra estática (la propia daría acné)
+  glUniform1f(umDynOn_, curShadows_ && dynFbo_ ? 1.0f : 0.0f);  // los soldados reciben la sombra del mapa y la de los demás (y la propia)
   glUniform1f(umSpec_, modelSpec_);
   glActiveTexture(GL_TEXTURE2);
-  glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
+  glBindTexture(GL_TEXTURE_2D, dynFbo_ ? dynTex_ : (shadowSize_ ? shadowTex_ : whiteTex_));
   glActiveTexture(GL_TEXTURE0);
   glUniform2f(umShOn_, curShadows_ && shadowSize_ ? (quality_ == Quality::Alta ? 2.0f : 1.0f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
   glActiveTexture(GL_TEXTURE1);
@@ -1212,7 +1314,7 @@ void Renderer::bloomPass() {
   glUniform1f(uBloomMode_, 0.0f); glUniform2f(uBloomDir_, 0, 0);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   glUniform1f(uBloomMode_, 1.0f);
-  for (int it = 0; it < 2; ++it) {
+  for (int it = 0, nIt = quality_ == Quality::Alta ? 2 : 1; it < nIt; ++it) {
     glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[1]);
     glBindTexture(GL_TEXTURE_2D, bloomTex_[0]);
     glUniform2f(uBloomDir_, 1.0f / (float)bw_, 0);
@@ -1294,7 +1396,8 @@ void Renderer::destroy() {
   if (fxVbo_) glDeleteBuffers(1, &fxVbo_);
   if (fxVao_) glDeleteVertexArrays(1, &fxVao_);
   for (unsigned t : texIds_) glDeleteTextures(1, &t);
-  texIds_.clear();
+  for (unsigned t : nrmIds_) if (t) glDeleteTextures(1, &t);
+  texIds_.clear(); nrmIds_.clear(); texNames_.clear();
   if (skyTex_) glDeleteTextures(1, &skyTex_);
   if (hudTex_) glDeleteTextures(1, &hudTex_);
   if (fontTex_) glDeleteTextures(1, &fontTex_);

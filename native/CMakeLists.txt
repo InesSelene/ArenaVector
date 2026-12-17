@@ -53,7 +53,7 @@ target_include_directories(arena_core PUBLIC engine ${cgltf_SOURCE_DIR})
 target_link_libraries(arena_core PUBLIC nlohmann_json::nlohmann_json)
 
 # --- Red Wi-Fi (sockets POSIX, protocolo de plugins/lan): sin OpenGL ni SDL ---
-add_library(arena_net STATIC net/lan.cpp)
+add_library(arena_net STATIC net/lan.cpp net/inet.cpp)
 target_include_directories(arena_net PUBLIC net)
 target_link_libraries(arena_net PUBLIC nlohmann_json::nlohmann_json)
 
@@ -118,5 +118,8 @@ else()
     target_compile_definitions(arena_net_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
     target_link_libraries(arena_net_tests PRIVATE arena_game)
     add_test(NAME red_lan COMMAND arena_net_tests)
+    add_executable(arena_inet_tests tests/test_inet.cpp)
+    target_link_libraries(arena_inet_tests PRIVATE arena_net pthread)
+    add_test(NAME red_internet COMMAND arena_inet_tests)
   endif()
 endif()

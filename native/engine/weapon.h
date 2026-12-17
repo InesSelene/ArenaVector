@@ -66,6 +66,7 @@ class WeaponState {
   // --- estado observable (HUD, vista, arma en pantalla) ---
   float ads() const { return ads_; }
   bool reloading() const { return reloadT_ > 0; }
+  float reloadDur() const { return reloadDur_; }
   float reloadProgress() const { return reloadT_ > 0 ? 1.0f - reloadT_ / reloadDur_ : 0.0f; }
   float chargeFrac() const { return cur().def && cur().def->charge > 0 ? chargeT_ / cur().def->charge : 0.0f; }
   bool overheated() const { return overheated_; }

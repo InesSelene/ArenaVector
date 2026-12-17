@@ -1,6 +1,7 @@
 // Ciclo día/noche y clima en tiempo real (port de client/src/game/maps/ambience.js).
 // Todo sale de {fase del día, semilla, segundos}: sin ajustes de usuario. De noche (o con luz muy baja) se activa sola la visión nocturna.
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <string>
 
@@ -25,6 +26,9 @@ class Ambience {
   /// Tipo de partículas del clima actual ("", "rain", "snow", "ash") e intensidad 0..1.
   const std::string& fx() const { return fx_; }
   float fxIntensity() const { return fxI_; }
+  /// Estado de red (como `ambience.state()` / `sync()` de la web): fase base, semilla y segundos.
+  void netState(float& p, uint32_t& s, float& t) const { p = phase0_; s = seed_; t = t_; }
+  void sync(float p, uint32_t s, float t) { phase0_ = p - std::floor(p); seed_ = s; t_ = t; apply(1.0f); }
   const std::string& weatherKey() const { return wkey_; }
   float time() const { return t_; }
 

@@ -34,6 +34,8 @@ struct Bot {
   PlayerState ps;                // pies, velocidad, yaw del cuerpo, pitch
   Vitals vit;
   WeaponState wpn;
+  float nrT = 0, nrD = 1, nAds = 0;      // jugador remoto: recarga en curso (restante/duración, mensaje `reload`) y apuntado (`ads`)
+  bool nrSent = false;                   // anfitrión: ya se difundió la recarga de este bot
   bool crouch = false, remote = false;  // remote: jugador de red (sin IA; su estado llega por la red)
   bool gone = false;             // hueco libre (el jugador de red salió): ni se dibuja ni cuenta
   char nid[12] = "";             // id de red del protocolo LAN ("h", "p1", "bot0"...)

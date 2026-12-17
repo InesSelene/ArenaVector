@@ -55,10 +55,15 @@ class Renderer {
   static int msaaOf(Quality q) { return q == Quality::Baja ? 0 : 4; }
   /// Anisotropía de texturas por calidad: Baja 1 (trilineal), Media 4, Alta 8.
   static float anisoOf(Quality q) { return q == Quality::Baja ? 1.0f : (q == Quality::Media ? 4.0f : 8.0f); }
-  /// Resplandor de emisivos (solo Alta).
-  static bool bloomOf(Quality q) { return q == Quality::Alta; }
-  /// Alta: los soldados proyectan sombra dinámica sobre el mapa (mapa de profundidad 1024 con los modelos del fotograma anterior).
-  static int dynShadowSizeOf(Quality q) { return q == Quality::Alta ? 1024 : 0; }
+  /// Resplandor de emisivos: Media (1/8 de resolución, un desenfoque) y Alta (1/4, dos desenfoques). Baja no lo lleva.
+  static bool bloomOf(Quality q) { return q != Quality::Baja; }
+  /// Texturas del mapa: Baja 256 px; Media/Alta 512 px con mapa de relieve (normales generados al cargar, como la web).
+  static int texSizeOf(Quality q) { return q == Quality::Baja ? 256 : 512; }
+  static bool bumpOf(Quality q) { return q != Quality::Baja; }
+  /// Media y Alta: los soldados proyectan y reciben sombra dinámica (mapa de profundidad 1024 con los modelos del fotograma anterior).
+  static int dynShadowSizeOf(Quality q) { return q == Quality::Baja ? 0 : 1024; }
+  /// El mapa de sombras dinámico se repinta cada N fotogramas (la web: Alto 2, Medio 3).
+  static int shadowEveryOf(Quality q) { return q == Quality::Alta ? 2 : 3; }
 
   void beginFrame(const CameraView& cam);  // dibuja el mapa en el FBO de escala (o directo) y lo copia a pantalla
 
@@ -114,6 +119,8 @@ class Renderer {
   /// Material listo para dibujar (tabla `mats` del JSON o, si falta, el del .glb).
   struct RMat { Vec3 base, emit; float alpha = 1, u = 1, v = 1; bool unlit = false, blend = false, doubleSided = false; int tex = -1; float spec = 0; float pulse[3] = {0, 0, 0}; };
   unsigned loadTexture(const std::string& rel, bool repeat);
+  unsigned loadMapTexture(const std::string& name, unsigned& normalTex);
+  void reloadMapTextures();
   void buildShadow();
   void drawSky(const CameraView& cam, float aspect);
   void createTargets();
@@ -138,7 +145,7 @@ class Renderer {
   unsigned resFbo_ = 0, msColorRb_ = 0, bloomTex_[2] = {0, 0}, bloomFbo_[2] = {0, 0};
   int bw_ = 0, bh_ = 0;
   unsigned dynTex_ = 0, dynFbo_ = 0;
-  int dynSize_ = 0, uBloomTex_ = -1, uBloomDir_ = -1, uBloomMode_ = -1, umSpec_ = -1, uSpec_ = -1, uoSpec_ = -1, uoDyTex_ = -1, uoDynOn_ = -1, uDyTex_ = -1, uDynOn_ = -1, umDyTex_ = -1, umDynOn_ = -1, uSdbVP_ = -1, uSdbBones_ = -1;
+  int shadowFrame_ = 0, dynSize_ = 0, uBloomTex_ = -1, uBloomDir_ = -1, uBloomMode_ = -1, umSpec_ = -1, uSpec_ = -1, uoSpec_ = -1, uoDyTex_ = -1, uoDynOn_ = -1, uDyTex_ = -1, uDynOn_ = -1, umDyTex_ = -1, umDynOn_ = -1, uSdbVP_ = -1, uSdbBones_ = -1;
   float maxAniso_ = 1;
   struct DynCaster { int id; int n; Mat4 bones[16]; };
   std::vector<DynCaster> casters_, castersPrev_;
@@ -153,9 +160,10 @@ class Renderer {
   Look look_;
   Mat4 shadowVP_{};
   Vec3 bmin_, bmax_;
-  std::vector<unsigned> texIds_;     // texturas del mapa (índice = RMat::tex)
+  std::vector<unsigned> texIds_, nrmIds_;  // texturas del mapa (índice = RMat::tex) y sus mapas de normales (0 = sin relieve)
+  std::vector<std::string> texNames_;
   std::vector<RMat> rmats_;
-  int uTex_ = -1, uUVs_ = -1, uShVP_ = -1, uShOn_ = -1, uShTex_ = -1, uEmitT_ = -1, uSkyTex_ = -1, uSkyR_ = -1, uSkyU_ = -1, uSkyF_ = -1, uSkyTint_ = -1, uSkyRot_ = -1, uSdVP_ = -1;
+  int uBump_ = -1, uNrm_ = -1, uTex_ = -1, uUVs_ = -1, uShVP_ = -1, uShOn_ = -1, uShTex_ = -1, uEmitT_ = -1, uSkyTex_ = -1, uSkyR_ = -1, uSkyU_ = -1, uSkyF_ = -1, uSkyTint_ = -1, uSkyRot_ = -1, uSdVP_ = -1;
   int uoShVP_ = -1, uoShOn_ = -1, uoShTex_ = -1;
   int uVP_ = -1, uEye_ = -1, uHemiS_ = -1, uHemiG_ = -1, uSunDir_ = -1, uSunCol_ = -1, uFogCol_ = -1, uFogDen_ = -1, uBase_ = -1, uEmit_ = -1, uAlpha_ = -1;
   int uHudScr_ = -1, uHudTex_ = -1, uHudFont_ = -1, uBlitTex_ = -1;

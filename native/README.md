@@ -104,7 +104,34 @@ Límites conocidos: no se sincronizan las armas del suelo (`pk`/`drop`/`pick`/`g
 - **Menu**: camara y escena de `camFor('main')` (`Game::menuCamera`), soldado en `ENV.showcase` (`MapData::showcase`), velo e indicaciones de `#ui::before`, texto vertical (`ui::textUp`), fundido/deslizamiento de pantalla (`ui::setAlpha/setOffset`) y barra de seleccion animada. Personalizar usa la misma camara con las vistas de `customize.js`.
 - Referencias web: `tools/webref2.mjs` (Playwright + Vite). Comparativas y diferencias: ver `igual2/diferencias.md` en la carpeta de salida.
 
+## Hecho (N8, parte 1: huecos visuales)
+
+- **Texturas y relieve**: `data/textures/*.png` ahora son de 512 px (como Medio/Alto de la web; +~100 KB en el APK, los PNG comprimen bien). Media/Alta las usan tal cual y generan el mapa de normales al cargar con el algoritmo de `Textures.js` (luminancia envolvente + diferencias centrales, intensidades por textura), así que los mapas de relieve no pesan nada en el APK. Baja reduce a 256 al cargar y no tiene relieve. El shader del mapa calcula el marco tangente por derivadas (nivel 0,7 como Babylon) y recalcula hemisférica, sol y especular con la normal perturbada. Cambiar la calidad en caliente recarga las texturas.
+- **Sombras**: el mapa de sombras dinámico (soldados) se repinta cada 2 fotogramas en Alta y cada 3 en Media (`shadowEvery` de la web); los intermedios reutilizan el anterior. Media también tiene sombra de soldados (1024). Los soldados reciben sombra del mapa y de los demás (y la propia). El mapa estático (el sol y la geometría no se mueven) se dibuja una sola vez: repintarlo cada 2-3 fotogramas no cambiaría nada y costaría mucho en gama baja.
+- **Resplandor** también en Media (a 1/8 de resolución y un solo desenfoque; Alta a 1/4 y dos). Baja no lo lleva.
+- **Menú y Personalizar** usan el ambiente real (ciclo día/noche, clima y partículas, visión nocturna verde de noche), el mismo `amb_` que la partida, en vez de un día despejado fijo.
+
+## Hecho (N8, parte 2: Armero y Personalizar como la web)
+
+- **Armero** con la navegación de `armory.js`: barra superior (ATRÁS / EQUIPAMIENTO / EQUIPAR COMO PRINCIPAL|SECUNDARIA), vista de inicio con tres tarjetas (PRINCIPAL, SECUNDARIA, GRANADA; chips de accesorios, CAMBIAR y PERSONALIZAR), vista de elección de arma (rejilla con barras) y la mesa de trabajo (lista, arma, tarjeta). Atrás vuelve de la mesa/elección al inicio y del inicio al menú. Las armas elegidas se guardan (`wp=`/`ws=` en `ajustes.txt`) y son las que lleva el jugador al empezar (intercambio si la elegida ya estaba en la otra ranura, como `setSlot`). Capturas: `--armory home|pick|ARMA`.
+- **Personalizar**: las pestañas van en una sola fila con desplazamiento automático a la elegida.
+- Pendiente: variante de escritorio (>520 px de alto) de estos menús y del HUD, y el arrastre con el dedo de las pestañas.
+
+## Hecho (N8, parte 3: Wi-Fi, huecos cerrados)
+
+Mismos mensajes que `Game.js`: `pk {i,on}` (armas del mapa), `drop {id,w,a,r,p}` / `dropgone {id}` (soltadas; el anfitrión las crea al morir alguien o al cambiar arma y las difunde), `pick {kind,id,cw}` (cliente -> anfitrión, que valida a menos de 3,5 m, suelta el arma cambiada a 2,4 m y responde `got {w,a,r}`), `boom {id,p,r}` (explosión de cohete: el cliente ya no explota los suyos, solo pinta el `boom`), `reload {id,d}` y `ads {id,v}` (se ven en el soldado remoto), y el ambiente (`amb: {p,s,t}` en el `welcome`, más un mensaje `amb {p,s,t0}` al empezar porque el anfitrión nativo reinicia el reloj). El `welcome` lleva ahora el estado de `pk` y `drops`. Granadas (`gr`) ya iban. Prueba `red_lan` ampliada: ambiente, recogida con `got`/`pk`/`drop`, `reload` y `ads`. Sin probar en test: `boom` (solo el camino de código) y el ambiente contra un anfitrión web real.
+
+## Hecho (N8, parte 4: Internet nativo↔nativo)
+
+Menú MULTIJUGADOR > **POR INTERNET**: **CREAR SALA** (muestra un código de 6 dígitos; la sala sigue siendo también visible por Wi-Fi) y **UNIRSE CON CODIGO** (teclado numérico). Código en `net/inet.{h,cpp}`, sin hilos (todo avanza con `poll()`), probado en `tests/test_inet.cpp` (ctest `red_internet`).
+
+- **Señalización**: cliente MQTT 3.1.1 mínimo (QoS 0) por TCP 1883 contra `broker.emqx.io` y, si falla, `broker.hivemq.com` (reserva por orden, 4-5 s por broker). Temas `arenavector/v1/room/<código>/in` (el anfitrión escucha; el cliente publica `{"t":"join","cid","ep"}`) y `.../out/<cid>` (el anfitrión responde `{"t":"ok","ep"}`).
+- **NAT**: cada par abre su socket UDP, pregunta su dirección pública a STUN (`stun.l.google.com:19302`, Binding con XOR-MAPPED-ADDRESS) y ambos se envían sondas a la dirección del otro (hole punching).
+- **Transporte**: flujo fiable y ordenado sobre el UDP (paquetes `P/D/A/F`, segmentos de 1000 B, ventana de 24, reenvío a 0,25 s, `F` al cerrar). Un puente por 127.0.0.1 enlaza ese flujo con el `LanHost` del anfitrión (una conexión por par) y con un puerto local al que se conecta el `LanClient` del cliente: el juego usa el mismo protocolo JSON de siempre sin cambios.
+- **Pruebas**: `AV_MQTT="host:puerto,..."` y `AV_STUN="host:puerto"` sustituyen a los servidores públicos. El test levanta un broker MQTT falso y un STUN falso en 127.0.0.1 (el primer broker de la lista está cerrado para probar la reserva), crea sala, une un cliente, intercambia hello/welcome y 20 mensajes de 30 KB en orden por el puente y comprueba la baja. El contenedor bloquea el STUN/MQTT públicos, así que **no se ha probado contra los servidores reales ni con NAT reales**.
+- **Fuera de alcance**: relé (TURN o servidor propio). Si el NAT es simétrico en alguno de los lados (muchas redes móviles 4G/5G con CGNAT) no hay conexión y se muestra el error. Otros límites: DNS bloqueante al empezar, dos salas con el mismo código aleatorio en el mismo broker se mezclarían (1 entre un millón), el broker público ve el código y las direcciones IP:puerto, y el tráfico del juego va sin cifrar.
+
 ## Siguientes pasos
 
-- Sombras de objetos dinamicos, sonido, sincronizar armas del suelo y ambiente en red.
-- **N5 internet nativo↔nativo**: STUN + MQTT para el emparejamiento (fuera de esta pasada; hoy solo Wi-Fi/LAN).
+- Sonido.
+- Internet con relé para NAT simétricos (hoy solo hole punching).

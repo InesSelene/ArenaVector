@@ -18,6 +18,7 @@
 #include "fx.h"
 #include "gltf_loader.h"
 #include "hud.h"
+#include "inet.h"
 #include "nav.h"
 #include "input.h"
 #include "renderer.h"
@@ -38,6 +39,9 @@ struct RayResult {
   int actor = -1;   // combatiente alcanzado: 0 = jugador, 1.. = bots
   bool head = false;
 };
+
+/// Texto del HUD: mayúsculas sin acentos (menu_net.cpp).
+std::string inetPlain(const std::string& s);
 
 class Game {
  public:
@@ -70,6 +74,8 @@ class Game {
   Renderer& renderer() { return renderer_; }
   const PlayerState& player() const { return player_; }
   PlayerState& playerMut() { return player_; }  // pruebas
+  size_t mapPickCount() const { return mapPickCount_; }
+  const WeaponState& weapon() const { return wpn_; }
   const CollisionWorld& world() const { return world_; }
   WeaponState& weaponState() { return wpn_; }
   const std::vector<Dummy>& dummies() const { return dummies_; }
@@ -260,6 +266,17 @@ class Game {
   float hurtFlash_ = 0, deadT_ = 0;
   struct Feed { char text[48] = ""; float t = 0; };
   Feed feed_[4];
+  bool nAmbOk_ = false;                   // cliente: ambiente recibido del anfitrión (se reaplica al recargar el mapa)
+  float nAmbP_ = 0, nAmbT_ = 0;
+  uint32_t nAmbS_ = 0;
+  int dropCtr_ = 0;
+  float pickReqT_ = 0;
+  bool sentAds_ = false, sentRel_ = false;
+  PickSpot* addDrop(const WeaponDef* d, int ammo, int reserve, const Vec3& pos, const char* id);
+  void pickConsumed(int idx);                       // anfitrión: difunde `pk`/`dropgone`
+  void netGrantPick(int actor, int conn, const nlohmann::json& j);
+  void netPickMsg(const std::string& t, const nlohmann::json& j);   // cliente: pk, drop, dropgone, got
+  void netBroadcastDrop(const PickSpot& s);
   size_t mapPickCount_ = 0;  // las primeras entradas de picks_ son del mapa; después, hasta kMaxDrops soltadas
   char tip_[64] = "";
   char prompt_[96] = "";
@@ -273,6 +290,9 @@ class Game {
   // --- red (game_net.cpp) ---
   net::LanHost nhost_;
   net::LanClient ncli_;
+  net::InetHost ihost_;    // sala por Internet (código de 6 dígitos): puentea a nhost_
+  net::InetClient icli_;   // unión por código: ofrece un puerto local para ncli_
+  bool keepInet_ = false;
   net::LanDiscovery ndisc_;
   NetRole nrole_ = NetRole::Off;
   char myNid_[12] = "h";
@@ -311,15 +331,13 @@ class Game {
   void drawMulti();
   bool multiAction(int id);
  public:
-  enum UiKind { KBtn = 0, KRow, KTab, KChip, KSwatch, KWeapon, KOpt, KText, KGhost };
+  enum UiKind { KBtn = 0, KRow, KTab, KChip, KSwatch, KWeapon, KOpt, KText, KGhost, KHit };
   struct UiBtn { float x = 0, y = 0, w = 0, h = 0; const char* label = ""; int id = 0; bool sel = false; bool swatch = false; unsigned rgb = 0; int kind = KBtn; const char* sub = ""; const char* icon = ""; };
  private:
   UiBtn ui_[48];
   int uiN_ = 0;
   float menuT_ = 0;
   Screen lastScr_ = Screen::Playing;      // transiciones de pantalla (fundido del velo y deslizamiento del contenido)
-  Ambience menuAmb_;                      // ambiente fijo de día para el fondo del menú (la web no oscurece el mapa del menú)
-  std::string menuAmbMap_;
   float scrT0_ = -10, pressT_ = -10;
   int pressId_ = -1, menuSel_ = 0;
   float lastDrawT_ = 0;
@@ -364,6 +382,9 @@ class Game {
   int prevGpu_ = -1;
   SoldierRig prevRig_;
   int custCat_ = 0, armWeapon_ = 0, armSlot_ = 0;
+  int armView_ = 2, armTarget_ = 0;       // Armero: vista (0 inicio con tarjetas, 1 elegir arma, 2 mesa de trabajo) y ranura que se edita (0 principal, 1 secundaria)
+  float tabScroll_ = 0;                   // Personalizar: desplazamiento de la fila de pestañas
+  std::string loadoutKey(int slot) const;  // arma elegida para la ranura 0 (principal) / 1 (secundaria)
   void refreshPlayerWeapons();
   const WeaponDef* pdef(const WeaponDef* base) const { return base ? pw_.find(base->key) : nullptr; }
   void loadPersonalization();

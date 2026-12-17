@@ -71,31 +71,31 @@
   },
   {
    "path": "textures/armor.png",
-   "bytes": 20258
+   "bytes": 31353
   },
   {
    "path": "textures/crate.png",
-   "bytes": 21307
+   "bytes": 31675
   },
   {
    "path": "textures/floor.png",
-   "bytes": 32822
+   "bytes": 45936
   },
   {
    "path": "textures/metal.png",
-   "bytes": 39653
+   "bytes": 72169
   },
   {
    "path": "textures/suit.png",
-   "bytes": 12642
+   "bytes": 30708
   },
   {
    "path": "textures/trim.png",
-   "bytes": 27600
+   "bytes": 39781
   },
   {
    "path": "textures/wall.png",
-   "bytes": 14024
+   "bytes": 20654
   },
   {
    "path": "ui/icons.json",
