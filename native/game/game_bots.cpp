@@ -46,10 +46,11 @@ void Game::addFeed(const char* text) {
   feed_[0].t = 5.0f;
 }
 
-void Game::applyPads(PlayerState& s) {
-  if (!s.grounded) return;
+bool Game::applyPads(PlayerState& s) {
+  if (!s.grounded) return false;
   for (const MapPad& p : map_.pads)
-    if (std::hypot(s.pos.x - p.pos.x, s.pos.z - p.pos.z) < 1.2f && s.pos.y < p.pos.y + 0.3f) { s.vel = p.vel; s.grounded = false; }
+    if (std::hypot(s.pos.x - p.pos.x, s.pos.z - p.pos.z) < 1.2f && s.pos.y < p.pos.y + 0.3f) { s.vel = p.vel; s.grounded = false; return true; }
+  return false;
 }
 
 /* ---------- alta de bots y reaparición ---------- */
@@ -139,6 +140,7 @@ void Game::damageActor(int victim, float amt, int attacker, bool head, const Vec
   const bool killed = v.damage(amt, self, time_);
   if (victim == kPlayerId) {
     hurtFlash_ = 0.16f;
+    audio().play(Snd::Hurt, 0.8f);
     if (!self) {  // indicador de dirección del golpe (hasta 4 a la vez)
       HitInd& h = hitInd_[hitIndN_ & 3];
       ++hitIndN_;
@@ -162,7 +164,7 @@ void Game::killActor(int victim, int attacker, bool head, const char* weapon) {
   if (attacker >= 0 && attacker != victim && attacker < actorCount()) std::snprintf(b, sizeof b, "%s > %s%s", actorName(attacker), actorName(victim), head ? " *" : "");
   else std::snprintf(b, sizeof b, "%s se ha caido (%s)", actorName(victim), weapon ? weapon : "");
   addFeed(b);
-  if (attacker == kPlayerId && victim != kPlayerId) { killT_ = 0.45f; hitHead_ = head; }
+  if (attacker == kPlayerId && victim != kPlayerId) { killT_ = 0.45f; hitHead_ = head; audio().play(Snd::Kill); }
   if (victim == kPlayerId) {
     deadT_ = 0;
     spawnDropAt(wpn_.cur(), player_.pos);  // en red solo el anfitrión suelta y difunde (`drop`)
@@ -404,6 +406,7 @@ void Game::botShoot(Bot& b, int id) {
   for (int o = 0; o < actorCount() && o < kMaxActors; ++o) if (acc[o] > 0) damageActor(o, acc[o], id, hd[o], b.ps.pos, def.name.c_str());
   lastShot_[id] = time_;
   b.muzzle = 0.06f;
+  shotSound(def, volAt(eye) * 0.8f, false, true);
   if (nrole_ == NetRole::Host && nStarted_) netFx(id, def, eye + base * 0.7f + Vec3{0, -0.25f, 0}, ends, nEnds);
 }
 

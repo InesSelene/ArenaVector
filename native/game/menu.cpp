@@ -16,7 +16,7 @@ namespace {
 enum Id {
   Play = 1, PickMap, OpenSettings, Back,
   MapBase = 10, MapRandom = 14,
-  QLow = 20, QMid, QHigh, SensDown = 30, SensUp, Fps30 = 40, Fps60, FpsMax,
+  QLow = 20, QMid, QHigh, SensDown = 30, SensUp, VolDown, VolUp, Fps30 = 40, Fps60, FpsMax,
   Resume = 50, ToMenu, Again,
   OpenCustom = 60, OpenArmory, OpenMulti
 };
@@ -149,14 +149,15 @@ void Game::layoutUi() {
       row(5, "VOLVER", Back);
       break;
     case Screen::Settings: {
-      row(0, "CALIDAD", 0); row(1, "SENSIBILIDAD", 0); row(2, "LÍMITE DE FPS", 0); row(3, "VOLVER", Back);
-      ui_[0].kind = ui_[1].kind = ui_[2].kind = KText; ui_[0].sub = ui_[1].sub = ui_[2].sub = "l";
+      row(0, "CALIDAD", 0); row(1, "SENSIBILIDAD", 0); row(2, "VOLUMEN", 0); row(3, "LÍMITE DE FPS", 0); row(4, "VOLVER", Back);
+      ui_[0].kind = ui_[1].kind = ui_[2].kind = ui_[3].kind = KText; ui_[0].sub = ui_[1].sub = ui_[2].sub = ui_[3].sub = "l";
       const float cw = 118 * k, ch = 50 * k, g = 8 * k, x0 = rx + rw - 3 * cw - 2 * g - 12 * k;
-      for (int r = 0; r < 3; ++r) {
+      for (int r = 0; r < 4; ++r) {
         const float cy = ry + (float)r * rp + rh * 0.5f;
         static char sv[16];
         if (r == 0) { box(x0 + cw * 0.5f, cy, cw, ch, "BAJA", QLow, set_.quality == 0, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, "MEDIA", QMid, set_.quality == 1, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "ALTA", QHigh, set_.quality == 2, KChip); }
         else if (r == 1) { std::snprintf(sv, sizeof sv, "%.1f", (double)set_.sens); box(x0 + cw * 0.5f, cy, cw, ch, "−", SensDown, false, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "+", SensUp, false, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, sv, 0, false, KText); }
+        else if (r == 2) { std::snprintf(sv, sizeof sv, "%d", set_.vol); box(x0 + cw * 0.5f, cy, cw, ch, "−", VolDown, false, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "+", VolUp, false, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, sv, 0, false, KText); }
         else { box(x0 + cw * 0.5f, cy, cw, ch, "30", Fps30, set_.fpsCap == 30, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, "60", Fps60, set_.fpsCap == 60, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "MAX", FpsMax, set_.fpsCap == 0, KChip); }
       }
       break;
@@ -185,6 +186,8 @@ void Game::uiAction(int id) {
     case QLow: case QMid: case QHigh: set_.quality = id - QLow; applySettings(true); break;
     case SensDown: set_.sens = std::max(0.4f, std::round((set_.sens - 0.1f) * 10.0f) / 10.0f); applySettings(true); break;
     case SensUp: set_.sens = std::min(2.5f, std::round((set_.sens + 0.1f) * 10.0f) / 10.0f); applySettings(true); break;
+    case VolDown: set_.vol = std::max(0, (set_.vol - 1) / 10 * 10); applySettings(true); break;
+    case VolUp: set_.vol = std::min(100, set_.vol / 10 * 10 + 10); applySettings(true); break;
     case Fps30: set_.fpsCap = 30; applySettings(true); break;
     case Fps60: set_.fpsCap = 60; applySettings(true); break;
     case FpsMax: set_.fpsCap = 0; applySettings(true); break;

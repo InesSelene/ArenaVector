@@ -10,6 +10,7 @@
 #include "data.h"
 #include "ambience.h"
 #include "attachments.h"
+#include "audio.h"
 #include "loadout.h"
 #include "bots.h"
 #include "model.h"
@@ -38,6 +39,7 @@ struct RayResult {
   int dummy = -1;
   int actor = -1;   // combatiente alcanzado: 0 = jugador, 1.. = bots
   bool head = false;
+  bool metal = false;   // impacto en el mapa: material metálico (sonido 'metal' en vez de 'wall')
 };
 
 /// Texto del HUD: mayúsculas sin acentos (menu_net.cpp).
@@ -189,6 +191,16 @@ class Game {
   void spawnProjectileImpl(int owner, const Vec3& o, const Vec3& dir, const WeaponDef* def);
   void updateProjectiles(float dt);
   void explode(const Projectile& p, const Vec3& c);
+  // --- sonido (game_sound.cpp): mismos disparadores que la web ---
+  float volAt(const Vec3& p) const;                       // volAt() de Game.js: 1 - distancia/70 a la cámara
+  void boomFx(const Vec3& c, float radius);               // fx_.boom + audio 'boom' por distancia + zumbido si está cerca
+  void shotSound(const WeaponDef& d, float vol, bool supp, bool forceShot = false);
+  void reloadSounds(float prev, float cur);               // etapas de la recarga del arma en mano (las del viewmodel de la web)
+  void remoteReloadSounds(Bot& b, float prevT);
+  void uiSound(int id, int kind, bool sel);
+  int shotN_ = 0, shellN_ = -1;
+  float prevRl_ = 0;
+  bool rlPartial_ = false;
   // --- granadas (game_grenade.cpp) ---
   void updateGrenades(float dt);
   void explodeGrenade(const Grenade& g);
@@ -221,7 +233,7 @@ class Game {
   void botAlert(Bot& b, const Vec3& from);
   void drawBot(const Bot& b, int bi);
   void addFeed(const char* text);
-  void applyPads(PlayerState& s);
+  bool applyPads(PlayerState& s);
   float rnd() { return brng_.uni(); }
   float rr(float a, float b) { return a + (b - a) * brng_.uni(); }
   void setTip(const char* msg);

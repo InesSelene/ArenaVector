@@ -26,12 +26,19 @@ static Vec3 closestPointTriangle(const Vec3& p, const Vec3& a, const Vec3& b, co
 }
 
 void CollisionWorld::build(const GltfScene& scene, float cellSize) {
-  tris_.clear();
+  tris_.clear(); metal_.clear();
   for (const GltfPrim& p : scene.prims) {
     if (!p.collision) continue;
-    for (size_t k = 0; k + 2 < p.idx.size(); k += 3)
+    uint8_t metal = 0;
+    if (p.material >= 0 && (size_t)p.material < scene.materials.size()) {
+      const std::string& nm = scene.materials[(size_t)p.material].name;
+      for (const char* key : {"Metal", "Rib", "Trim", "Ring", "Core"}) if (nm.find(key) != std::string::npos) metal = 1;
+    }
+    for (size_t k = 0; k + 2 < p.idx.size(); k += 3) {
+      metal_.push_back(metal);
       for (int v = 0; v < 3; ++v)
         for (int c = 0; c < 3; ++c) tris_.push_back(p.pos[p.idx[k + v] * 3 + c]);
+    }
   }
   const size_t n = tris_.size() / 9;
   cell_ = cellSize;
@@ -178,6 +185,7 @@ bool CollisionWorld::raycast(const Vec3& o, const Vec3& dir, float maxDist, floa
   Vec3 n = normalize(cross(b - a, c - a));
   if (dot(n, dir) > 0) n = n * -1.0f;
   dist = best; normal = n;
+  lastMetal_ = (size_t)bestTri < metal_.size() && metal_[(size_t)bestTri] != 0;
   return true;
 }
 

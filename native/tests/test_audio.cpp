@@ -8,6 +8,7 @@
 #include "assets.h"
 #include "audio.h"
 #include "data.h"
+#include "settings.h"
 
 using namespace av;
 
@@ -96,6 +97,14 @@ int main() {
   // el ring (zumbido) cierra el pasa-bajos: tras un boom cercano el tono de 4200 Hz se oye aunque haya silencio
   { Mixer a; a.setEnabled(true); a.ring(1.0f); const Stat s = renderSecs(a, 1.0f); CHECK(s.peak > 0.005f && s.peak <= 1.0f, "ring: pico %.4f", (double)s.peak); }
 
+  { // el ajuste Volumen se guarda y se lee (clave vol), por defecto 80 y acotado a 0..100
+    Settings a; CHECK(a.vol == 80, "vol por defecto %d", a.vol);
+    a.vol = 35; const std::string f = std::string(ARENA_DATA_DIR) + "/../build-native/ajustes_test_audio.txt";
+    CHECK(saveSettings(f, a), "guardar ajustes");
+    Settings b; CHECK(loadSettings(f, b) && b.vol == 35, "leer vol=%d", b.vol);
+    b.vol = 250; clampSettings(b); CHECK(b.vol == 100, "clamp alto"); b.vol = -3; clampSettings(b); CHECK(b.vol == 0, "clamp bajo");
+    std::remove(f.c_str());
+  }
   std::printf(g_fail ? "audio: %d FALLOS\n" : "audio: OK (%d muestras)\n", g_fail ? g_fail : loaded);
   return g_fail ? 1 : 0;
 }

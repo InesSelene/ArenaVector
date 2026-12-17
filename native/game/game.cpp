@@ -182,7 +182,7 @@ RayResult Game::castRay(const Vec3& o, const Vec3& d, float maxDist, int exclude
   RayResult r;
   float wd;
   Vec3 wn;
-  if (world_.raycast(o, d, maxDist, wd, wn)) { r.kind = RayResult::World; r.dist = wd; r.normal = wn; maxDist = wd; }
+  if (world_.raycast(o, d, maxDist, wd, wn)) { r.kind = RayResult::World; r.dist = wd; r.normal = wn; r.metal = world_.lastHitMetal(); maxDist = wd; }
   for (size_t i = 0; i < dummies_.size(); ++i) {
     const Dummy& m = dummies_[i];
     if (m.dead) continue;
@@ -213,6 +213,7 @@ bool Game::damageDummy(int i, float dmg, bool head) {
   if (m.hp <= 0) {
     m.hp = 0; m.dead = true; m.respawnT = kDummyRespawn;
     ++pv_.kills; killT_ = 0.45f;
+    audio().play(Snd::Kill);
     return true;
   }
   return false;
@@ -226,7 +227,7 @@ void Game::fireShot() {
   flashRot_ = wpn_.rng.uni();
   const Vec3 o = eye(), dir = aimDir();
   const float sp = wpn_.spread(std::sqrt(player_.vel.x * player_.vel.x + player_.vel.z * player_.vel.z), player_.grounded);
-  if (d.hasProjectile) { spawnProjectile(o, wpn_.jitter(dir, sp)); return; }
+  if (d.hasProjectile) { spawnProjectile(o, wpn_.jitter(dir, sp)); shotSound(d, 1.0f, false); return; }
   const Vec3 col = d.rgb();
   const bool beam = d.type == "beam", rail = d.key == "rail";
   const float width = beam ? 0.04f : (rail ? 0.07f : (d.pellets > 1 ? 0.016f : 0.025f)), life = rail ? 0.25f : (beam ? 0.05f : 0.07f);
@@ -236,9 +237,13 @@ void Game::fireShot() {
   bool headA[kMaxActors] = {};
   lastShot_[kPlayerId] = time_;
   shotEndN_ = 0;
+  bool firstWorld = false, firstMetal = false;
+  float shieldBefore[kMaxActors];
+  for (int a = 0; a < kMaxActors && a < actorCount(); ++a) shieldBefore[a] = vitalsOf(a).sh;
   for (int p = 0; p < d.pellets; ++p) {
     const Vec3 dd = wpn_.jitter(dir, sp);
     const RayResult h = castRay(o, dd, d.range, kPlayerId);
+    if (p == 0) { firstWorld = h.kind == RayResult::World; firstMetal = h.metal; }
     const float dist = h.kind == RayResult::None ? std::min(d.range, 120.0f) : h.dist;
     const Vec3 end = o + dd * dist;
     if (shotEndN_ < 8) shotEnd_[shotEndN_++] = end;
@@ -253,6 +258,14 @@ void Game::fireShot() {
       headAcc[h.dummy] |= h.head;
       fx_.hitSpark(end, dd * -1.0f, {1.0f, 0.8f, 0.5f}, beam ? 1 : 4);
     }
+  }
+  shotSound(d, 1.0f, false);
+  if (firstWorld && d.type != "beam" && shotN_++ % 2 == 0) audio().play(firstMetal ? Snd::Metal : Snd::Wall, 0.7f);  // impacto en pared/metal: 1 de cada 2 disparos
+  {  // golpe a enemigo: cabeza > escudo > carne (tras el daño ya no se sabe si tenía escudo: se mira antes)
+    bool anyHit = false, head = false, shield = false;
+    for (int i = 0; i < kMaxDummies && i < (int)dummies_.size(); ++i) if (acc[i] > 0) { anyHit = true; head |= headAcc[i]; }
+    for (int a = 1; a < kMaxActors && a < actorCount(); ++a) if (accA[a] > 0) { anyHit = true; head |= headA[a]; shield |= shieldBefore[a] > 0; }
+    if (anyHit) audio().play(head ? Snd::Head : shield ? Snd::HitS : Snd::HitF, 0.9f);
   }
   for (int i = 0; i < kMaxDummies && i < (int)dummies_.size(); ++i)
     if (acc[i] > 0) damageDummy(i, acc[i], headAcc[i]);
@@ -290,7 +303,7 @@ void Game::explode(const Projectile& p, const Vec3& c) {
   const WeaponDef& d = *p.def;
   const float R = d.projRadius;
   if (nrole_ == NetRole::Client) return;  // el efecto llega con `boom` del anfitrión
-  fx_.boom(c, R);
+  boomFx(c, R);
   if (nrole_ == NetRole::Host && nStarted_) nhost_.broadcast(nlohmann::json{{"t", "boom"}, {"id", ""}, {"p", nlohmann::json::array({std::round(c.x * 100.0f) / 100.0f, std::round(c.y * 100.0f) / 100.0f, std::round(-c.z * 100.0f) / 100.0f})}, {"r", R}});
   for (int i = 0; i < (int)dummies_.size(); ++i) {
     const Dummy& m = dummies_[(size_t)i];
@@ -464,6 +477,7 @@ void Game::updatePickups(float dt, InputState& in, bool pressPickup) {
     const int amount = s.drop ? s.ammo + s.reserve : def->mag + def->reserve;
     if (!def->hasHeat && wpn_.addAmmo(def, amount)) {
       consume();
+      audio().play(Snd::Pick);
       char b[64];
       std::snprintf(b, sizeof b, "+ MUNICION %s", def->shortName.c_str());
       setTip(b);
@@ -479,6 +493,7 @@ void Game::updatePickups(float dt, InputState& in, bool pressPickup) {
   wpn_.equip(wpn_.curIndex(), def, ammo, reserve);
   pickCd_ = 0.9f;
   setTip(def->name.c_str());
+  audio().play(Snd::Pick);
 }
 
 /* ---------- bucle ---------- */
@@ -489,7 +504,7 @@ void Game::stepFixed(InputState& in, bool first) {
   ControllerParams cp = params_;
   cp.speed *= (1.0f - crouchK_ * 0.45f) * (1.0f - wpn_.ads() * 0.25f) * (wpn_.cur().def ? wpn_.cur().def->moveK : 1.0f);  // agachado -45 %, apuntar -25 %, accesorios
   controllerStep(player_, cp, world_, kStep, dead ? 0.0f : in.moveY, dead ? 0.0f : in.moveX, !dead && in.jump && crouchK_ < 0.5f);
-  applyPads(player_);
+  if (applyPads(player_)) audio().play(Snd::Pad);
   nFallCd_ = std::max(0.0f, nFallCd_ - kStep);
   const bool lava = map_.killY > -1e8f && player_.pos.y < map_.killY, abyss = player_.pos.y < params_.fallLimit;
   if (nrole_ == NetRole::Client) {  // el anfitrión decide: se le avisa de la caída (una vez por segundo)
@@ -512,7 +527,8 @@ void Game::stepFixed(InputState& in, bool first) {
     if (dead) meleeT_ = 0;
   }
   // granada del jugador: pulsar (G / GRANADA) arranca el lanzamiento; la granada sale 0,3 s después (animación de la web: gr_release)
-  if (!dead && first && in.grenadePress && grenades_ > 0 && throwT_ <= 0 && !wpn_.reloading()) { --grenades_; throwT_ = 0.3f; }
+  if (!dead && first && in.grenadePress && grenades_ > 0 && throwT_ <= 0 && !wpn_.reloading()) { --grenades_; throwT_ = 0.3f; audio().play(Snd::GrPin); }
+  else if (!dead && first && in.grenadePress && grenades_ <= 0 && throwT_ <= 0) audio().play(Snd::Empty);
   if (throwT_ > 0 && (throwT_ -= kStep) <= 0) {
     throwT_ = 0;
     if (!dead) {
@@ -521,7 +537,16 @@ void Game::stepFixed(InputState& in, bool first) {
     }
   }
   wpn_.step(kStep, wi, ev_);
-  if (ev_.swapped && wpn_.cur().def) setTip(wpn_.cur().def->name.c_str());
+  if (ev_.swapped && wpn_.cur().def) { setTip(wpn_.cur().def->name.c_str()); audio().play(Snd::Swap); }
+  if (!dead) {
+    if (ev_.reloadStarted && wpn_.cur().def) rlPartial_ = wpn_.cur().ammo > 0 && !wpn_.cur().def->shells;
+    const float rp = wpn_.reloadProgress();
+    reloadSounds(prevRl_, rp);
+    prevRl_ = rp;
+    if (ev_.chargeStarted && wpn_.cur().def) audio().play(Snd::Charge, 0.7f, nullptr, wpn_.cur().def->charge);
+    if (ev_.emptyClick) audio().play(Snd::Empty);
+    if (ev_.overheated) audio().play(Snd::Vent, 0.5f);
+  }
   for (int i = 0; i < ev_.shots; ++i) fireShot();
   if (!dead) updatePickups(kStep, in, first && in.pickupPress);
   else hasPrompt_ = false;
@@ -585,12 +610,16 @@ void Game::update(float dt, InputState& in) {
     if (live) simIdle(dt); else time_ += dt > 0.1f ? 0.1f : dt;
     if (screen_ == Screen::Customize || screen_ == Screen::Armory) player_.yaw += dt * 0.12f;
     layoutUi();
-    if (in.backPress) { if (!handleBack()) quit_ = true; }
+    if (in.backPress) { if (!handleBack()) quit_ = true; else audio().play(Snd::UiBack); }
     else if (in.uiTap) {
       for (int i = 0; i < uiN_; ++i) {
         const UiBtn& b = ui_[i];
         if (in.uiX >= b.x && in.uiX <= b.x + b.w && in.uiY >= b.y && in.uiY <= b.y + b.h) {
-          if (b.kind == KRow && screen_ == Screen::Menu) menuSel_ = i;  // como `onpointerdown: mFocus(i)` de la web: la selección salta a la fila pulsada
+          if (b.kind == KRow && screen_ == Screen::Menu) {  // como `onpointerdown: mFocus(i)` de la web: la selección salta a la fila pulsada (suena ui_move y luego ui_ok)
+            if (menuSel_ != i) audio().play(Snd::UiMove);
+            menuSel_ = i;
+          }
+          uiSound(b.id, b.kind, b.sel);
           pressId_ = b.id; pressT_ = menuT_;
           uiAction(b.id);
           break;
