@@ -1,9 +1,9 @@
 /* Armero: mesa de trabajo. Lista vertical de armas (izq.), arma sobre la mesa (centro), tarjeta compacta (der.). Sobrio, fuente condensada, mayúsculas. */
 #armory{--lw:clamp(150px,19vw,230px);--rw:clamp(236px,28vw,330px);--ink2:#e9e4da;--mut:#a79f92;--hl:#e9e4da;--ln:rgba(255,255,255,.12);
   display:grid;grid-template-columns:var(--lw) minmax(0,1fr) var(--rw);grid-template-rows:auto auto minmax(0,1fr) auto;column-gap:14px;align-items:stretch;
-  padding:0 max(12px,env(safe-area-inset-right)) max(10px,var(--sb)) max(12px,env(safe-area-inset-left));font-family:var(--f);text-transform:uppercase;letter-spacing:.06em}
+  padding:0 max(12px,var(--sa-r)) max(10px,var(--sb)) max(12px,var(--sa-l));font-family:var(--f);text-transform:uppercase;letter-spacing:.06em}
 #armory>*{pointer-events:auto}
-#armory .aw-bar{grid-area:1/1/2/4;margin:0 calc(-1 * max(12px,env(safe-area-inset-right))) 0 calc(-1 * max(12px,env(safe-area-inset-left)));padding:max(4px,var(--st)) max(12px,env(safe-area-inset-right)) 4px max(12px,env(safe-area-inset-left));display:flex;align-items:center;gap:10px;
+#armory .aw-bar{grid-area:1/1/2/4;margin:0 calc(-1 * max(12px,var(--sa-r))) 0 calc(-1 * max(12px,var(--sa-l)));padding:max(4px,var(--st)) max(12px,var(--sa-r)) 4px max(12px,var(--sa-l));display:flex;align-items:center;gap:10px;
   background:linear-gradient(rgba(6,5,4,.82),rgba(6,5,4,.55));border-bottom:1px solid var(--ln);font:600 12px var(--f);color:var(--ink2);pointer-events:none}
 #armory .aw-bar i{flex:none;width:1px;height:12px;background:var(--ln)}#armory .aw-bar .dim{color:var(--mut)}
 #armory .aw-head{grid-area:2/1/3/3;pointer-events:none;padding:8px 0 6px}
