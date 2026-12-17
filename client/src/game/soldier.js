@@ -471,7 +471,8 @@ function setWeaponGlb(s, key) {
   const scene = s.root.getScene();
   if (s.armsNode) s.armsNode.dispose();
   const an = new B.TransformNode('arms', scene); an.parent = s.torso; s.armsNode = an;
-  const W = new V3(0.1, 0.4, 0.24), A = teamMat(s.lo.c1);
+  // porte natural: arma al costado derecho y algo retrasada para que la mano izquierda llegue al guardamanos sin cruzar el pecho (solo tercera persona)
+  const W = new V3(0.13, 0.37, 0.2), A = teamMat(s.lo.c1);
   const wp = buildWeapon(key, s.lo.c1, an, W, A); s.weapon = wp;
   const la = new B.TransformNode('lArm', scene); la.parent = an; la.position.set(-0.35, 0.53, 0); s.lArm = la;
   const wrist = new V3(0, -0.03, -0.05);

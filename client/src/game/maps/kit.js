@@ -34,7 +34,8 @@ export function makeKit(scene, renderer, LOW) {
   function ramp(cx, cz, len, rise, wid, axis, s, k = 'metal') {
     const L = Math.hypot(len, rise), a = Math.atan2(rise, len);
     const r = axis === 'x' ? blk(cx, 0, cz, L, 0.4, wid, k) : blk(cx, 0, cz, wid, 0.4, L, k);
-    r.position.y = rise / 2 - 0.12; if (axis === 'x') r.rotation.z = s * a; else r.rotation.x = s * a; return r;
+    r.position.y = rise / 2 - 0.12; if (axis === 'x') r.rotation.z = s * a; else r.rotation.x = s * a;
+    add(k, rampBody(scene, r, cx, cz, len, rise, wid, axis)); return r;
   }
   /** Fusiona por material y deja las mallas listas (colisión, sombras). M: {clave: material}. */
   function finish(M, { shadow = true } = {}) {
@@ -44,6 +45,28 @@ export function makeKit(scene, renderer, LOW) {
     }
   }
   return { LV, add, blk, deco, dbox, cyl, dcyl, ramp, finish };
+}
+
+/**
+ * Cuerpo macizo bajo una rampa (cuña: dos laterales triangulares y la pared del lado alto). Antes las rampas eran losas
+ * finas flotando inclinadas: vistas de cerca o desde abajo llenaban la pantalla con un plano torcido y parecía que la
+ * cámara se doblaba. Con la cuña se leen como una estructura sólida apoyada en el suelo.
+ */
+export function rampBody(scene, slab, cx, cz, len, rise, wid, axis) {
+  const L = Math.hypot(len, rise), loc = axis === 'x' ? new B.Vector3(L / 2, 0, 0) : new B.Vector3(0, 0, L / 2);
+  const hi = B.Vector3.TransformCoordinates(loc, slab.computeWorldMatrix(true)).y > rise / 2 ? 1 : -1;
+  const top = Math.max(0.05, rise - 0.35), hl = len / 2, hw = wid / 2 - 0.02;
+  // u: a lo largo de la rampa (hacia el lado alto), v: a lo ancho
+  const P = (u, y, v) => axis === 'x' ? [cx + hi * u, y, cz + v] : [cx + v, y, cz + hi * u];
+  const pos = [], idx = [];
+  // cada cara con las dos caras (vértices propios por lado, para que las normales no se anulen)
+  const face = (...pts) => { for (const f of [0, 1]) { const i = pos.length / 3, o = f ? [...pts].reverse() : pts; o.forEach((q) => pos.push(...q)); for (let k = 1; k < o.length - 1; k++) idx.push(i, i + k, i + k + 1); } };
+  for (const v of [-hw, hw]) face(P(-hl, 0, v), P(hl, 0, v), P(hl, top, v));
+  face(P(hl, 0, -hw), P(hl, 0, hw), P(hl, top, hw), P(hl, top, -hw));
+  const m = new B.Mesh('rampbody', scene), vd = new B.VertexData(), nrm = [];
+  vd.positions = pos; vd.indices = idx; B.VertexData.ComputeNormals(pos, idx, nrm); vd.normals = nrm;
+  vd.uvs = Array.from({ length: pos.length / 3 }, (_, i) => [pos[i * 3] / 4 + pos[i * 3 + 2] / 4, pos[i * 3 + 1] / 4]).flat();
+  vd.applyToMesh(m); return m;
 }
 
 /**

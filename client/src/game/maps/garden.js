@@ -2,6 +2,7 @@
 // unidas por rampas y plataformas de salto. Techo de cristal con el planeta a la vista. Compacto, para combate cercano.
 import { B } from '../../engine/babylon.js';
 import { mat } from '../../engine/Geometry.js';
+import { dressMap } from './dress.js';
 import { makeKit, makeSky, rng } from './kit.js';
 
 const MB = B.MeshBuilder;
@@ -144,5 +145,6 @@ export function build(scene, renderer, TX) {
   // luces colgantes
   for (const [x, z] of [[-14, -14], [14, -14], [-14, 14], [14, 14], [0, 0]]) { const l = MB.CreateSphere('lp', { diameter: 0.7, segments: 6 }, scene); l.position.set(x, 9.5, z); deco('lamp', l); dbox(x, 9.6, z, 0.06, 2.7, 0.06, 'rib'); }
   K.finish(M);
+  dressMap(scene, renderer, { shape: 'rect', hw: 31.2, hd: 31.2, h: 8, accent: '#9dffb0', tag: 'JRD-5', seed: 7, step: 8, x0: -24, z0: -24, segLen: 6.6, upper: false, strip: false, skip: (x, z) => Math.abs(x) < 3 || Math.abs(z) < 3, floor: [[-32, 32, -32, 32]], arrows: [[-16, 0.1], [16, 0.1]] });
   return { M, sky, tick: null, floor: fl };
 }

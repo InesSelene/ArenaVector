@@ -40,8 +40,14 @@ export class NavGraph {
       if (t && t.hit && t.pickedPoint.y > y + 0.45) return false;
     }
     if (this._blocked(x, y + 0.2, z, 0, 1, 0, 1.7)) return false;
+    if (this._inRamp(x, y + 0.5, z)) return false;
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { if (this._blocked(x, y + 0.5, z, dx, 0, dz, 0.5)) return false; }
     return true;
+  }
+  /** Dentro del hueco de una rampa maciza (sus caras laterales a ambos lados en un mismo eje). */
+  _inRamp(x, y, z) {
+    const hit = (dx, dz) => { RAY.origin.set(x, y, z); RAY.direction.set(dx, 0, dz); RAY.length = 14; const h = this.ph.scene.pickWithRay(RAY, levelOnly); return !!(h && h.hit && h.pickedMesh.name === 'rampbody'); };
+    return (hit(1, 0) && hit(-1, 0)) || (hit(0, 1) && hit(0, -1));
   }
   _edgeOk(a, b) {
     const dx = b[0] - a[0], dz = b[2] - a[2], dy = b[1] - a[1], L = Math.hypot(dx, dz);
