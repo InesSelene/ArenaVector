@@ -111,6 +111,145 @@ export function strip(path, w, t, up = [0, 0, 1]) {
   return loft(rings);
 }
 
+/* ---------- primitivas curvas (v2): normales suaves en superficies curvas, duras en aristas ---------- */
+const sgn = (x) => (x < 0 ? -1 : 1);
+const pw = (x, e) => sgn(x) * Math.pow(Math.abs(x), e);
+/** Malla de rejilla G[fila][col] con normales suaves por diferencias finitas. ref(p) da la dirección "hacia fuera" aproximada; sign invierte. */
+function gridPrim(G, closed, ref, sign = 1) {
+  const nv = G.length, nu = G[0].length, P = [], N = [], I = [];
+  for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const i0 = closed ? (i - 1 + nu) % nu : Math.max(i - 1, 0), i1 = closed ? (i + 1) % nu : Math.min(i + 1, nu - 1), j0 = Math.max(j - 1, 0), j1 = Math.min(j + 1, nv - 1);
+    let n = cross(sub(G[j][i1], G[j][i0]), sub(G[j1][i], G[j0][i]));
+    const r = ref(G[j][i]);
+    if (len(n) < 1e-10) n = r; else n = norm(n);
+    if (dot(n, r) * sign < 0) n = v3.mul(n, -1);
+    P.push(G[j][i]); N.push(sign < 0 ? v3.mul(n, 1) : n);
+  }
+  const nq = closed ? nu : nu - 1;
+  for (let j = 0; j < nv - 1; j++) for (let i = 0; i < nq; i++) { const a = j * nu + i, b = j * nu + (i + 1) % nu, c = (j + 1) * nu + (i + 1) % nu, d = (j + 1) * nu + i; I.push([a, b, c], [a, c, d]); }
+  return { p: P, n: N, i: I };
+}
+const merge = (list) => { const r = { p: [], n: [], i: [] }; for (const q of list) { const b = r.p.length; r.p.push(...q.p); r.n.push(...q.n); for (const t of q.i) r.i.push([t[0] + b, t[1] + b, t[2] + b]); if (q.uv) r.uv = (r.uv || []).concat(q.uv); } return r; };
+const flatPoly = (pts, n) => { const I = []; for (let i = 1; i + 1 < pts.length; i++) I.push([0, i, i + 1]); return { p: pts, n: pts.map(() => n), i: I }; };
+
+/**
+ * Placa curva: sección de un cilindro elíptico (eje Y) con grosor. Ángulos desde +z hacia +x. Borde biselado (suave), cantos duros.
+ * rx,rz radios exteriores; h alto; th grosor; r0/r1 escala arriba/abajo; bulge abombado central; seg tramos de arco; rows divisiones verticales;
+ * inner/ends/bevel activan cara interior, cantos de extremo y biselado.
+ */
+export function shell({ rx = 0.1, rz = 0.1, h = 0.2, th = 0.02, a0 = -1.2, a1 = 1.2, r0 = 1, r1 = 1, bulge = 0, seg = 6, rows = 1, inner = true, ends = true, bevel = true }) {
+  const full = a1 - a0 >= Math.PI * 2 - 1e-3, nu = full ? seg : seg + 1, bv = Math.min(th * 0.7, h * 0.18);
+  const sc = (y) => { const t = (h / 2 - y) / h; return r0 + (r1 - r0) * t + bulge * Math.sin(Math.PI * t); };
+  const ang = (i) => a0 + ((a1 - a0) * i) / seg;
+  const ys = [{ y: h / 2, ins: bevel ? bv * 1.1 : 0 }]; if (bevel) ys.push({ y: h / 2 - bv, ins: 0 });
+  const yt = bevel ? h / 2 - bv : h / 2, yb = bevel ? -h / 2 + bv : -h / 2;
+  for (let k = 1; k < rows; k++) ys.push({ y: yt + ((yb - yt) * k) / rows, ins: 0 });
+  if (bevel) ys.push({ y: yb, ins: 0 }); ys.push({ y: -h / 2, ins: bevel ? bv * 1.1 : 0 });
+  const pt = (a, y, ins, off) => { const s = sc(y), x = (rx * s - off - ins) * Math.sin(a), z = (rz * s - off - ins) * Math.cos(a); return [x, y, z]; };
+  const out = ys.map((r) => Array.from({ length: nu }, (_, i) => pt(ang(i), r.y, r.ins, 0)));
+  const ref = (p) => norm([p[0], 0, p[2]]);
+  const parts = [gridPrim(out, full, ref, 1)];
+  const ysI = [{ y: h / 2 }, { y: -h / 2 }];
+  const inn = ysI.map((r) => Array.from({ length: nu }, (_, i) => pt(ang(i), r.y, 0, th)));
+  if (inner) parts.push(gridPrim(inn, full, ref, -1));
+  const nq = full ? nu : nu - 1;
+  const rim = (outRow, inRow, ny) => { for (let i = 0; i < nq; i++) { const j = (i + 1) % nu; parts.push(flatPoly([outRow[i], outRow[j], inRow[j], inRow[i]], [0, ny, 0])); } };
+  if (inner) { rim(out[0], inn[0], 1); rim(out[out.length - 1], inn[1], -1); }
+  else { /* sin cara interior: se cierra con el borde inferior simple */ }
+  if (ends && !full && inner) for (const [i, sg] of [[0, -1], [nu - 1, 1]]) {
+    const a = ang(i), tg = norm([Math.cos(a) * rx * sg, 0, -Math.sin(a) * rz * sg]);
+    const poly = out.map((r) => r[i]).concat([inn[1][i], inn[0][i]]);
+    parts.push(flatPoly(poly, tg));
+  }
+  return merge(parts);
+}
+
+/** Caja con bordes redondeados (seg 1 = 2 tramos por esquina, seg 2 = 4). Normales analíticas. */
+export function rbox(w, h, d, r = 0.02, seg = 1) {
+  const H = [w / 2, h / 2, d / 2]; r = Math.min(r, ...H.map((x) => x * 0.98));
+  const list = (Hh) => { const a = []; for (let k = 0; k <= seg; k++) a.push(-Hh + r - r + (r * k) / seg - 0); return a; };
+  const lst = (Hh) => { const a = []; for (let k = 0; k <= seg; k++) a.push(-Hh + (r * k) / seg); for (let k = 0; k <= seg; k++) a.push(Hh - r + (r * k) / seg); return a; };
+  const parts = [];
+  for (let ax = 0; ax < 3; ax++) for (const sg of [-1, 1]) {
+    const u = (ax + 1) % 3, v = (ax + 2) % 3, Lu = lst(H[u]), Lv = lst(H[v]), P = [], N = [], I = [];
+    for (let j = 0; j < Lv.length; j++) for (let i = 0; i < Lu.length; i++) {
+      const q = [0, 0, 0]; q[ax] = sg * H[ax]; q[u] = Lu[i]; q[v] = Lv[j];
+      const inn = q.map((c, k) => Math.max(-(H[k] - r), Math.min(H[k] - r, c))), n = norm(sub(q, inn));
+      P.push(v3.add(inn, v3.mul(n, r))); N.push(n);
+    }
+    const nu = Lu.length; for (let j = 0; j + 1 < Lv.length; j++) for (let i = 0; i + 1 < nu; i++) { const a = j * nu + i; I.push([a, a + 1, a + nu + 1], [a, a + nu + 1, a + nu]); }
+    parts.push({ p: P, n: N, i: I });
+  }
+  return merge(parts);
+}
+
+/** Superelipsoide de diámetro 1 (se escala). n1 vertical, n2 horizontal (1 = esfera, <1 = más cuadrado). v0/v1 recortan en latitud (-90..90 grados en rad). */
+export function sfloid(n1 = 1, n2 = 1, su = 10, sv = 6, v0 = -Math.PI / 2, v1 = Math.PI / 2) {
+  const G = [], Nn = [];
+  const c = (w, e) => pw(Math.cos(w), e), s = (w, e) => pw(Math.sin(w), e);
+  for (let j = 0; j <= sv; j++) {
+    const v = v0 + ((v1 - v0) * j) / sv, rowP = [], rowN = [];
+    for (let i = 0; i < su; i++) {
+      const u = (i / su) * Math.PI * 2;
+      rowP.push([0.5 * c(v, n1) * c(u, n2), 0.5 * s(v, n1), 0.5 * c(v, n1) * s(u, n2)]);
+      rowN.push(norm([c(v, 2 - n1) * c(u, 2 - n2) + 1e-9, s(v, 2 - n1), c(v, 2 - n1) * s(u, 2 - n2)]));
+    }
+    G.push(rowP); Nn.push(rowN);
+  }
+  const P = [], N = [], I = [];
+  for (const r of G) P.push(...r); for (const r of Nn) N.push(...r);
+  for (let j = 0; j < sv; j++) for (let i = 0; i < su; i++) { const a = j * su + i, b = j * su + (i + 1) % su, c2 = (j + 1) * su + (i + 1) % su, d = (j + 1) * su + i; I.push([a, b, c2], [a, c2, d]); }
+  return { p: P, n: N, i: I };
+}
+
+/** Perfil revolucionado [[radio,y],...] de arriba a abajo (radio 0 cierra con tapa). Normales suaves salvo ángulos > thr (por defecto 35 grados). */
+export function lathe(profile, seg = 12, thr = 35) {
+  const n = profile.length, sn = [];
+  for (let k = 0; k + 1 < n; k++) { const dr = profile[k + 1][0] - profile[k][0], dy = profile[k + 1][1] - profile[k][1], l = Math.hypot(dr, dy) || 1; sn.push([-dy / l, dr / l]); }
+  const rings = [], cosT = Math.cos((thr * Math.PI) / 180);
+  for (let k = 0; k < n; k++) {
+    const a = sn[k - 1], b = sn[k];
+    if (!a) rings.push({ r: profile[k][0], y: profile[k][1], n: b });
+    else if (!b) rings.push({ r: profile[k][0], y: profile[k][1], n: a });
+    else if (a[0] * b[0] + a[1] * b[1] >= cosT) { const m = [a[0] + b[0], a[1] + b[1]], l = Math.hypot(m[0], m[1]) || 1; rings.push({ r: profile[k][0], y: profile[k][1], n: [m[0] / l, m[1] / l] }); }
+    else { rings.push({ r: profile[k][0], y: profile[k][1], n: a, brk: true }); rings.push({ r: profile[k][0], y: profile[k][1], n: b }); }
+  }
+  const P = [], N = [], I = [];
+  for (const g of rings) for (let i = 0; i < seg; i++) { const t = (i / seg) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t); P.push([g.r * c, g.y, g.r * s]); N.push(norm([g.n[0] * c + 1e-9, g.n[1], g.n[0] * s])); }
+  for (let k = 0; k + 1 < rings.length; k++) { if (rings[k].brk) continue; for (let i = 0; i < seg; i++) { const a = k * seg + i, b = k * seg + (i + 1) % seg, c = (k + 1) * seg + (i + 1) % seg, d = (k + 1) * seg + i; I.push([a, b, c], [a, c, d]); } }
+  return { p: P, n: N, i: I };
+}
+
+/** Spline Catmull-Rom por puntos 3D con sub muestras por tramo. */
+export function curve(pts, sub = 3) {
+  const o = [];
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const p0 = pts[Math.max(k - 1, 0)], p1 = pts[k], p2 = pts[k + 1], p3 = pts[Math.min(k + 2, pts.length - 1)];
+    for (let s = 0; s < sub; s++) { const t = s / sub, t2 = t * t, t3 = t2 * t; o.push([0, 1, 2].map((q) => 0.5 * (2 * p1[q] + (-p0[q] + p2[q]) * t + (2 * p0[q] - 5 * p1[q] + 4 * p2[q] - p3[q]) * t2 + (-p0[q] + 3 * p1[q] - 3 * p2[q] + p3[q]) * t3))); }
+  }
+  o.push(pts[pts.length - 1]); return o;
+}
+/** Tubo de sección rectangular (w ancho, t grueso) siguiendo una curva, con normal suave en las caras anchas (correas). up = lado exterior de referencia. */
+export function tubeRect(path, w, t, up = [0, 0, 1]) {
+  const P = [], N = [], I = [], m = path.length;
+  const fr = path.map((p, i) => {
+    const tg = norm(sub(path[Math.min(i + 1, m - 1)], path[Math.max(i - 1, 0)]));
+    let sd = cross(tg, up); if (len(sd) < 1e-6) sd = cross(tg, [0, 1, 0]); sd = norm(sd);
+    return { p, sd, nm: norm(cross(sd, tg)) };
+  });
+  const faces = [[1, -1, 1, 1, 'nm'], [-1, 1, -1, -1, 'nm']]; // se rellenan abajo
+  const corner = (f, a, b) => v3.add(f.p, v3.add(v3.mul(f.sd, (a * w) / 2), v3.mul(f.nm, (b * t) / 2)));
+  const defs = [[[-1, 1], [1, 1], (f) => f.nm], [[1, -1], [-1, -1], (f) => v3.mul(f.nm, -1)], [[1, 1], [1, -1], (f) => f.sd], [[-1, -1], [-1, 1], (f) => v3.mul(f.sd, -1)]];
+  for (const [c0, c1, nf] of defs) {
+    const b0 = P.length;
+    for (const f of fr) { P.push(corner(f, c0[0], c0[1]), corner(f, c1[0], c1[1])); N.push(nf(f), nf(f)); }
+    for (let i = 0; i + 1 < m; i++) { const a = b0 + i * 2; I.push([a, a + 1, a + 3], [a, a + 3, a + 2]); }
+  }
+  const parts = [{ p: P, n: N, i: I }];
+  for (const [f, s] of [[fr[0], -1], [fr[m - 1], 1]]) parts.push(flatPoly([corner(f, -1, -1), corner(f, 1, -1), corner(f, 1, 1), corner(f, -1, 1)], norm(v3.mul(sub(path[m - 1], path[0]), s))));
+  return merge(parts);
+}
+
 /* ---------- acumulador de malla (una por pieza|slot|lod) ---------- */
 export class Buf {
   constructor() { this.pos = []; this.nrm = []; this.uv = []; this.jnt = []; this.idx = []; this.tris = 0; }
@@ -121,6 +260,7 @@ export class Buf {
     for (let k = 0; k < prim.p.length; k++) {
       let p = rot([prim.p[k][0] * s[0], prim.p[k][1] * s[1], prim.p[k][2] * s[2]], r);
       let n = norm(rot([prim.n[k][0] / s[0], prim.n[k][1] / s[1], prim.n[k][2] / s[2]], r));
+      if (xf.post) { p = rot(p, xf.post); n = norm(rot(n, xf.post)); }
       p = v3.add(p, t);
       if (xf.mir) { p[0] = -p[0]; n[0] = -n[0]; }
       p = v3.add(p, base);
