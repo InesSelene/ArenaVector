@@ -1,6 +1,7 @@
 // Fundición Ígnea: fundición industrial de noche. Canales de lava (letales), pasarela alta, crisoles y dos pasarelas de mando.
 import { B } from '../../engine/babylon.js';
 import { mat } from '../../engine/Geometry.js';
+import { dressMap } from './dress.js';
 import { makeKit, makeSky, rng } from './kit.js';
 
 const MB = B.MeshBuilder;
@@ -134,5 +135,6 @@ export function build(scene, renderer, TX) {
   K.finish(M);
   // la lava respira
   tick = () => { const k = 0.82 + Math.sin(performance.now() / 500) * 0.12; M.lava.emissiveColor.set(1 * k, 0.42 * k, 0.1 * k); };
+  dressMap(scene, renderer, { shape: 'rect', hw: 40, hd: 30, h: 11, accent: '#ff7a2a', tag: 'FND-3', seed: 5, step: 12, x0: -30, z0: -18, segLen: 10.2, skip: (x, z) => (Math.abs(z) > 25 && Math.abs(x) < 19) || (Math.abs(x) > 35 && Math.abs(z) < 4), floor: [[-40, -15, -30, 30], [-10, 10, -30, 30], [15, 40, -30, 30]], arrows: [[-25, -15], [25, 15], [-25, 15], [25, -15]] });
   return { M, tick, sky };
 }
