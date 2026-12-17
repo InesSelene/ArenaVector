@@ -3,8 +3,8 @@ import { B } from '../engine/babylon.js';
 import { levelOnly } from '../engine/Physics.js';
 import { makeCode } from '../engine/Net.js';
 import { esc } from '../engine/UI.js';
-import { WEAPONS, START, newSlot, RC_PAT } from './weapons.js';
-import { applyAttachments, getCfg } from './attachments.js';
+import { WEAPONS, newSlot, RC_PAT } from './weapons.js';
+import { applyAttachments, getCfg, loadoutKeys } from './attachments.js';
 import { kindOf } from './fx.js';
 import { buildGrenade } from './grenade.js';
 import { buildSoldier, setSoldierWeapon, animateSoldier, disposeSoldier, sanitizeLoadout, soldierFire, soldierHit, soldierFall } from './soldier.js';
@@ -173,7 +173,7 @@ export class Game {
     if (id === this.myId && this.me) {
       this.me.c.position.set(...sp); this.me.vy = this.me.vx = this.me.vz = 0;
       this.yaw = Math.atan2(-sp[0], -sp[2]); this.pitch = 0;
-      this.WA = {}; this.inv = { slots: START.map((k) => ({ ...newSlot(k), a: this.wOf(k).mag })), cur: 0 }; this.grenades = 2; this.reloadT = 0; this.throwing = false; this.vm.thrT = 0; this.ads = 0; this.chargeT = 0; this.overheated = false; this.burstLeft = 0;
+      this.WA = {}; this.inv = { slots: loadoutKeys().map((k) => ({ ...newSlot(k), a: this.wOf(k).mag })), cur: 0 }; this.grenades = 2; this.reloadT = 0; this.throwing = false; this.vm.thrT = 0; this.ads = 0; this.chargeT = 0; this.overheated = false; this.burstLeft = 0;
       this.vm.setWeapon(this.curSlot().k, this.P[this.myId].lo, true, getCfg(this.curSlot().k));
     }
     const b = this.bots.get(id);
@@ -245,7 +245,7 @@ export class Game {
     for (const [mesh, hd] of [[MB.CreateCapsule('myhb', { radius: 0.36, height: 1.55 }, this.scene), 0], [MB.CreateSphere('myhh', { diameter: 0.36, segments: 6 }, this.scene), 1]]) {
       mesh.parent = this.me.c; mesh.position.y = hd ? 1.68 : 0.78; mesh.visibility = 0; mesh.isPickable = true; mesh.metadata = { pid: this.myId, head: hd };
     }
-    this.WA = {}; this.inv = { slots: START.map((k) => ({ ...newSlot(k), a: this.wOf(k).mag })), cur: 0 };
+    this.WA = {}; this.inv = { slots: loadoutKeys().map((k) => ({ ...newSlot(k), a: this.wOf(k).mag })), cur: 0 };
     this.vm.setWeapon(this.curSlot().k, this.P[this.myId].lo, true, getCfg(this.curSlot().k));
     this.pickups.spawns.forEach((s) => s.node.setEnabled(s.on));
     if (m === 'client') this.P[this.myId].dead = true; else this.spawnAt(this.myId, this.pickSpawn());
