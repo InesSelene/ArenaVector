@@ -279,7 +279,7 @@ bool loadSoldierModel(SoldierModel& out, std::string& err) {
   if (j.is_discarded()) { err = "soldier.glb: JSON inválido"; return false; }
   const size_t bin = 20 + jl + 8;
   const json& ex = j["asset"]["extras"];
-  const float pq = ex.value("posScale", 1e-4f);
+  const float pq = ex.value("posScale", 1e-4f), uvs = ex.value("uvScale", 8.0f);
   out = SoldierModel{};
   try {
     const json& sk = j["skins"][0];
@@ -318,6 +318,8 @@ bool loadSoldierModel(SoldierModel& out, std::string& err) {
       if (!js) js = 4;
       const uint8_t slot = (uint8_t)pr.value("material", 0);
       const uint32_t base = (uint32_t)out.v.size();
+      size_t uo = 0, us = 0, uc = 0;  // UV de la calcomanía del emblema (solo la pieza con material E las trae): se guardan en p0/p1 como u8
+      if (pr["attributes"].contains("TEXCOORD_0")) { acc(pr["attributes"]["TEXCOORD_0"], uo, us, uc); if (!us) us = 4; }
       for (size_t i = 0; i < pc; ++i) {
         int16_t p[3];
         std::memcpy(p, &b[po + i * ps], 6);
@@ -325,6 +327,12 @@ bool loadSoldierModel(SoldierModel& out, std::string& err) {
         mv.x = (float)p[0] * pq; mv.y = (float)p[1] * pq; mv.z = (float)p[2] * pq;
         std::memcpy(&mv.nx, &b[no + i * ns], 3);
         mv.joint = b[jo + i * js]; mv.slot = slot;
+        if (uc > i) {
+          int16_t t[2];
+          std::memcpy(t, &b[uo + i * us], 4);
+          auto q = [&](int16_t v) { const float f = (float)v / 32767.0f * uvs * 255.0f; return (uint8_t)(f < 0 ? 0 : (f > 255 ? 255 : std::lround(f))); };
+          mv.p0 = q(t[0]); mv.p1 = q(t[1]);
+        }
         out.v.push_back(mv);
       }
       SoldierModel::Piece* piece = nullptr;
@@ -337,7 +345,8 @@ bool loadSoldierModel(SoldierModel& out, std::string& err) {
       for (size_t k = 0; k + 2 < ic; k += 3) {
         uint16_t t[3];
         std::memcpy(t, &b[io + k * 2], 6);
-        out.idx.push_back(base + t[0]); out.idx.push_back(base + t[2]); out.idx.push_back(base + t[1]);  // sentido invertido (espejo en z al dibujar)
+        if (slot == 6) { out.idx.push_back(base + t[0]); out.idx.push_back(base + t[1]); out.idx.push_back(base + t[2]); }  // el plano del emblema (material E) viene con el sentido contrario al resto: no se invierte
+        else { out.idx.push_back(base + t[0]); out.idx.push_back(base + t[2]); out.idx.push_back(base + t[1]); }      // sentido invertido (espejo en z al dibujar)
       }
       r.count = (uint32_t)out.idx.size() - r.first;
       piece->r.push_back(r);

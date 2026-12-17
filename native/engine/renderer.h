@@ -85,6 +85,10 @@ class Renderer {
   int cloneModel(int base);
   /// Libera un modelo creado con createModel/cloneModel (su id se reutiliza). Los clones de un modelo liberado dejan de ser válidos.
   void destroyModel(int id);
+  /// Atlas de emblemas (data/ui/emblems.png, cols x rows celdas de máscara en el alfa) y celda activa para los dibujos de soldado siguientes (-1 = ninguna).
+  /// La pieza del emblema del pecho (paleta 6) lleva sus UV en los bytes p0/p1 del vértice.
+  bool loadEmblemAtlas(const std::string& rel, int cols, int rows);
+  void setEmblem(int cell);
   void setModelIndices(int id, const uint32_t* idx, int ni);
   /// Dibuja ahora (pasada actual: mundo o arma en pantalla). bones: matrices completas (modelo -> mundo), máx. 16. tint: mezcla con un color (destello de daño).
   void drawModel(int id, const Mat4* bones, int nBones, const ModelPal* pal, int nPal, const Vec3& tint = {0, 0, 0}, float tintAmt = 0);
@@ -172,6 +176,9 @@ class Renderer {
   int uoVP_ = -1, uoEye_ = -1, uoHemiS_ = -1, uoHemiG_ = -1, uoSunDir_ = -1, uoSunCol_ = -1, uoFogCol_ = -1, uoFogDen_ = -1, ufVP_ = -1;
   unsigned objVao_ = 0, objVbo_ = 0, fxVao_ = 0, fxVbo_ = 0;
   unsigned fbo_ = 0, colorTex_ = 0, depthRb_ = 0;
+  unsigned embTex_ = 0;
+  int embCols_ = 1, embRows_ = 1, umEmbRect_ = -1, umEmbTex_ = -1;
+  float embRect_[4] = {0, 0, 0, 0};
   unsigned hudVao_ = 0, hudVbo_ = 0, blitVao_ = 0, hudTex_ = 0, fontTex_ = 0;
   std::vector<Batch> batches_;
   Mat4 vp_{};

@@ -1,7 +1,11 @@
 // Pruebas de modelos .glb (solo CPU): las 8 armas exportadas y el soldado con piel rígida, más una comprobación de la animación procedural.
 #include <cmath>
 #include <cstdio>
+#include <algorithm>
 #include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include "assets.h"
 #include "data.h"
@@ -89,6 +93,29 @@ int main(int argc, char** argv) {
   CHECK(s.jointIndex("hand_R") >= 0 && s.jointIndex("head") >= 0, "faltan huesos con nombre");
   for (const char* n : {"base", "helmet0", "helmet4", "chest3", "shoulderL3", "shoulderR2", "knee2", "pack2"}) CHECK(s.find(n, 0) && s.find(n, 1), "falta la pieza %s", n);
   for (uint32_t i : s.idx) if (i >= s.v.size()) { CHECK(false, "soldado: índice fuera de rango"); break; }
+  // emblema: cada pieza de pecho trae su plano (material E = paleta 6) con UV en p0/p1 que cubren toda la celda del atlas; atlas de 10 emblemas
+  for (int c = 0; c < 4; ++c) {
+    const SoldierModel::Piece* pc = s.find("chest" + std::to_string(c), 0);
+    bool uvOk = false;
+    if (pc) for (const SoldierModel::Range& r : pc->r) if (r.slot == 6) {
+      int umax = 0, vmax = 0;
+      for (uint32_t i = r.first; i < r.first + r.count; ++i) { umax = std::max<int>(umax, s.v[s.idx[i]].p0); vmax = std::max<int>(vmax, s.v[s.idx[i]].p1); }
+      uvOk = r.count == 6 && umax == 255 && vmax == 255;
+    }
+    CHECK(uvOk, "chest%d: el plano del emblema no tiene UV", c);
+  }
+  {
+    std::string txt;
+    CHECK(assetReadText("ui/emblems.json", txt), "falta ui/emblems.json");
+    const auto ej = nlohmann::json::parse(txt, nullptr, false);
+    CHECK(!ej.is_discarded() && ej.contains("emblems") && ej["emblems"].size() == 10 && ej.value("cols", 0) == 5 && ej.value("rows", 0) == 2, "emblems.json: 10 emblemas en 5x2");
+    std::vector<uint8_t> png;
+    CHECK(assetRead("ui/emblems.png", png) && png.size() > 1000, "falta ui/emblems.png");
+    std::string itxt;
+    CHECK(assetReadText("ui/icons.json", itxt), "falta ui/icons.json");
+    const auto ij = nlohmann::json::parse(itxt, nullptr, false);
+    for (int e = 0; e < 10; ++e) CHECK(!ij.is_discarded() && ij["icons"].contains("emb_" + std::to_string(e)), "icons.json sin emb_%d", e);
+  }
   for (const ModelVert& v : s.v) if (v.joint >= 16 || v.slot > 7) { CHECK(false, "soldado: hueso/ranura fuera de rango"); break; }
   const SoldierModel::Piece* b0 = s.find("base", 0);
   const SoldierModel::Piece* b1 = s.find("base", 1);

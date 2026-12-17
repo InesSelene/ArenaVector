@@ -224,6 +224,12 @@ void paintBtn(const Game::UiBtn& b, float k, float s, float an, float flash) {
       const float f = b.kind == Game::KChip ? 0.75f : 1.0f;
       fill(box(b.x, b.y, b.w, b.h), alpha(col::white, b.sel ? 0.2f : 0.06f));
       stroke(box(b.x, b.y, b.w, b.h), std::max(1.0f, 1.3f * k), b.sel ? alpha(col::ink, 0.8f) : alpha(col::line, 0.9f));
+      if (b.icon[0] == 'e' && b.icon[1] == 'm') {  // casilla de emblema (Personalizar): dibujo en el color del emblema y el nombre debajo
+        const Vec3 ec = rgbOf(b.rgb);
+        iconCentered(b.icon, b.x + b.w * 0.5f, b.y + b.h * 0.42f, 44 * k, Color{ec.x, ec.y, ec.z, 1});
+        textIn(b.sel ? Semi : Reg, 13 * k, b.x + 2 * k, b.w - 4 * k, b.y + b.h - 13 * k, b.label, b.sel ? col::ink : alpha(col::dim, 0.95f), Center, 1.2f * k, true);
+        break;
+      }
       textIn(b.sel ? Semi : Reg, 22 * k * f, b.x + 6 * k, b.w - 12 * k, b.y + b.h * 0.5f, b.label, b.sel ? col::ink : alpha(col::dim, 0.95f), Center, 3.2f * k * f, true);
       break;
     }
@@ -347,10 +353,15 @@ void Game::drawUi() {
     const float px = W - 523 * k - 22 * k, py = 15 * k, pw = 511 * k, ph = 85 * k;
     ui::fill(ui::box(px, py, pw, ph), ui::col::steelTop, ui::col::steelBot);
     ui::stroke(ui::box(px, py, pw, ph), std::max(1.0f, 1.3f * k), ui::col::line);
-    ui::fill(ui::box(px + 12 * k, py + 12 * k, 62 * k, 62 * k), ui::hex(0x2a5db0));
-    ui::stroke(ui::box(px + 12 * k, py + 12 * k, 62 * k, 62 * k), 2 * k, ui::hex(0x5a8ad8));
-    ui::ring(px + 43 * k, py + 43 * k, 14 * k, 19 * k, ui::col::neon, ui::col::neon);
-    ui::disc(px + 43 * k, py + 43 * k, 8 * k, ui::col::neon, ui::col::neon);
+    {  // emblema del jugador (menu.js drawCard): fondo del color 1, recuadro oscuro al 45 % y el emblema en su color
+      const ui::Color c1 = ui::hex(lo_.c1), ec = ui::hex(lo_.ec);
+      char en[12];
+      std::snprintf(en, sizeof en, "emb_%d", lo_.emblem);
+      ui::fill(ui::box(px + 12 * k, py + 12 * k, 62 * k, 62 * k), c1);
+      ui::fill(ui::box(px + 12 * k + 62 * k * 0.07f, py + 12 * k + 62 * k * 0.07f, 62 * k * 0.86f, 62 * k * 0.86f), ui::Color{0, 0, 0, 0.45f});
+      ui::stroke(ui::box(px + 12 * k, py + 12 * k, 62 * k, 62 * k), 2 * k, ui::hex(0x5a8ad8));
+      ui::iconCentered(en, px + 43 * k, py + 43 * k, 62 * k, ec);
+    }
     const float nw = ui::textWidth(ui::Semi, 30 * k, set_.name.c_str(), 1 * k);
     ui::textIn(ui::Semi, 30 * k, px + 92 * k, 300 * k, py + 28 * k, set_.name.c_str(), ui::col::ink, ui::Left, 1 * k, true);
     ui::textIn(ui::Reg, 22 * k, px + 92 * k + std::min(nw, 300 * k) + 12 * k, 120 * k, py + 28 * k, "- SOLD", ui::col::dim, ui::Left, 2.5f * k, true);

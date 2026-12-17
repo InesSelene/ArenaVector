@@ -176,8 +176,10 @@ out vec3 vCol;
 out vec3 vSh;
 out float vEm;
 out vec3 vN;
+out vec3 vEU;
 uniform vec3 uSunDir;
 void main() {
+  vEU = vec3(0.0);
   vec3 n = normalize(aNrm.xyz);
   vN = n;
   vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
@@ -198,6 +200,8 @@ in vec3 vCol;
 in vec3 vSh;
 in float vEm;
 in vec3 vN;
+in vec3 vEU;
+uniform sampler2D uEmb;
 uniform vec3 uEye, uFogCol, uSunCol, uSunDir;
 uniform float uFogDen, uSpec;
 out vec4 oCol;
@@ -209,6 +213,7 @@ void main() {
   vec3 lit = mix(vHemi + uSunCol * (vNdl * sh), vec3(1.0), vEm);
   vec3 c = vCol * lit;
   if (uSpec > 0.0 && vNdl > 0.0 && vEm < 0.5) c += uSunCol * (uSpec * sh * pow(max(dot(normalize(vN), normalize(ev / max(d, 1e-4) - uSunDir)), 0.0), 48.0));
+  if (vEU.z > 0.5) c = mix(vec3(0.02, 0.035, 0.047), vCol, texture(uEmb, vEU.xy).a);
   oCol = vec4(mix(uFogCol, c, f), 1.0);
 }
 )";
@@ -222,6 +227,7 @@ uniform mat4 uBones[16];
 uniform vec4 uPal[8];
 uniform vec3 uHemiS, uHemiG, uSunDir;
 uniform vec4 uTint;
+uniform vec4 uEmbRect;  // u0, v0, du, dv de la celda del emblema en el atlas (du = 0: sin emblema)
 out vec3 vHemi;
 out float vNdl;
 out vec3 vPos;
@@ -229,11 +235,15 @@ out vec3 vCol;
 out vec3 vSh;
 out float vEm;
 out vec3 vN;
+out vec3 vEU;
 void main() {
   mat4 B = uBones[int(aJS.x + 0.5)];
+  float isE = step(5.5, aJS.y) * step(aJS.y, 6.5) * step(0.0001, uEmbRect.z);
+  vEU = vec3(uEmbRect.x + aJS.z / 255.0 * uEmbRect.z, uEmbRect.y + (1.0 - aJS.w / 255.0) * uEmbRect.w, isE);
   vec4 pal = uPal[int(aJS.y + 0.5)];
   vec3 wp = (B * vec4(aPos, 1.0)).xyz;
   vec3 n = normalize(mat3(B) * aNrm.xyz);
+  wp += n * (0.008 * isE);  // la calcomanía del emblema queda 8 mm por delante de la placa del pecho (coplanares: z-fighting)
   vN = n;
   vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
   vNdl = max(dot(n, -uSunDir), 0.0);
@@ -396,6 +406,7 @@ bool Renderer::init() {
   uBloomTex_ = U(progBloom_, "uTex"); uBloomDir_ = U(progBloom_, "uDir"); uBloomMode_ = U(progBloom_, "uMode");
   umSpec_ = U(progMod_, "uSpec"); uSpec_ = U(progScene_, "uSpec"); uoSpec_ = U(progObj_, "uSpec");
   uoDyTex_ = U(progObj_, "uDyTex"); uoDynOn_ = U(progObj_, "uDynOn"); uDyTex_ = U(progScene_, "uDyTex"); uDynOn_ = U(progScene_, "uDynOn");
+  umEmbRect_ = U(progMod_, "uEmbRect"); umEmbTex_ = U(progMod_, "uEmb");
   umDyTex_ = U(progMod_, "uDyTex"); umDynOn_ = U(progMod_, "uDynOn");
   uSdbVP_ = U(progModShadow_, "uSdVP"); uSdbBones_ = U(progModShadow_, "uBones[0]");
   casters_.reserve(24); castersPrev_.reserve(24);
@@ -1237,6 +1248,20 @@ int Renderer::cloneModel(int base) {
   return (int)models_.size() - 1;
 }
 
+bool Renderer::loadEmblemAtlas(const std::string& rel, int cols, int rows) {
+  if (embTex_) glDeleteTextures(1, &embTex_);
+  embTex_ = loadTexture(rel, false);
+  embCols_ = cols > 0 ? cols : 1; embRows_ = rows > 0 ? rows : 1;
+  setEmblem(-1);
+  return embTex_ != 0;
+}
+
+void Renderer::setEmblem(int cell) {
+  if (cell < 0 || !embTex_) { embRect_[0] = embRect_[1] = embRect_[2] = embRect_[3] = 0; return; }
+  embRect_[2] = 1.0f / (float)embCols_; embRect_[3] = 1.0f / (float)embRows_;
+  embRect_[0] = (float)(cell % embCols_) * embRect_[2]; embRect_[1] = (float)(cell / embCols_) * embRect_[3];
+}
+
 void Renderer::destroyModel(int id) {
   if (id < 0 || id >= (int)models_.size() || !models_[(size_t)id].used) return;
   GpuModel& m = models_[(size_t)id];
@@ -1265,6 +1290,11 @@ void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* 
   glUniformMatrix4fv(umShVP_, 1, GL_FALSE, shadowVP_.m);
   glUniform1i(umShTex_, 1);
   glUniform1i(umDyTex_, 2);
+  glUniform1i(umEmbTex_, 3);
+  glUniform4f(umEmbRect_, embRect_[0], embRect_[1], embRect_[2], embRect_[3]);
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, embTex_ ? embTex_ : whiteTex_);
+  glActiveTexture(GL_TEXTURE0);
   glUniform1f(umDynOn_, curShadows_ && dynFbo_ ? 1.0f : 0.0f);  // los soldados reciben la sombra del mapa y la de los demás (y la propia)
   glUniform1f(umSpec_, modelSpec_);
   glActiveTexture(GL_TEXTURE2);
@@ -1397,6 +1427,7 @@ void Renderer::destroy() {
   destroyTargets();
   for (auto& m : models_) if (m.used) { if (m.owner) glDeleteBuffers(1, &m.vbo); glDeleteBuffers(1, &m.ibo); glDeleteVertexArrays(1, &m.vao); }
   models_.clear();
+  if (embTex_) { glDeleteTextures(1, &embTex_); embTex_ = 0; }
   if (progMod_) glDeleteProgram(progMod_);
   progMod_ = 0;
   if (objVbo_) glDeleteBuffers(1, &objVbo_);

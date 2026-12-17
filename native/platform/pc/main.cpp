@@ -43,7 +43,8 @@ int main(int argc, char** argv) {
   float timeArg = -1;
   int botsArg = -1;
   bool dummiesArg = false;
-  std::string weatherArg, screenArg, attArg;
+  std::string weatherArg, screenArg, attArg, ecArg;
+  int emblemArg = -1;
   bool playArg = false;
   int customCat = 0, armorySlot = 0;
   std::string armoryWeapon;
@@ -68,6 +69,8 @@ int main(int argc, char** argv) {
     else if (a == "--yaw") { yawArg = (float)std::atof(next()); haveYaw = true; }
     else if (a == "--pitch") { pitchArg = (float)std::atof(next()); havePitch = true; }
     else if (a == "--weapon") weaponArg = next();
+    else if (a == "--emblem") emblemArg = std::atoi(next());            // emblema del jugador (0..9) y su color --ec RRGGBB (capturas)
+    else if (a == "--ec") ecArg = next();
     else if (a == "--att") attArg = next();  // accesorios del arma de --weapon/--armory: "optic=acog,muzzle=supp,barrel=long,mag=ext,grip=vert,stock=heavy"
     else if (a == "--fire") fireFrames = std::atoi(next());
     else if (a == "--fire-from") fireFrom = std::atoi(next());
@@ -146,6 +149,12 @@ int main(int argc, char** argv) {
   if (!shot && !playArg) game.setScreen(Game::Screen::Menu);
 
   if (spawnArg >= 0) game.respawn(spawnArg);
+  if (emblemArg >= 0 || !ecArg.empty()) {
+    Loadout l = game.loadout();
+    if (emblemArg >= 0) l.emblem = emblemArg;
+    if (!ecArg.empty()) l.ec = (unsigned)std::strtoul(ecArg.c_str(), nullptr, 16);
+    game.setLoadout(l);
+  }
   if (!attArg.empty()) {
     const std::string wk = !armoryWeapon.empty() && armoryWeapon != "home" && armoryWeapon != "pick" ? armoryWeapon : (weaponArg.empty() ? "rifle" : weaponArg);
     AttachCfg c = game.armoryCfg(wk);

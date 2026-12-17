@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cstring>
 
+#include <nlohmann/json.hpp>
+#include "assets.h"
 #include "viewmodel.h"
 
 namespace av {
@@ -127,6 +129,11 @@ const WeaponModel* Game::wmodelFor(const WeaponDef* d, const AttachCfg& c) {
 }
 
 void Game::uploadModels() {
+  {  // atlas de emblemas (data/ui/emblems.*): calcomanía del pecho
+    std::string txt; int cols = 5, rows = 2;
+    if (assetReadText("ui/emblems.json", txt)) { const auto j = nlohmann::json::parse(txt, nullptr, false); if (!j.is_discarded()) { cols = j.value("cols", 5); rows = j.value("rows", 2); } }
+    if (!renderer_.loadEmblemAtlas("ui/emblems.png", cols, rows)) std::printf("[arena] aviso: sin atlas de emblemas\n");
+  }
   wcache_.clear();  // los modelos de accesorios se vuelven a componer y subir bajo demanda
   for (WeaponModel& w : wmods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
   if (!shop_.v.empty()) shop_.gpu = renderer_.createModel(shop_.v.data(), (int)shop_.v.size(), shop_.idx.data(), (int)shop_.idx.size());
@@ -712,7 +719,7 @@ void Game::menuCamera(CameraView& cam) {
   float tr = 4.2f, ty = 0.9f, tx = touch ? 2.2f : 1.3f, alpha = 1.5708f + 0.5f + 0.25f * menuT_;
   if (screen_ == Screen::Customize) {
     // customize.js: focus(vista) con radio/altura de VIEWS (cabeza 1,6/1,62; torso 2,1/1,2; piernas 2,3/0,45; entero 4,3/0,9) y el soldado a la izquierda del panel
-    static const int kView[8] = {0, 1, 1, 1, 2, 1, 3, 3};  // casco, pecho, hombros, rodillas, mochila, emblema, colores -> cabeza/torso/piernas/entero
+    static const int kView[8] = {0, 1, 1, 1, 2, 1, 1, 3};  // casco, pecho, hombros (x2), rodillas, mochila, emblema (torso, como la web), colores -> cabeza/torso/piernas/entero
     static const float kR[4] = {1.6f, 2.1f, 2.3f, 4.3f}, kY[4] = {1.62f, 1.2f, 0.45f, 0.9f};
     const int v = kView[std::max(0, std::min(7, custCat_))];
     tr = kR[v]; ty = kY[v]; tx = (touch ? -1.5f : -1.0f) * (tr / 4.3f);

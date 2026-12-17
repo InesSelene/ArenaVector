@@ -11,7 +11,7 @@ import { MAPS, MAP_IDS, loadMap } from '../../client/src/game/maps/index.js';
 import { buildWeapon } from '../../client/src/game/weapons.js';
 import { mat } from '../../client/src/engine/Geometry.js';
 import { buildWorkshop, TY } from '../../client/src/game/armoryScene.js';
-import { COLORS, VISORS, HELMETS, CHESTS, SHOULDERS, KNEES, PACKS, EMBLEMS, FINISHES, defaultLoadout } from '../../client/src/game/soldier.js';
+import { COLORS, VISORS, HELMETS, CHESTS, SHOULDERS, KNEES, PACKS, EMBLEMS, FINISHES, defaultLoadout, drawEmblem } from '../../client/src/game/soldier.js';
 import { SLOTS as ATT_SLOTS, SLOT_NAMES, CATALOG, ALLOWED, DEFAULTS } from '../../client/src/game/attachments.js';
 import { WEATHERS, DAY_SECONDS, ambAt } from '../../client/src/game/maps/ambience.js';
 
@@ -225,5 +225,12 @@ window.AVEXPORT.workshopGlb = async function () {
   return btoa(bin);
 };
 /** Siluetas de las armas (las mismas del HUD y del armero de la web) en blanco sobre transparente, 256x128 por arma. */
+/** Los 10 emblemas de soldier.js (drawEmblem) en un atlas de 5 x 2 celdas, blanco sobre transparente (el color del emblema `ec` se aplica en el nativo). */
+window.AVEXPORT.emblems = (cell = 128, cols = 5) => {
+  const n = EMBLEMS.length, rows = Math.ceil(n / cols), c = document.createElement('canvas'); c.width = cols * cell; c.height = rows * cell;
+  const g = c.getContext('2d');
+  for (let i = 0; i < n; i++) { g.save(); g.translate((i % cols) * cell, Math.floor(i / cols) * cell); drawEmblem(g, i, cell, '#ffffff'); g.restore(); }
+  return { png: c.toDataURL('image/png').split(',')[1], cell, cols, rows, names: EMBLEMS };
+};
 window.AVEXPORT.weaponIcons = () => { const o = {}; for (const k of WKEYS) o[k] = iconURL(k, '#ffffff', 256).split(',')[1]; return o; };
 window.AVEXPORT_READY = true;

@@ -661,7 +661,9 @@ void Game::drawBot(const Bot& b, int bi) {
     ModelPal pal[8];
     fillPal(pal, b.lo);
     const float hit = clampf(b.flash / 0.12f, 0, 1);
+    r.setEmblem(b.lo.emblem);  // calcomanía del pecho (mismo color `ec` que la paleta 6)
     r.drawModel(botGpu_[bi], sout_.bones, SoldierModel::kJoints, pal, 8, {1.0f, 0.25f, 0.2f}, hit * 0.6f);
+    r.setEmblem(-1);
     if (wm && !b.vit.dead) {
       float magY, slideZ; bool magHide;
       weaponAnim(sp.reload, b.muzzle > 0 ? 1.0f : 0.0f, magY, magHide, slideZ);

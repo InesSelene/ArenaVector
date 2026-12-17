@@ -19,7 +19,7 @@
   },
   {
    "path": "maps/foundry_sky.png",
-   "bytes": 175320
+   "bytes": 168180
   },
   {
    "path": "maps/foundry.glb",
@@ -31,7 +31,7 @@
   },
   {
    "path": "maps/garden_sky.png",
-   "bytes": 183988
+   "bytes": 182698
   },
   {
    "path": "maps/garden.glb",
@@ -43,7 +43,7 @@
   },
   {
    "path": "maps/glacier_sky.png",
-   "bytes": 191405
+   "bytes": 190088
   },
   {
    "path": "maps/glacier.glb",
@@ -55,7 +55,7 @@
   },
   {
    "path": "maps/kepler_sky.png",
-   "bytes": 113471
+   "bytes": 112861
   },
   {
    "path": "maps/kepler.glb",
@@ -151,7 +151,7 @@
   },
   {
    "path": "soldier.glb",
-   "bytes": 556144
+   "bytes": 557576
   },
   {
    "path": "textures/armor.png",
@@ -182,12 +182,20 @@
    "bytes": 20654
   },
   {
+   "path": "ui/emblems.json",
+   "bytes": 1472
+  },
+  {
+   "path": "ui/emblems.png",
+   "bytes": 26060
+  },
+  {
    "path": "ui/icons.json",
-   "bytes": 2898
+   "bytes": 3652
   },
   {
    "path": "ui/icons.png",
-   "bytes": 40062
+   "bytes": 66931
   },
   {
    "path": "ui/workshop.glb",
