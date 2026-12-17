@@ -21,6 +21,7 @@ struct ViewmodelParams {
   const WeaponDef* def = nullptr;
   float ads = 0, swapT = 1, reloadP = 0, kick = 0, speed = 0, time = 0, flash = 0, flashRot = 0;
   bool grounded = true;
+  float melee = 0;  // 1..0 durante el golpe de cuchillo
   float heat = 0;  // 0..1 (arma de haz: brillo)
   const WeaponModel* wm = nullptr;  // modelo .glb del arma (si falta se usa el procedural)
 };

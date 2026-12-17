@@ -7,6 +7,7 @@
 
 #include "game.h"
 #include "hud.h"
+#include "ui.h"
 
 namespace av {
 
@@ -15,10 +16,11 @@ enum Id {
   Play = 1, PickMap, OpenSettings, Back,
   MapBase = 10, MapRandom = 14,
   QLow = 20, QMid, QHigh, SensDown = 30, SensUp, Fps30 = 40, Fps60, FpsMax,
-  Resume = 50, ToMenu, Again
+  Resume = 50, ToMenu, Again,
+  OpenCustom = 60, OpenArmory, OpenMulti
 };
 struct MapEntry { const char* id; const char* label; };
-const MapEntry kMaps[4] = {{"kepler", "ESTACION KEPLER"}, {"foundry", "FUNDICION IGNEA"}, {"glacier", "DOMO GLACIAR"}, {"garden", "JARDIN ORBITAL"}};
+const MapEntry kMaps[4] = {{"kepler", "ESTACIÓN KEPLER"}, {"foundry", "FUNDICIÓN ÍGNEA"}, {"glacier", "DOMO GLACIAR"}, {"garden", "JARDÍN ORBITAL"}};
 }  // namespace
 
 void Game::initSettings(const std::string& prefFile, const Settings& defaults) {
@@ -26,6 +28,12 @@ void Game::initSettings(const std::string& prefFile, const Settings& defaults) {
   prefFile_ = prefFile;
   if (!prefFile.empty()) loadSettings(prefFile, set_);
   clampSettings(set_);
+  if (set_.name == "Soldado") {  // nombre propio para distinguirse en la red (se guarda: no cambia entre partidas)
+    char b[16];
+    std::snprintf(b, sizeof b, "Soldado%02d", (int)(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() % 90) + 10);
+    set_.name = b;
+    if (!prefFile.empty()) saveSettings(prefFile, set_);
+  }
   applySettings(false);
 }
 
@@ -41,32 +49,55 @@ bool Game::handleBack() {
     case Screen::Paused: screen_ = Screen::Playing; return true;
     case Screen::Settings: screen_ = settingsBack_; applySettings(true); return true;
     case Screen::Maps: screen_ = Screen::Menu; return true;
-    case Screen::Results: screen_ = Screen::Menu; return true;
+    case Screen::Results: netLeave(); screen_ = Screen::Menu; return true;
+    case Screen::Customize: case Screen::Armory: screen_ = Screen::Menu; return true;
+    case Screen::Multi:
+      if (nMulti_ != 0) { netLeave(); netSearch(false); nMulti_ = 0; return true; }  // de una subpantalla a la principal de Multijugador
+      screen_ = Screen::Menu;
+      return true;
     case Screen::Menu: return false;
   }
   return false;
 }
 
 bool Game::startMatch() {
+  netLeave();
   std::string id = set_.map;
   if (id == "random") {  // al azar según el reloj, distinto del mapa actual
     const long long t = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     int k = (int)(t % 4);
     if (id = kMaps[k].id, id == map_.id) id = kMaps[(k + 1) % 4].id;
   }
+  return startMatchOn(id);
+}
+
+/// Carga el mapa `id` (y lo sube a la GPU si cambió) sin empezar a jugar.
+bool Game::loadMapFor(const std::string& id) {
   const bool change = id != map_.id;
   std::string err;
   if (!loadData(id, err)) { std::fprintf(stderr, "[arena] no se pudo cargar %s: %s\n", id.c_str(), err.c_str()); return false; }
   if (change && glReady_) renderer_.uploadMap(scene_, map_);
-  pendingWinner_ = -1;
+  pendingWinner_ = -1; roundOver_ = false;
+  if (nrole_ == NetRole::Off) roundT_ = 600;
+  return true;
+}
+
+bool Game::startMatchOn(const std::string& id) {
+  if (!loadMapFor(id)) return false;
   screen_ = Screen::Playing;
   return true;
 }
 
 void Game::endMatch(int winner) {
   resWinner_ = winner;
-  resN_ = std::min(kMaxActors, actorCount());
-  for (int i = 0; i < resN_; ++i) { res_[i].name = actorName(i); res_[i].kills = vitalsOf(i).kills; res_[i].deaths = vitalsOf(i).deaths; res_[i].me = i == 0; }
+  resN_ = 0;
+  for (int i = 0; i < actorCount() && resN_ < kMaxActors; ++i) {
+    if (i > 0 && bots_[(size_t)(i - 1)].gone) continue;
+    ResultRow& q = res_[resN_++];
+    q.name = actorName(i); q.kills = vitalsOf(i).kills; q.deaths = vitalsOf(i).deaths; q.me = i == 0;
+  }
+  roundOver_ = true; nEndT_ = 8.0f;
+  netEnded(winner);
   std::stable_sort(res_, res_ + resN_, [](const ResultRow& a, const ResultRow& b) { return a.kills != b.kills ? a.kills > b.kills : a.deaths < b.deaths; });
   screen_ = Screen::Results;
 }
@@ -78,60 +109,71 @@ void Game::debugScores() {
 }
 
 void Game::layoutUi() {
-  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = std::max(1.0f, H / 720.0f);
+  if (screen_ == Screen::Customize || screen_ == Screen::Armory) { layoutCustom(); return; }
+  if (screen_ == Screen::Multi) { layoutMulti(); return; }
+  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = H / 720.0f;
   uiN_ = 0;
-  auto add = [&](float cx, float cy, float w, float h, const char* label, int id, bool sel = false) {
-    if (uiN_ >= 16) return;
-    ui_[uiN_++] = UiBtn{cx - w * 0.5f, cy - h * 0.5f, w, h, label, id, sel};
+  // lista de filas a la izquierda como el menú web: x 115, ancho 665, filas de 79 px
+  const float rx = 115 * k, rw = 665 * k, ry = 137 * k, rp = 79 * k, rh = 78 * k;
+  auto row = [&](int i, const char* label, int id, bool sel = false, const char* sub = "") {
+    if (uiN_ >= 48) return;
+    UiBtn b; b.x = rx; b.y = ry + (float)i * rp; b.w = rw; b.h = rh; b.label = label; b.id = id; b.sel = sel; b.kind = KRow; b.sub = sub;
+    ui_[uiN_++] = b;
   };
-  const float bw = 460 * k, bh = 66 * k, gap = 80 * k, cx = W * 0.5f;
-  const float y0 = H * 0.5f - 10 * k;
+  auto box = [&](float cx, float cy, float w, float h, const char* label, int id, bool sel, int kind) {
+    if (uiN_ >= 48) return;
+    UiBtn b; b.x = cx - w * 0.5f; b.y = cy - h * 0.5f; b.w = w; b.h = h; b.label = label; b.id = id; b.sel = sel; b.kind = kind;
+    ui_[uiN_++] = b;
+  };
   static char mapLbl[40];
   switch (screen_) {
     case Screen::Menu: {
       const char* ml = set_.map == "random" ? "ALEATORIO" : "";
       for (const MapEntry& m : kMaps) if (set_.map == m.id) ml = m.label;
-      std::snprintf(mapLbl, sizeof mapLbl, "MAPA: %s", ml);
-      add(cx, y0, bw, bh * 1.15f, "JUGAR", Play, true);
-      add(cx, y0 + gap * 1.2f, bw, bh, mapLbl, PickMap);
-      add(cx, y0 + gap * 2.2f, bw, bh, "AJUSTES", OpenSettings);
+      std::snprintf(mapLbl, sizeof mapLbl, "%s", ml);
+      row(0, "JUGAR PRÁCTICA", Play, menuSel_ == 0);
+      row(1, "MULTIJUGADOR", OpenMulti, menuSel_ == 1);
+      row(2, "MAPA", PickMap, menuSel_ == 2, mapLbl);
+      row(3, "ARMADURA", OpenCustom, menuSel_ == 3);
+      row(4, "ARMERO", OpenArmory, menuSel_ == 4);
+      row(5, "AJUSTES", OpenSettings, menuSel_ == 5);
       break;
     }
-    case Screen::Maps: {
-      const float cw = 380 * k, ch = 62 * k, g = 76 * k;
-      for (int i = 0; i < 4; ++i) add(cx + (i % 2 ? 1 : -1) * (cw * 0.55f), y0 - 70 * k + (float)(i / 2) * g, cw, ch, kMaps[i].label, MapBase + i, set_.map == kMaps[i].id);
-      add(cx, y0 - 70 * k + 2 * g, cw * 2.1f, ch, "ALEATORIO", MapRandom, set_.map == "random");
-      add(cx, y0 - 70 * k + 3.3f * g, bw * 0.7f, ch, "VOLVER", Back);
+    case Screen::Maps:
+      for (int i = 0; i < 4; ++i) row(i, kMaps[i].label, MapBase + i, set_.map == kMaps[i].id);
+      row(4, "ALEATORIO", MapRandom, set_.map == "random");
+      row(5, "VOLVER", Back);
       break;
-    }
     case Screen::Settings: {
-      const float sw = 150 * k, sh = 60 * k, rowY = H * 0.5f - 60 * k, g = 112 * k;
-      add(cx - sw * 1.1f, rowY, sw, sh, "BAJA", QLow, set_.quality == 0);
-      add(cx, rowY, sw, sh, "MEDIA", QMid, set_.quality == 1);
-      add(cx + sw * 1.1f, rowY, sw, sh, "ALTA", QHigh, set_.quality == 2);
-      add(cx - sw * 1.1f, rowY + g, sw, sh, "-", SensDown);
-      add(cx + sw * 1.1f, rowY + g, sw, sh, "+", SensUp);
-      add(cx - sw * 1.1f, rowY + 2 * g, sw, sh, "30", Fps30, set_.fpsCap == 30);
-      add(cx, rowY + 2 * g, sw, sh, "60", Fps60, set_.fpsCap == 60);
-      add(cx + sw * 1.1f, rowY + 2 * g, sw, sh, "MAX", FpsMax, set_.fpsCap == 0);
-      add(cx, rowY + 3.1f * g, bw * 0.7f, sh, "VOLVER", Back);
+      row(0, "CALIDAD", 0); row(1, "SENSIBILIDAD", 0); row(2, "LÍMITE DE FPS", 0); row(3, "VOLVER", Back);
+      ui_[0].kind = ui_[1].kind = ui_[2].kind = KText; ui_[0].sub = ui_[1].sub = ui_[2].sub = "l";
+      const float cw = 118 * k, ch = 50 * k, g = 8 * k, x0 = rx + rw - 3 * cw - 2 * g - 12 * k;
+      for (int r = 0; r < 3; ++r) {
+        const float cy = ry + (float)r * rp + rh * 0.5f;
+        static char sv[16];
+        if (r == 0) { box(x0 + cw * 0.5f, cy, cw, ch, "BAJA", QLow, set_.quality == 0, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, "MEDIA", QMid, set_.quality == 1, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "ALTA", QHigh, set_.quality == 2, KChip); }
+        else if (r == 1) { std::snprintf(sv, sizeof sv, "%.1f", (double)set_.sens); box(x0 + cw * 0.5f, cy, cw, ch, "−", SensDown, false, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "+", SensUp, false, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, sv, 0, false, KText); }
+        else { box(x0 + cw * 0.5f, cy, cw, ch, "30", Fps30, set_.fpsCap == 30, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, "60", Fps60, set_.fpsCap == 60, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "MAX", FpsMax, set_.fpsCap == 0, KChip); }
+      }
       break;
     }
     case Screen::Paused:
-      add(cx, y0 - 40 * k, bw, bh * 1.15f, "REANUDAR", Resume, true);
-      add(cx, y0 - 40 * k + gap * 1.2f, bw, bh, "AJUSTES", OpenSettings);
-      add(cx, y0 - 40 * k + gap * 2.2f, bw, bh, "SALIR AL MENU", ToMenu);
+      row(0, "REANUDAR", Resume, true); row(1, "AJUSTES", OpenSettings); row(2, "SALIR AL MENÚ", ToMenu);
       break;
     case Screen::Results:
-      add(cx - 215 * k, H - 90 * k, 400 * k, bh, "REVANCHA", Again, true);
-      add(cx + 215 * k, H - 90 * k, 400 * k, bh, "MENU", ToMenu);
+      if (netActive()) { box(W * 0.5f, H - 60 * k, 320 * k, 56 * k, "SALIR", ToMenu, false, KGhost); break; }   // en red la ronda nueva empieza sola
+      box(W * 0.5f - 170 * k, H - 60 * k, 320 * k, 56 * k, "REVANCHA", Again, true, KGhost);
+      box(W * 0.5f + 170 * k, H - 60 * k, 320 * k, 56 * k, "MENÚ", ToMenu, false, KGhost);
       break;
-    case Screen::Playing: break;
+    default: break;
   }
 }
 
 void Game::uiAction(int id) {
+  if (customAction(id) || multiAction(id)) return;
   switch (id) {
+    case OpenCustom: screen_ = Screen::Customize; break;
+    case OpenArmory: screen_ = Screen::Armory; break;
     case Play: case Again: startMatch(); break;
     case PickMap: screen_ = Screen::Maps; break;
     case OpenSettings: settingsBack_ = screen_ == Screen::Paused ? Screen::Paused : Screen::Menu; screen_ = Screen::Settings; break;
@@ -143,7 +185,7 @@ void Game::uiAction(int id) {
     case Fps60: set_.fpsCap = 60; applySettings(true); break;
     case FpsMax: set_.fpsCap = 0; applySettings(true); break;
     case Resume: screen_ = Screen::Playing; break;
-    case ToMenu: screen_ = Screen::Menu; break;
+    case ToMenu: netLeave(); screen_ = Screen::Menu; break;
     default:
       if (id >= MapBase && id < MapBase + 4) { set_.map = kMaps[id - MapBase].id; applySettings(true); screen_ = Screen::Menu; }
       else if (id == MapRandom) { set_.map = "random"; applySettings(true); screen_ = Screen::Menu; }
@@ -151,80 +193,220 @@ void Game::uiAction(int id) {
   }
 }
 
-void Game::drawUi() {
-  Renderer& r = renderer_;
-  const float W = (float)r.width(), H = (float)r.height(), k = std::max(1.0f, H / 720.0f), cx = W * 0.5f;
-  layoutUi();
-  const bool results = screen_ == Screen::Results;
-  r.hudRect(0, 0, W, H, 0.02f, 0.04f, 0.07f, results ? 0.82f : (screen_ == Screen::Paused ? 0.62f : 0.55f));
-  r.hudRect(0, 0, W, 5 * k, 0.2f, 0.85f, 1.0f, 0.9f);
-  r.hudRect(0, H - 5 * k, W, 5 * k, 0.2f, 0.85f, 1.0f, 0.9f);
-  const char* title = "ARENA VECTOR";
-  const char* sub = nullptr;
-  switch (screen_) {
-    case Screen::Maps: title = "ELEGIR MAPA"; break;
-    case Screen::Settings: title = "AJUSTES"; break;
-    case Screen::Paused: title = "PAUSA"; break;
-    case Screen::Menu: sub = "TODOS CONTRA TODOS  -  15 BAJAS PARA GANAR"; break;
-    case Screen::Results: title = resWinner_ == 0 ? "VICTORIA" : "FIN DE PARTIDA"; break;
+namespace {
+using namespace ui;
+/// Pinta un botón según su tipo (estilo de la web: filas del menú, cajas de opciones, pestañas, tarjetas del Armero).
+void paintBtn(const Game::UiBtn& b, float k, float s, float an, float flash) {
+  const Color sel = alpha(col::white, 0.2f);
+  switch (b.kind) {
+    case Game::KRow: {
+      // `an` (0..1) = barra de selección con la transición de color de .12 s del CSS; `flash` = destello al pulsar
+      const float a = std::max(an, 0.0f);
+      if (a > 0.01f || flash > 0.01f) fillH(box(b.x, b.y, b.w, b.h), alpha(col::white, 0.27f * a + 0.2f * flash), alpha(col::white, 0.06f * a + 0.05f * flash));
+      const float cy = b.y + b.h * 0.5f;
+      textIn(a > 0.5f ? Semi : Reg, 25 * k, b.x + 22 * k, b.w * 0.6f, cy, b.label, mix(ui::hex(0xaebdc8), col::ink, a), Left, 5.2f * k, false);
+      if (b.sub[0]) textIn(Reg, 25 * k, b.x + 326 * k, b.w - 340 * k, cy, b.sub, col::ink, Left, 3.5f * k, true);
+      if (a > 0.01f) textIn(Bold, 26 * k, b.x + b.w - 70 * k - (1 - a) * 10 * k, 50 * k, cy, "›", alpha(col::ink, a), Right, 0, false);
+      break;
+    }
+    case Game::KText:
+      if (b.sel) fillH(box(b.x, b.y, b.w, b.h), alpha(col::white, 0.3f), alpha(col::white, 0.04f));
+      textIn(Semi, 23 * k, b.x + (b.sub[0] == 'l' ? 22 * k : 0), b.w, b.y + b.h * 0.5f, b.label, b.sel ? col::ink : alpha(col::dim, 0.92f), b.sub[0] == 'l' ? Left : Center, 5 * k, false);
+      break;
+    case Game::KBtn: case Game::KChip: {
+      const float f = b.kind == Game::KChip ? 0.75f : 1.0f;
+      fill(box(b.x, b.y, b.w, b.h), alpha(col::white, b.sel ? 0.2f : 0.06f));
+      stroke(box(b.x, b.y, b.w, b.h), std::max(1.0f, 1.3f * k), b.sel ? alpha(col::ink, 0.8f) : alpha(col::line, 0.9f));
+      textIn(b.sel ? Semi : Reg, 22 * k * f, b.x + 6 * k, b.w - 12 * k, b.y + b.h * 0.5f, b.label, b.sel ? col::ink : alpha(col::dim, 0.95f), Center, 3.2f * k * f, true);
+      break;
+    }
+    case Game::KGhost: {
+      fill(box(b.x, b.y, b.w, b.h), b.sel ? alpha(col::white, 0.16f) : alpha(col::dark, 0.55f));
+      stroke(box(b.x, b.y, b.w, b.h), std::max(1.0f, 1.3f * k), b.sel ? alpha(col::ink, 0.7f) : alpha(col::white, 0.22f));
+      textIn(Semi, (b.h > 40 * s ? 22.0f * k : 9.5f * s), b.x + 4 * s, b.w - 8 * s, b.y + b.h * 0.5f, b.label, b.sel ? col::ink : col::mut, Center, (b.h > 40 * s ? 4.0f * k : 1.6f * s), true);
+      break;
+    }
+    case Game::KTab: {
+      if (b.icon[0] == 's') {  // ranura del Armero: caja con texto naranja; activa = papel claro
+        fill(box(b.x, b.y, b.w, b.h), b.sel ? col::paper : alpha(col::dark, 0.7f));
+        stroke(box(b.x, b.y, b.w, b.h), std::max(1.0f, 0.7f * s), alpha(col::white, 0.16f));
+        textIn(Semi, 9.2f * s, b.x, b.w, b.y + b.h * 0.5f, b.label, b.sel ? col::dark : col::hl, Center, 1.4f * s, true);
+      } else {
+        if (b.sel) { fillH(box(b.x, b.y, b.w, b.h), alpha(col::white, 0.3f), alpha(col::white, 0.04f)); fill(box(b.x, b.y + b.h - 3 * k, b.w, 3 * k), alpha(col::ink, 0.9f)); }
+        textIn(b.sel ? Semi : Reg, 19 * k, b.x, b.w, b.y + b.h * 0.5f - 1.5f * k, b.label, b.sel ? col::ink : alpha(col::dim, 0.9f), Center, 3.4f * k, true);
+      }
+      break;
+    }
+    case Game::KSwatch: {
+      const Vec3 c = rgbOf(b.rgb);
+      fill(box(b.x, b.y, b.w, b.h), Color{c.x, c.y, c.z, 1});
+      stroke(box(b.x - 3 * k, b.y - 3 * k, b.w + 6 * k, b.h + 6 * k), b.sel ? 3 * k : 1.3f * k, b.sel ? col::ink : alpha(col::line, 1.2f));
+      break;
+    }
+    case Game::KWeapon: {
+      fill(box(b.x, b.y, b.w, b.h), b.sel ? col::paper : alpha(col::dark, 0.62f));
+      if (b.sel) fill(box(b.x, b.y, 2.6f * s, b.h), col::hl);
+      icon(b.icon, b.x + 11 * s, b.y + b.h * 0.2f, 40 * s, b.h * 0.6f, b.sel ? col::dark : alpha(col::ink2, 0.95f));
+      textIn(Semi, 12 * s, b.x + 66 * s, b.w - 70 * s, b.y + b.h * 0.5f, b.label, b.sel ? col::dark : col::ink2, Left, 2.1f * s, true);
+      break;
+    }
+    case Game::KOpt: {
+      fill(box(b.x, b.y, b.w, b.h), alpha(col::white, b.sel ? 0.14f : 0.085f));
+      if (b.sel) fill(box(b.x, b.y, 2.4f * s, b.h), col::hl);
+      const bool two = b.h >= 30 * s;  // con poco alto solo cabe el nombre (la descripción se solapaba con él)
+      const float u = std::min(1.0f, b.h / 35.0f);
+      textIn(Semi, 9.0f * u * s, b.x + 11 * s, b.w - 16 * s, b.y + b.h * (two ? 0.33f : 0.5f), b.label, col::ink2, Left, 1.5f * s * u, true);
+      if (two) textIn(Reg, 7.4f * u * s, b.x + 11 * s, b.w - 16 * s, b.y + b.h * 0.74f, b.sub, col::mut, Left, 0, true);
+      break;
+    }
     default: break;
   }
-  const float ty = screen_ == Screen::Menu ? H * 0.17f : H * 0.12f;
-  if (screen_ == Screen::Menu) {
-    const float pulse = 0.85f + 0.15f * std::sin(menuT_ * 2.0f);
-    hudTextCentered(r, cx, ty, 9.0f * k, title, 0.3f * pulse, 0.9f * pulse, 1.0f * pulse, 1.0f);
-  } else {
-    hudTextCentered(r, cx, ty, 6.0f * k, title, results && resWinner_ == 0 ? 0.4f : 0.3f, results && resWinner_ == 0 ? 1.0f : 0.9f, results && resWinner_ == 0 ? 0.5f : 1.0f, 1.0f);
+  (void)sel;
+}
+}  // namespace
+
+void Game::drawUi() {
+  Renderer& r = renderer_;
+  const float W = (float)r.width(), H = (float)r.height(), k = H / 720.0f, s = H / 400.0f, cx = W * 0.5f;
+  layoutUi();
+  ui::begin(r);
+  const bool results = screen_ == Screen::Results, showcase = screen_ == Screen::Customize || screen_ == Screen::Armory;
+  // transición de pantalla: el velo y el contenido entran en 0,25 s (como `#ui::before{transition:opacity .25s}`) y el contenido se desliza un poco
+  if (screen_ != lastScr_) { lastScr_ = screen_; scrT0_ = menuT_; }
+  const float dtU = std::max(0.0f, std::min(0.1f, menuT_ - lastDrawT_));
+  lastDrawT_ = menuT_;
+  const float tt = std::max(0.0f, std::min(1.0f, (menuT_ - scrT0_) / 0.25f)), fade = tt * tt * (3.0f - 2.0f * tt);
+  if (screen_ == Screen::Customize) {  // body[data-screen=customize] #ui::before: el mismo velo, girado (el panel está a la derecha)
+    ui::setAlpha(fade);
+    struct St { float p; unsigned c; float a; };
+    const St st[4] = {{0.0f, 0x071019, 0.93f}, {0.34f, 0x0a1824, 0.70f}, {0.66f, 0x0c1e2c, 0.20f}, {1.0f, 0x0c1e2c, 0.04f}};
+    for (int i = 0; i < 3; ++i) {
+      const float x0 = W * (1.0f - st[i + 1].p), x1 = W * (1.0f - st[i].p);
+      ui::fillH(ui::box(x0, 0, x1 - x0 + 1, H), ui::hex(st[i + 1].c, st[i + 1].a), ui::hex(st[i].c, st[i].a));
+    }
+    ui::rect(0, 0, W, H, ui::hex(0x0e2232, 0.28f));
+    const float vx = W * 0.16f, vy = H * 0.24f;
+    const ui::Color d = ui::hex(0x02060a, 0.5f), z = ui::hex(0x02060a, 0);
+    ui::rectV(0, 0, W, vy, d, z); ui::rectV(0, H - vy, W, vy, z, d);
+    ui::fillH(ui::box(0, 0, vx, H), d, z); ui::fillH(ui::box(W - vx, 0, vx, H), z, d);
   }
-  if (sub) hudTextCentered(r, cx, ty + 90 * k, 2.4f * k, sub, 0.75f, 0.85f, 0.95f, 0.85f);
+  if (!showcase) {
+    ui::setAlpha(fade);
+    if (menuOrbit()) {
+      // #ui::before de style.css: degradado frío de izquierda a derecha, capa azul acero y viñeta
+      struct St { float p; unsigned c; float a; };
+      const St st[4] = {{0.0f, 0x071019, 0.93f}, {0.32f, 0x0a1824, 0.74f}, {0.62f, 0x0c1e2c, 0.26f}, {1.0f, 0x0c1e2c, 0.06f}};
+      for (int i = 0; i < 3; ++i) ui::fillH(ui::box(W * st[i].p, 0, W * (st[i + 1].p - st[i].p) + 1, H), ui::hex(st[i].c, st[i].a), ui::hex(st[i + 1].c, st[i + 1].a));
+      ui::rect(0, 0, W, H, ui::hex(0x0e2232, 0.28f));
+      const float vx = W * 0.16f, vy = H * 0.24f;
+      const ui::Color d = ui::hex(0x02060a, 0.5f), z = ui::hex(0x02060a, 0);
+      ui::rectV(0, 0, W, vy, d, z); ui::rectV(0, H - vy, W, vy, z, d);
+      ui::fillH(ui::box(0, 0, vx, H), d, z); ui::fillH(ui::box(W - vx, 0, vx, H), z, d);
+      const float vp = 34 * s, vlen = ui::textWidth(ui::Semi, vp, "MENÚ PRINCIPAL", 0.14f * vp);
+      ui::textUp(ui::Semi, vp, 10 * s + vp * 0.84f, H * 0.5f + vlen * 0.5f, "MENÚ PRINCIPAL", ui::hex(0xbed4e2, 0.13f), 0.14f * vp);
+    } else {
+      // velo oscuro a la izquierda (listas) o total (resultados / pausa)
+      const float a = results ? 0.84f : (screen_ == Screen::Paused ? 0.7f : 0.62f);
+      ui::fillH(ui::box(0, 0, W, H), ui::alpha(ui::hex(0x070b10), a), ui::alpha(ui::hex(0x070b10), results ? a : 0.12f));
+      ui::rectV(0, 0, W, 70 * k, ui::hex(0x04070b, 0.55f), ui::hex(0x04070b, 0));
+    }
+  }
+  ui::setAlpha(fade); ui::setOffset(-(1.0f - fade) * 22 * k, 0);
+  if (screen_ == Screen::Multi) drawMulti();
+  const char* title = "MENÚ PRINCIPAL";
+  switch (screen_) {
+    case Screen::Maps: title = "MAPA"; break;
+    case Screen::Settings: title = "AJUSTES"; break;
+    case Screen::Paused: title = "PAUSA"; break;
+    case Screen::Results: title = resWinner_ == 0 ? "VICTORIA" : "FIN DE PARTIDA"; break;
+    case Screen::Multi: title = "MULTIJUGADOR"; break;
+    default: break;
+  }
+  if (!showcase) {
+    if (!results) {
+      const float hx = 115 * k, hy = 90 * k;
+      const float d = 17 * k, dx = hx + 21 * k;
+      const float pts[8] = {dx, hy - d, dx + d, hy, dx, hy + d, dx - d, hy};
+      ui::poly(pts, 4, ui::alpha(ui::col::ink, 0.0f));
+      ui::line(pts[0], pts[1], pts[2], pts[3], 2.2f * k, ui::col::ink); ui::line(pts[2], pts[3], pts[4], pts[5], 2.2f * k, ui::col::ink);
+      ui::line(pts[4], pts[5], pts[6], pts[7], 2.2f * k, ui::col::ink); ui::line(pts[6], pts[7], pts[0], pts[1], 2.2f * k, ui::col::ink);
+      ui::disc(dx, hy, 4.5f * k, ui::col::ink, ui::col::ink);
+      ui::textIn(ui::Semi, 36 * k, hx + 58 * k, 600 * k, hy, ui::upper(title), ui::col::ink, ui::Left, 6.5f * k, false);
+      ui::rect(hx, 121 * k, 665 * k, std::max(1.0f, 1.5f * k), ui::alpha(ui::col::ink, 0.34f));
+    }
+  }
+  if (screen_ == Screen::Menu) {
+    // placa del jugador (arriba a la derecha)
+    const float px = W - 523 * k - 22 * k, py = 15 * k, pw = 511 * k, ph = 85 * k;
+    ui::fill(ui::box(px, py, pw, ph), ui::col::steelTop, ui::col::steelBot);
+    ui::stroke(ui::box(px, py, pw, ph), std::max(1.0f, 1.3f * k), ui::col::line);
+    ui::fill(ui::box(px + 12 * k, py + 12 * k, 62 * k, 62 * k), ui::hex(0x2a5db0));
+    ui::stroke(ui::box(px + 12 * k, py + 12 * k, 62 * k, 62 * k), 2 * k, ui::hex(0x5a8ad8));
+    ui::ring(px + 43 * k, py + 43 * k, 14 * k, 19 * k, ui::col::neon, ui::col::neon);
+    ui::disc(px + 43 * k, py + 43 * k, 8 * k, ui::col::neon, ui::col::neon);
+    const float nw = ui::textWidth(ui::Semi, 30 * k, set_.name.c_str(), 1 * k);
+    ui::textIn(ui::Semi, 30 * k, px + 92 * k, 300 * k, py + 28 * k, set_.name.c_str(), ui::col::ink, ui::Left, 1 * k, true);
+    ui::textIn(ui::Reg, 22 * k, px + 92 * k + std::min(nw, 300 * k) + 12 * k, 120 * k, py + 28 * k, "- SOLD", ui::col::dim, ui::Left, 2.5f * k, true);
+    ui::textIn(ui::Reg, 20 * k, px + 92 * k, 300 * k, py + 62 * k, "SOLDADO · NIVEL 1", ui::col::dim, ui::Left, 3 * k, true);
+    ui::textIn(ui::Semi, 28 * k, px + pw - 190 * k, 150 * k, py + 28 * k, "0", ui::col::ink, ui::Right, 0, false);
+    ui::textIn(ui::Reg, 17 * k, px + pw - 36 * k, 30 * k, py + 33 * k, "cR", ui::col::dim, ui::Left, 0, false);
+    ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 632 * k, "Combate contra bots en el mapa elegido.", ui::col::dim, ui::Left, 0, true);
+    if (nErrT_ > 0 && !nErr_.empty()) ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 670 * k, ui::upper(nErr_.c_str()), ui::col::warm, ui::Left, 1 * k, true);
+  }
+  if (screen_ == Screen::Paused) ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 470 * k, "Partida en pausa.", ui::col::dim, ui::Left, 0, true);
+  if (screen_ == Screen::Results && netActive() && nStarted_) {
+    char b[40];
+    std::snprintf(b, sizeof b, "NUEVA RONDA EN %d", (int)std::ceil(std::max(0.0f, nEndT_)));
+    ui::textIn(ui::Reg, 22 * k, 0, W, H - 120 * k, b, ui::col::dim, ui::Center, 3 * k, true);
+  }
   if (results) {
     char b[64];
+    ui::textIn(ui::Semi, 54 * k, 0, W, 70 * k, ui::upper(title), resWinner_ == 0 ? ui::col::warm : ui::col::ink, ui::Center, 10 * k, false);
     if (resWinner_ == 0) std::snprintf(b, sizeof b, "GANAS LA PARTIDA CON %d BAJAS", pv_.kills);
     else std::snprintf(b, sizeof b, "GANA %s CON %d BAJAS", actorName(resWinner_), vitalsOf(resWinner_).kills);
-    hudTextCentered(r, cx, ty + 70 * k, 2.8f * k, b, 1.0f, 0.9f, 0.5f, 1.0f);
-    const float rw = 640 * k, x0 = cx - rw * 0.5f, rh = 44 * k;
-    float y = ty + 130 * k;
-    r.hudRect(x0, y - 6 * k, rw, rh * 0.8f, 0.12f, 0.2f, 0.3f, 0.7f);
-    hudText(r, x0 + 14 * k, y, 2.4f * k, "#", 0.7f, 0.85f, 1.0f, 1.0f);
-    hudText(r, x0 + 70 * k, y, 2.4f * k, "JUGADOR", 0.7f, 0.85f, 1.0f, 1.0f);
-    hudText(r, x0 + rw - 250 * k, y, 2.4f * k, "BAJAS", 0.7f, 0.85f, 1.0f, 1.0f);
-    hudText(r, x0 + rw - 120 * k, y, 2.4f * k, "MUERTES", 0.7f, 0.85f, 1.0f, 1.0f);
-    y += rh;
-    for (int i = 0; i < resN_; ++i, y += rh * 0.9f) {
+    ui::textIn(ui::Reg, 24 * k, 0, W, 122 * k, ui::upper(b), ui::col::dim, ui::Center, 4 * k, true);
+    const float rw = 700 * k, x0 = cx - rw * 0.5f, rh = 40 * k;
+    float y = 160 * k;
+    ui::fill(ui::box(x0 - 14 * k, y - 8 * k, rw + 28 * k, (float)(resN_ + 1) * rh + 26 * k), ui::col::steelTop, ui::col::steelBot);
+    ui::stroke(ui::box(x0 - 14 * k, y - 8 * k, rw + 28 * k, (float)(resN_ + 1) * rh + 26 * k), std::max(1.0f, 1.3f * k), ui::col::line);
+    const float cyh = y + rh * 0.5f;
+    ui::textIn(ui::Reg, 17 * k, x0 + 14 * k, 60 * k, cyh, "#", ui::col::mut, ui::Left, 2 * k, false);
+    ui::textIn(ui::Reg, 17 * k, x0 + 70 * k, 300 * k, cyh, "JUGADOR", ui::col::mut, ui::Left, 3 * k, false);
+    ui::textIn(ui::Reg, 17 * k, x0 + rw - 260 * k, 120 * k, cyh, "BAJAS", ui::col::mut, ui::Right, 3 * k, false);
+    ui::textIn(ui::Reg, 17 * k, x0 + rw - 130 * k, 120 * k, cyh, "MUERTES", ui::col::mut, ui::Right, 3 * k, false);
+    ui::rect(x0, y + rh, rw, std::max(1.0f, k), ui::col::ln);
+    y += rh + 6 * k;
+    for (int i = 0; i < resN_; ++i, y += rh) {
       const ResultRow& q = res_[i];
-      if (q.me) r.hudRect(x0, y - 6 * k, rw, rh * 0.8f, 0.2f, 0.55f, 0.8f, 0.35f);
-      else if (i == 0) r.hudRect(x0, y - 6 * k, rw, rh * 0.8f, 0.9f, 0.7f, 0.2f, 0.2f);
-      const float cr = q.me ? 0.5f : 0.92f, cg = q.me ? 0.9f : 0.92f, cb = q.me ? 1.0f : 0.92f;
+      if (q.me) ui::fillH(ui::box(x0, y, rw, rh - 3 * k), ui::alpha(ui::col::neon, 0.28f), ui::alpha(ui::col::neon, 0.04f));
+      else if (i == 0) ui::fillH(ui::box(x0, y, rw, rh - 3 * k), ui::alpha(ui::col::warm, 0.22f), ui::alpha(ui::col::warm, 0.03f));
+      const ui::Color c = q.me ? ui::col::acc : ui::col::ink;
+      const float cy = y + (rh - 3 * k) * 0.5f;
       char n[8]; std::snprintf(n, sizeof n, "%d", i + 1);
-      hudText(r, x0 + 14 * k, y, 2.6f * k, n, cr, cg, cb, 1.0f);
-      hudText(r, x0 + 70 * k, y, 2.6f * k, q.me ? "TU" : q.name, cr, cg, cb, 1.0f);
-      std::snprintf(n, sizeof n, "%d", q.kills); hudText(r, x0 + rw - 250 * k, y, 2.6f * k, n, cr, cg, cb, 1.0f);
-      std::snprintf(n, sizeof n, "%d", q.deaths); hudText(r, x0 + rw - 120 * k, y, 2.6f * k, n, cr, cg, cb, 1.0f);
+      ui::textIn(ui::Semi, 22 * k, x0 + 14 * k, 50 * k, cy, n, c, ui::Left, 0, false);
+      ui::textIn(ui::Semi, 22 * k, x0 + 70 * k, 330 * k, cy, q.me ? "TÚ" : ui::upper(q.name), c, ui::Left, 2 * k, true);
+      std::snprintf(n, sizeof n, "%d", q.kills); ui::textIn(ui::Semi, 22 * k, x0 + rw - 260 * k, 120 * k, cy, n, c, ui::Right, 0, false);
+      std::snprintf(n, sizeof n, "%d", q.deaths); ui::textIn(ui::Semi, 22 * k, x0 + rw - 130 * k, 120 * k, cy, n, c, ui::Right, 0, false);
     }
   }
   if (screen_ == Screen::Settings) {
-    const float sw = 150 * k, rowY = H * 0.5f - 60 * k, g = 112 * k;
-    hudTextCentered(r, cx, rowY - 56 * k, 2.6f * k, "CALIDAD", 0.75f, 0.85f, 0.95f, 1.0f);
-    char b[24];
-    std::snprintf(b, sizeof b, "%.1f", (double)set_.sens);
-    hudTextCentered(r, cx, rowY + g - 56 * k, 2.6f * k, "SENSIBILIDAD", 0.75f, 0.85f, 0.95f, 1.0f);
-    hudTextCentered(r, cx, rowY + g - 8 * k, 3.4f * k, b, 1.0f, 1.0f, 1.0f, 1.0f);
-    hudTextCentered(r, cx, rowY + 2 * g - 56 * k, 2.6f * k, "LIMITE DE FPS", 0.75f, 0.85f, 0.95f, 1.0f);
-    (void)sw;
+    const float cw = 118 * k, g = 8 * k, x0 = 115 * k + 665 * k - 3 * cw - 2 * g - 12 * k;
+    (void)x0;
   }
-  // botones
+  if (showcase) drawCustom();
+  int ri = 0;
   for (int i = 0; i < uiN_; ++i) {
     const UiBtn& b = ui_[i];
-    const float lr = b.sel ? 0.1f : 0.07f, lg = b.sel ? 0.42f : 0.12f, lb = b.sel ? 0.6f : 0.18f;
-    r.hudRect(b.x, b.y, b.w, b.h, lr, lg, lb, 0.92f);
-    const float e = 3 * k, ar = b.sel ? 0.35f : 0.3f, ag = b.sel ? 1.0f : 0.6f, ab = 1.0f;
-    r.hudRect(b.x, b.y, b.w, e, ar, ag, ab, 0.9f); r.hudRect(b.x, b.y + b.h - e, b.w, e, ar, ag, ab, 0.9f);
-    r.hudRect(b.x, b.y, e, b.h, ar, ag, ab, 0.9f); r.hudRect(b.x + b.w - e, b.y, e, b.h, ar, ag, ab, 0.9f);
-    float sc = 3.6f * k;
-    const float tw = hudTextWidth(b.label, sc);
-    if (tw > b.w - 24 * k) sc *= (b.w - 24 * k) / tw;
-    hudTextCentered(r, b.x + b.w * 0.5f, b.y + b.h * 0.5f - 4.2f * sc, sc, b.label, 1, 1, 1, 1);
+    float an = b.sel ? 1.0f : 0.0f, fl = 0;
+    if (b.kind == KRow && ri < 8) {
+      rowAnim_[ri] += ((b.sel ? 1.0f : 0.0f) - rowAnim_[ri]) * std::min(1.0f, dtU / 0.12f);
+      an = rowAnim_[ri++];
+    }
+    if (b.id == pressId_ && menuT_ - pressT_ < 0.18f) fl = 1.0f - (menuT_ - pressT_) / 0.18f;
+    paintBtn(b, k, s, an, fl);
   }
+  ui::unclip();
+  ui::setAlpha(1); ui::setOffset(0, 0);
 }
 
 }  // namespace av

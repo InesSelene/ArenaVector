@@ -1,6 +1,7 @@
 // Juego nativo (independiente de la plataforma): carga datos, simula a paso fijo y dibuja.
 // N2: armas (WeaponState), disparo hitscan/proyectil contra el mapa y muñecos de prueba, arma en pantalla, recogida de armas, HUD.
 #pragma once
+#include <map>
 #include <string>
 #include <vector>
 
@@ -8,6 +9,8 @@
 #include "controller.h"
 #include "data.h"
 #include "ambience.h"
+#include "attachments.h"
+#include "loadout.h"
 #include "bots.h"
 #include "model.h"
 #include "soldier_rig.h"
@@ -22,6 +25,7 @@
 #include "settings.h"
 #include "weapon.h"
 #include "weather.h"
+#include "lan.h"
 
 namespace av {
 
@@ -37,6 +41,9 @@ struct RayResult {
 
 class Game {
  public:
+  Game() = default;
+  Game(const Game&) = delete;
+  Game& operator=(const Game&) = delete;
   static constexpr float kBaseFov = 72.0f * kDeg;
   static constexpr int kMaxGrenades = 16, kMaxProjectiles = 8, kMaxDrops = 8, kMaxDummies = 8, kMaxBots = 7, kMaxActors = kMaxBots + 1, kPlayerId = 0;
 
@@ -70,7 +77,8 @@ class Game {
   const std::vector<PickSpot>& picks() const { return picks_; }
   int kills() const { return pv_.kills; }
   /// Lanza una granada (jugador = 0, bots = 1..). Pública para pruebas.
-  void throwGrenade(int owner, const Vec3& o, const Vec3& v);
+  void throwGrenade(int owner, const Vec3& o, const Vec3& v);   // con difusión por la red
+  void throwGrenadeImpl(int owner, const Vec3& o, const Vec3& v);
   int grenadesLeft() const { return grenades_; }
   int liveGrenades() const { int n = 0; for (const Grenade& g : gren_) n += g.on; return n; }
   // --- partida: todos contra todos con bots (dificultad fija alta, sin selector) ---
@@ -90,14 +98,16 @@ class Game {
   Vec3 actorPos(int id) const { return id == kPlayerId ? player_.pos : bots_[(size_t)(id - 1)].ps.pos; }
   bool actorAlive(int id) const { return id == kPlayerId ? !pv_.dead : !bots_[(size_t)(id - 1)].vit.dead; }
   int actorCount() const { return 1 + (int)bots_.size(); }
-  const char* actorName(int id) const { return id == kPlayerId ? "TU" : bots_[(size_t)(id - 1)].name; }
+  const char* actorName(int id) const { return id == kPlayerId ? "TU" : (bots_[(size_t)(id - 1)].nameBuf[0] ? bots_[(size_t)(id - 1)].nameBuf : bots_[(size_t)(id - 1)].name); }
   /// Ciclo día/noche y clima: fase inicial (0 = mediodía, 0.5 = medianoche; negativa = al azar según el reloj) y clima fijo ("" = automático).
   void setAmbience(float phase, const std::string& weather);
   const Ambience& ambience() const { return amb_; }
   float lookSensitivity = 0.0022f;  // rad por píxel
+  /// Atuendo del combatiente `id` (0 = jugador).
+  const Loadout& loadoutOf(int id) const { return id == kPlayerId ? lo_ : bots_[(size_t)(id - 1)].lo; }
 
   // --- menús y partida (game/menu.cpp) ---
-  enum class Screen { Playing, Menu, Maps, Settings, Paused, Results };
+  enum class Screen { Playing, Menu, Maps, Settings, Paused, Results, Customize, Armory, Multi };
   static constexpr int kKillLimit = 15;  // límite de bajas de la web (rules.js)
   Screen screen() const { return screen_; }
   void setScreen(Screen s) { screen_ = s; }
@@ -115,16 +125,62 @@ class Game {
   /// true cuando se pidió salir (atrás en el menú principal).
   bool wantsQuit() const { return quit_; }
   const std::string& mapId() const { return map_.id; }
+  // --- personalización y armero (game/menu_custom.cpp) ---
+  const CustomizeData& custom() const { return cdata_; }
+  const AttachData& attach() const { return adata_; }
+  const Loadout& loadout() const { return lo_; }
+  /// Cambia el aspecto del jugador y lo guarda en los ajustes.
+  void setLoadout(const Loadout& l);
+  AttachCfg armoryCfg(const std::string& weapon) const;
+  /// Cambia los accesorios de un arma: recalcula sus estadísticas, las guarda en los ajustes y la red lo difunde.
+  void setArmoryCfg(const std::string& weapon, const AttachCfg& c);
+  /// Armas del jugador (con accesorios aplicados); las de `weapons()` son las de fábrica que usan los bots.
+  const WeaponTable& playerWeapons() const { return pw_; }
+  /// Elige una pantalla de menú (capturas): categoría/arma/ranura iniciales opcionales.
+  void openCustomize(int cat) { custCat_ = cat; screen_ = Screen::Customize; }
+  void openArmory(const std::string& weapon, int slot);
+  const std::string& playerName() const { return set_.name; }
+
+  // --- red Wi-Fi (game/game_net.cpp; protocolo de plugins/lan) ---
+  enum class NetRole { Off, Host, Client };
+  struct NetRoom { std::string ip, name; int players = 0, max = 8, port = net::kTcpPort; };
+  NetRole netRole() const { return nrole_; }
+  bool netActive() const { return nrole_ != NetRole::Off; }
+  /// CREAR PARTIDA: abre la sala (puerto TCP + baliza) con `bots` bots propios y pasa a la sala de espera. `port` 0 = efímero (pruebas).
+  bool netHost(int bots, std::string& err, int port = net::kTcpPort, int beaconPort = net::kBeaconPort, bool loopback = false);
+  /// Conecta con un anfitrión (IPv4 numérica). La unión se completa en update(): al llegar `welcome` se carga el mapa y se pasa a la sala de espera.
+  bool netJoin(const std::string& ip, int port, std::string& err);
+  /// Cierra la red y vuelve a una partida local.
+  void netLeave();
+  /// Anfitrión: empieza la partida con los jugadores conectados.
+  bool netBegin();
+  int netPort() const { return nhost_.port(); }
+  bool netStarted() const { return nStarted_; }
+  int netPlayers() const;
+  const std::string& netError() const { return nErr_; }
+  /// Búsqueda de salas en el Wi-Fi (baliza UDP). `on` false la detiene.
+  bool netSearch(bool on, int port = net::kBeaconPort);
+  int netRoomCount() const { return (int)ndisc_.rooms().size(); }
+  NetRoom netRoom(int i) const;
+  /// Gancho de la plataforma (Android): activar/desactivar el bloqueo multicast del Wi-Fi mientras se busca partidas.
+  void setMulticastHook(void (*fn)(bool)) { mcHook_ = fn; }
+  float roundTime() const { return roundT_; }
+  /// Abre la pantalla Multijugador en una página (0 principal, 1 sala del anfitrión, 3 búsqueda, 4 IP); capturas y pruebas.
+  void openMulti(int page, const std::string& ip = "");
+  void setPlayerName(const std::string& n) { set_.name = n; }
 
   /// Rayo contra el mapa y los muñecos vivos.
   RayResult castRay(const Vec3& o, const Vec3& d, float maxDist, int exclude = -1) const;
   Vec3 aimDir() const;  // dirección de la mira (incluye el retroceso de la vista)
-  Vec3 eye() const { return player_.eyePos(params_); }
+  Vec3 eye() const { Vec3 e = player_.eyePos(params_); e.y -= crouchK_ * 0.55f; return e; }  // agachado: la cámara baja 0,55 m (como la web)
+  float crouchAmount() const { return crouchK_; }
+  bool meleeing() const { return meleeT_ > 0; }
 
  private:
   void stepFixed(InputState& in, bool firstStep);
   void fireShot();
   void spawnProjectile(const Vec3& o, const Vec3& dir);
+  void spawnProjectileImpl(int owner, const Vec3& o, const Vec3& dir, const WeaponDef* def);
   void updateProjectiles(float dt);
   void explode(const Projectile& p, const Vec3& c);
   // --- granadas (game_grenade.cpp) ---
@@ -183,6 +239,10 @@ class Game {
   Projectile proj_[kMaxProjectiles];
   Grenade gren_[kMaxGrenades];
   int grenades_ = 2;      // granadas del jugador
+  float crouchK_ = 0;     // 0..1 agachado suavizado
+  float meleeT_ = 0;      // >0: golpe de cuchillo en curso (la web: 0,55 s; el golpe cae a 0,3 s)
+  bool meleeDone_ = false;
+  void doMelee();
   float throwT_ = 0;      // >0: animación de lanzar en curso (la granada sale al llegar a 0)
   float acc_ = 0, time_ = 0, fov_ = kBaseFov, flashT_ = 0, flashRot_ = 0, hitT_ = 0, killT_ = 0, tipT_ = 0, pickCd_ = 0, ammoReq_ = 0, fps_ = 60;
   bool hitHead_ = false, enemyAimed_ = false;
@@ -210,20 +270,79 @@ class Game {
   Screen screen_ = Screen::Playing, settingsBack_ = Screen::Menu;
   Settings set_;
   std::string prefFile_;
-  struct UiBtn { float x = 0, y = 0, w = 0, h = 0; const char* label = ""; int id = 0; bool sel = false; };
-  UiBtn ui_[16];
+  // --- red (game_net.cpp) ---
+  net::LanHost nhost_;
+  net::LanClient ncli_;
+  net::LanDiscovery ndisc_;
+  NetRole nrole_ = NetRole::Off;
+  char myNid_[12] = "h";
+  bool nStarted_ = false, roundOver_ = false;
+  std::string nErr_, nRoom_, nMap_;
+  float nErrT_ = 0, nSendT_ = 0, nPsT_ = 0, nEndT_ = 0, roundT_ = 600, nFallCd_ = 0, nHelloT_ = 0;
+  int nHostBots_ = 3, nMulti_ = 0;   // nMulti_: página de la pantalla Multijugador (menu_net.cpp)
+  std::string ipText_;
+  void (*mcHook_)(bool) = nullptr;
+  InputState idle_;
+  Vec3 shotEnd_[8];
+  int shotEndN_ = 0;
+  void netUpdate(float dt);
+  void netHostMsg(int conn, const nlohmann::json& j);
+  void netClientMsg(const nlohmann::json& j);
+  void netHello(int conn, const nlohmann::json& d);
+  void netLoseConn(int conn);
+  int netAddRemote(const char* nid, const std::string& name, const Loadout& lo, int conn);
+  int netActorOf(const char* nid) const;
+  const char* netNidOf(int actor) const { return actor == kPlayerId ? myNid_ : bots_[(size_t)(actor - 1)].nid; }
+  void netSendAll(const nlohmann::json& j, int except = -1);   // anfitrión: a todos; cliente: al anfitrión
+  void netState();
+  void netSendPs();
+  void netSendShot(const WeaponDef* d, const float acc[kMaxActors], const bool head[kMaxActors], bool melee);
+  void netFx(int actor, const WeaponDef& d, const Vec3& muzzle, const Vec3* ends, int n);
+  void netSpawned(int actor);
+  void netSendSpawns();
+  void netOnKill(int victim, int attacker, bool head, const char* weapon);
+  void netEnded(int winner);
+  void netNewRound();
+  void stepRemote(Bot& b, int id, float dt);
+  void simIdle(float dt);
+  bool loadMapFor(const std::string& id);
+  bool startMatchOn(const std::string& id);
+  void layoutMulti();    // menu_net.cpp
+  void drawMulti();
+  bool multiAction(int id);
+ public:
+  enum UiKind { KBtn = 0, KRow, KTab, KChip, KSwatch, KWeapon, KOpt, KText, KGhost };
+  struct UiBtn { float x = 0, y = 0, w = 0, h = 0; const char* label = ""; int id = 0; bool sel = false; bool swatch = false; unsigned rgb = 0; int kind = KBtn; const char* sub = ""; const char* icon = ""; };
+ private:
+  UiBtn ui_[48];
   int uiN_ = 0;
   float menuT_ = 0;
+  Screen lastScr_ = Screen::Playing;      // transiciones de pantalla (fundido del velo y deslizamiento del contenido)
+  Ambience menuAmb_;                      // ambiente fijo de día para el fondo del menú (la web no oscurece el mapa del menú)
+  std::string menuAmbMap_;
+  float scrT0_ = -10, pressT_ = -10;
+  int pressId_ = -1, menuSel_ = 0;
+  float lastDrawT_ = 0;
+  float rowAnim_[8] = {1, 0, 0, 0, 0, 0, 0, 0};   // intensidad (0..1) de la barra de cada fila del menú: se acerca a la elegida en ~0,12 s como el `transition` del CSS
+  float camR_ = 4.2f, camY_ = 0.9f, camX_ = 2.2f, camT_ = 0;   // órbita suavizada (radio, altura del objetivo, desplazamiento lateral)
+  bool sceneOrbit() const { return menuOrbit() || screen_ == Screen::Customize; }
+  bool menuOrbit() const { return screen_ == Screen::Menu || screen_ == Screen::Maps || (screen_ == Screen::Settings && settingsBack_ == Screen::Menu); }
+  void menuCamera(CameraView& cam);   // órbita del menú web (ArcRotateCamera alrededor del soldado)
   struct ResultRow { const char* name = ""; int kills = 0, deaths = 0; bool me = false; };
   ResultRow res_[kMaxActors];
   int resN_ = 0, resWinner_ = 0, pendingWinner_ = -1;
   bool quit_ = false;
   void layoutUi();
+  void layoutCustom();   // menu_custom.cpp: botones de Personalizar / Armero
+  void drawCustom();     // menu_custom.cpp: textos, barras y adornos de esas pantallas
+  void drawPreview3D(const CameraView& cam);  // soldado / arma que giran en el centro de esas pantallas
+  bool customAction(int id);
   void uiAction(int id);
   void drawUi();
   void applySettings(bool save);
   // --- modelos .glb (armas y soldado) ---
   std::vector<WeaponModel> wmods_;
+  WeaponModel shop_;  // taller del Armero (data/ui/workshop.glb)
   SoldierModel soldier_;
   bool soldierOk_ = false;
   SoldierRig rigs_[kMaxBots];
@@ -234,6 +353,22 @@ class Game {
   void uploadModels();
   void rebuildBotModels();
   float botDead_[kMaxBots] = {};
+  // --- personalización y armas del jugador ---
+  CustomizeData cdata_;
+  AttachData adata_;
+  Loadout lo_;
+  std::map<std::string, AttachCfg> arm_;
+  WeaponTable pw_;                  // copia de weapons_ con los accesorios del jugador (los punteros de wpn_ apuntan aquí)
+  Loadout botLoBuilt_[kMaxBots + 1];  // atuendo con el que se construyó cada modelo (el último = vista previa)
+  bool botLoValid_[kMaxBots + 1] = {};
+  int prevGpu_ = -1;
+  SoldierRig prevRig_;
+  int custCat_ = 0, armWeapon_ = 0, armSlot_ = 0;
+  void refreshPlayerWeapons();
+  const WeaponDef* pdef(const WeaponDef* base) const { return base ? pw_.find(base->key) : nullptr; }
+  void loadPersonalization();
+  void saveJson();
+  void fillPal(ModelPal pal[8], const Loadout& lo) const;
 };
 
 }  // namespace av

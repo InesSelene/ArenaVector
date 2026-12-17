@@ -114,6 +114,7 @@ bool loadMapData(const std::string& id, MapData& out, std::string& err) {
     }
     if (j.contains("navNodes")) for (auto& n : j["navNodes"]) out.navNodes.push_back(pos3(n));
     if (j.contains("LINKS")) for (auto& l : j["LINKS"]) out.links.push_back({pos3(l[0]), pos3(l[1])});
+    if (e.contains("showcase")) out.showcase = pos3(e["showcase"]);
     out.killY = e.value("killY", -1e9f);
     if (j.contains("mats")) {
       for (auto it = j["mats"].begin(); it != j["mats"].end(); ++it) {

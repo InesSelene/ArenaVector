@@ -4,7 +4,7 @@
 //      Guion de prueba para capturas: [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I]
 //        --weapon: equipa esa arma en la ranura actual; --fire N: mantiene el gatillo hasta el fotograma N (desde --fire-from F, por defecto 0);
 //        --ads: apunta desde el principio; --reload F: pulsa recargar en el fotograma F; --spawn I: aparece en el punto I.
-// Controles: WASD, ratón (mirar), clic izquierdo disparar, derecho apuntar, R recargar, Q o rueda cambiar de arma, E recoger, F5 reaparecer, F1-F3 calidad.
+// Controles: WASD, ratón (mirar), clic izquierdo disparar, derecho apuntar, R recargar, Q o rueda cambiar de arma, E recoger, G granada, V golpe, C agacharse, F5 reaparecer, F1-F3 calidad.
 #include <SDL.h>
 
 #include <cmath>
@@ -17,6 +17,7 @@
 #include "assets.h"
 #include "game.h"
 #include "gl_api.h"
+#include "touch_layout.h"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
@@ -26,12 +27,13 @@ using namespace av;
 static void usage() {
   std::fprintf(stderr,
                "Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH]\n"
-               "             [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I] [--bots N] [--dummies] [--lookbot] [--time 0..1] [--weather rain|snow|ash|fog|clear]]\n");
+               "             [--host N] [--join IP[:puerto]] [--multi 0|1|3|4] [--net-wait MS] [--autobegin] [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I] [--bots N] [--dummies] [--lookbot] [--time 0..1] [--weather rain|snow|ash|fog|clear]]\n");
 }
 
 int main(int argc, char** argv) {
   std::string mapId = "kepler", dataDir = ARENA_DATA_DIR, shotPath, posArg, weaponArg;
   bool touchArg = false;
+  Insets insetsArg;
   int frames = 30, W = 1280, H = 720, fireFrames = 0, fireFrom = 0, reloadFrame = -1, spawnArg = -1;
   bool adsArg = false, lookBot = false;
   float timeArg = -1;
@@ -39,7 +41,12 @@ int main(int argc, char** argv) {
   bool dummiesArg = false;
   std::string weatherArg, screenArg;
   bool playArg = false;
+  int customCat = 0, armorySlot = 0;
+  std::string armoryWeapon;
   int grenadeFrame = -1;
+  int multiPage = -1, hostBots = -1, netWait = 0;
+  bool autoBegin = false;
+  std::string joinArg, ipArg;
   bool lineup = false;
   float yawArg = 0, pitchArg = 0;
   bool haveYaw = false, havePitch = false;
@@ -65,12 +72,21 @@ int main(int argc, char** argv) {
     else if (a == "--dummies") dummiesArg = true;                        // muñecos inmóviles en lugar de bots (pruebas)
     else if (a == "--time") timeArg = (float)std::atof(next());       // fase del día 0..1 (0 mediodía, 0.5 medianoche)
     else if (a == "--weather") weatherArg = next();                    // rain|snow|ash|fog|clear
+    else if (a == "--insets") std::sscanf(next(), "%f,%f,%f,%f", &insetsArg.l, &insetsArg.t, &insetsArg.r, &insetsArg.b);  // márgenes seguros en px
     else if (a == "--touch") touchArg = true;  // dibuja los controles táctiles (vista previa de Android)
     else if (a == "--menu") screenArg = "menu";                          // capturas de las pantallas de menú
     else if (a == "--maps") screenArg = "maps";
     else if (a == "--settings") screenArg = "settings";
     else if (a == "--pause") screenArg = "pause";
     else if (a == "--results") screenArg = "results";
+    else if (a == "--custom") { screenArg = "custom"; customCat = std::atoi(next()); }       // PERSONALIZAR (categoría 0..7)
+    else if (a == "--armory") { screenArg = "armory"; armoryWeapon = next(); armorySlot = std::atoi(next()); }  // ARMERO (arma, ranura 0..5)
+    else if (a == "--multi") multiPage = std::atoi(next());             // pantalla MULTIJUGADOR (página 0 principal, 1 sala, 3 búsqueda, 4 IP)
+    else if (a == "--host") hostBots = std::atoi(next());               // abre una sala con N bots propios
+    else if (a == "--join") joinArg = next();                           // se une a IP[:puerto]
+    else if (a == "--ip") ipArg = next();                               // texto de la IP en la página 4
+    else if (a == "--autobegin") autoBegin = true;                      // el anfitrión empieza al entrar el primer cliente
+    else if (a == "--net-wait") netWait = std::atoi(next());            // ms de espera por fotograma (las capturas van más rápido que la red)
     else if (a == "--grenade") grenadeFrame = std::atoi(next());       // pulsa GRANADA en ese fotograma
     else if (a == "--lineup") lineup = true;                           // en el último fotograma, los bots posan en fila delante de la cámara
     else if (a == "--play") playArg = true;                              // sin menú: directo a la partida
@@ -124,19 +140,25 @@ int main(int argc, char** argv) {
     game.placeAt(p, haveYaw ? yawArg : game.player().yaw / kDeg, havePitch ? pitchArg : game.player().pitch / kDeg);
   }
 
+  if (hostBots >= 0 && !game.netHost(hostBots, err)) { std::fprintf(stderr, "No se pudo abrir la sala: %s\n", err.c_str()); return 1; }
+  if (!joinArg.empty()) {
+    std::string ip = joinArg;
+    int port = net::kTcpPort;
+    const size_t c = ip.find(':');
+    if (c != std::string::npos) { port = std::atoi(ip.c_str() + c + 1); ip.resize(c); }
+    if (!game.netJoin(ip, port, err)) { std::fprintf(stderr, "No se pudo conectar: %s\n", err.c_str()); return 1; }
+  }
+  if (multiPage >= 0) game.openMulti(multiPage, ipArg);
   if (!screenArg.empty()) {  // capturas de menús
     if (screenArg == "results") game.debugScores();
+    else if (screenArg == "custom") game.openCustomize(customCat);
+    else if (screenArg == "armory") game.openArmory(armoryWeapon, armorySlot);
     else game.setScreen(screenArg == "menu" ? Game::Screen::Menu : screenArg == "maps" ? Game::Screen::Maps : screenArg == "settings" ? Game::Screen::Settings : Game::Screen::Paused);
   }
   InputState in;
-  if (touchArg) {  // misma disposición que platform/android/main.cpp (layoutTouch)
-    TouchHud& t = in.touch; const float u = (float)H, Wf = (float)W;
-    t.enabled = true; t.joyRadius = u * 0.14f; t.joyActive = true;
-    t.joyBaseX = t.joyKnobX = Wf * 0.16f; t.joyBaseY = t.joyKnobY = u * 0.72f;
-    const float pos[BtnCount][3] = {{Wf - u * 0.20f, u * 0.62f, u * 0.115f}, {Wf - u * 0.43f, u * 0.76f, u * 0.075f}, {Wf - u * 0.40f, u * 0.50f, u * 0.06f},
-                                    {Wf - u * 0.14f, u * 0.36f, u * 0.06f}, {Wf - u * 0.55f, u * 0.32f, u * 0.07f}, {Wf - u * 0.15f, u * 0.88f, u * 0.075f},
-                                    {Wf - u * 0.33f, u * 0.25f, u * 0.062f}};
-    for (int b = 0; b < BtnCount; ++b) { t.btn[b].x = pos[b][0]; t.btn[b].y = pos[b][1]; t.btn[b].r = pos[b][2]; }
+  if (touchArg) {  // misma disposición que en Android (game/touch_layout.cpp); --insets l,t,r,b simula una muesca
+    in.insets = insetsArg;
+    layoutTouchHud(in.touch, (float)W, (float)H, in.insets);
   }
   bool keys[SDL_NUM_SCANCODES] = {false};
   if (!shot) SDL_SetRelativeMouseMode(SDL_TRUE);
@@ -160,6 +182,7 @@ int main(int argc, char** argv) {
           if (e.key.keysym.scancode == SDL_SCANCODE_Q) in.switchPress = true;
           if (e.key.keysym.scancode == SDL_SCANCODE_E) in.pickupPress = true;
           if (e.key.keysym.scancode == SDL_SCANCODE_G) in.grenadePress = true;
+          if (e.key.keysym.scancode == SDL_SCANCODE_V) in.meleePress = true;
         }
       } else if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) {
         const bool down = e.type == SDL_MOUSEBUTTONDOWN;
@@ -183,6 +206,8 @@ int main(int argc, char** argv) {
     in.moveX = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
     in.moveY = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
     in.jump = keys[SDL_SCANCODE_SPACE];
+    if (!touchArg) in.crouch = keys[SDL_SCANCODE_C] || keys[SDL_SCANCODE_LCTRL];
+    if (!touchArg) in.board = keys[SDL_SCANCODE_TAB];
     if (shot) {  // guion de captura
       in.fire = frame >= fireFrom && frame < fireFrames;
       in.ads = adsArg;
@@ -208,6 +233,8 @@ int main(int argc, char** argv) {
     Uint64 now = SDL_GetPerformanceCounter();
     float dt = (float)((double)(now - last) / (double)SDL_GetPerformanceFrequency());
     last = now;
+    if (autoBegin && game.netRole() == Game::NetRole::Host && !game.netStarted() && game.netPlayers() > 1 + (hostBots > 0 ? hostBots : 0)) game.netBegin();
+    if (netWait > 0) SDL_Delay((Uint32)netWait);
     game.update(shot ? 1.0f / 60.0f : dt, in);  // en captura el tiempo es simulado: resultado determinista
     game.render(in);
     if (game.wantsQuit()) running = false;

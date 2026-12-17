@@ -8,7 +8,8 @@ Motor propio en C++20 para Android de gama baja (2 GB de RAM, armeabi-v7a **y** 
 - `game/`: carga `weapons.json` y el mapa (por defecto Kepler), aparece en `SPAWNS[0]`, caminar/mirar/saltar, mira central.
 - `platform/pc/`: SDL2 (ventana, teclado y ratón, `--shot`).
 - `platform/android/`: NativeActivity (EGL GLES3, táctil: joystick izquierdo, arrastrar a la derecha para mirar, botón de salto; ciclo de vida pausa/reanudar/ventana destruida).
-- `tests/`: prueba de datos (ctest).
+- `net/`: red Wi-Fi (sockets POSIX, protocolo de `plugins/lan`).
+- `tests/`: pruebas (ctest).
 
 Calidad: Baja/Media/Alta = escala de render 0.6/0.8/1.0 (FBO reducido + blit). Android arranca en Baja; en PC F1/F2/F3 o `--quality`.
 
@@ -65,8 +66,45 @@ Herramienta de referencia web: `NODE_PATH=/opt/node22/lib/node_modules node tool
 **N5 partida y menus** (`game/menu.cpp`, `game/settings.*`): `Game::Screen` (Playing, Menu, Maps, Settings, Paused, Results). La partida termina al llegar a 15 bajas (`kKillLimit`, rules.js): pantalla de resultados con tabla ordenada, REVANCHA y MENU. Menu: JUGAR, MAPA (4 mapas + ALEATORIO) y AJUSTES (calidad Baja/Media/Alta, sensibilidad, limite FPS 30/60/MAX); botones grandes con la fuente y los cuadrados del HUD; en menus la simulacion esta parada y la camara gira despacio. Los ajustes se guardan en `ajustes.txt` (`SDL_GetPrefPath` en PC, `internalDataPath` en Android; por defecto Android = Baja). Atras/Esc: pausa, vuelve de un submenu o, en el menu principal, sale. En Android el boton atras llega por `AKEYCODE_BACK` y la app pasa a pausa al ir a segundo plano; el limite de FPS se aplica con `eglSwapInterval` (30 = 2). Entrada de menus: `InputState::uiTap/uiX/uiY/backPress`.
 Capturas PC nuevas: `--menu --maps --settings --pause --results`, `--play` (salta el menu), `--grenade F`, `--lineup` (bots en fila). PC interactivo arranca en el menu.
 
+## Hecho (N5b: iconos táctiles)
+
+`tools/export/icons.mjs` rasteriza `client/public/icons/*.svg` (Chromium del exportador, sin dependencias nuevas) en `data/ui/icons.png` (atlas 512x384, celdas de 128) + `data/ui/icons.json` (UV por icono); `npm run export:data` lo regenera y también se puede lanzar suelto (`NODE_PATH=... node tools/export/icons.mjs`). El HUD dibuja cuadros con textura (`Renderer::hudSprite`, mismo programa y lote que los cuadrados lisos: u < 0 = sin textura). Botones táctiles (`game/touch_layout.cpp`, disposición copiada de `#tcl` de style.css: FUEGO grande abajo a la derecha y el resto en arco; escala = alto/400): FUEGO, SALTO, RECARGA, MIRA (interruptor), ARMA, GRANADA, GOLPE (cuchillo: 50 de daño a 2,4 m, 0,55 s), AGACHAR (interruptor: cámara -0,55 m, -45 % de velocidad, sin salto), RECOGER (solo cerca de un arma) y PAUSA arriba a la derecha; aspecto neón (disco azul, aro cian, icono blanco). Márgenes seguros: `InputState::insets`; en Android se leen por JNI (`getRootWindowInsets().getDisplayCutout()`, API 28+) y se pide `layoutInDisplayCutoutMode = SHORT_EDGES`; si no hay datos, margen del 3 % a los lados. El joystick flotante nace en el 42 % izquierdo con un círculo de ayuda. PC: `--touch [--insets l,t,r,b]`, teclas V (golpe) y C/Ctrl (agacharse).
+
+## Hecho (N5c: personalización y armero)
+
+`npm run export:data` escribe también `data/customize.json` (paletas de color y visor, nombres de casco/pecho/hombros/rodillas/mochila/emblema/acabado y atuendo por defecto, de `soldier.js`) y `data/attachments.json` (CATALOG, ALLOWED, DEFAULTS y modificadores de `attachments.js`, datos planos). Las piezas de armadura ya viajan como nodos con nombre en `soldier.glb` (`helmet0-4`, `chest0-3`, `shoulderR/L0-3`, `knee0-2`, `pack0-2`).
+- `game/loadout.*`: `Loadout` (colores 0xRRGGBB + índices), JSON idéntico al `lo` del protocolo LAN, saneado como `sanitizeLoadout`, `randomLoadout` (cada bot sale con su atuendo aleatorio). `Game::fillPal` mapea primario/secundario/visor/emblema a la paleta del soldado; cada soldado (bots, jugadores de red y vista previa) tiene su IBO según su atuendo (`rebuildBotModels` solo reconstruye lo que cambia).
+- `game/attachments.*`: port de `applyAttachments`/`statBars`. El jugador usa `playerWeapons()` (copia de `weapons()` con sus accesorios, actualizada en el sitio para no invalidar punteros); los bots usan las armas de fábrica. Efectos nativos: daño, alcance, dispersión, retroceso, cadencia, cargador, recarga, velocidad de apuntado (`adsK`), movilidad (`moveK`, y apuntar -25 %), zoom/telescopio (`scope` oculta el modelo y dibuja el ocular), silenciador/sin fogonazo.
+- Menú: JUGAR, **PERSONALIZAR**, **ARMERO**, MULTIJUGADOR, AJUSTES, MAPA. PERSONALIZAR: soldado que gira en el centro, categorías a la izquierda (casco, pecho, hombro izq./der., rodillas, mochila, emblema, colores), opciones o muestras de color a la derecha, ALEATORIO / RESTABLECER / LISTO. ARMERO: lista de armas, el arma gira en el centro, ranuras y opciones a la derecha y barras de estadísticas (verde sube, rojo baja respecto a fábrica). Todo se guarda en `ajustes.txt` (`lo=` y `arm=` en JSON). Capturas: `--custom CAT` y `--armory ARMA RANURA`. Prueba: `personalizacion_armero`.
+- Límites conocidos: el emblema se elige y se guarda (y viaja por la red) pero no se pinta en el modelo; el acabado (mate/satinado/metálico) tampoco cambia el sombreado; los accesorios afectan a las estadísticas y a la mira (zoom/telescopio) pero el modelo 3D del arma sigue siendo el de fábrica (no hay piezas de accesorio sueltas en los `.glb`).
+
+## Hecho (N5d: multijugador por Wi-Fi)
+
+`net/lan.*` (biblioteca `arena_net`, sockets POSIX no bloqueantes, sin hilos: todo avanza con `poll()` desde `Game::update`) habla el protocolo de `plugins/lan`: TCP 27961 con mensajes JSON de una línea (máx. 64 KB, hasta 7 clientes, `TCP_NODELAY`, `MSG_NOSIGNAL`) y baliza UDP 27962 cada segundo (`{"game":"arenavector","v":1,"name","players","max","port"}`) a 255.255.255.255 y a la difusión de cada interfaz. `LanHost` (acepta, lee, envía, baliza), `LanClient` (conexión no bloqueante con 6 s de espera) y `LanDiscovery` (lista de salas vistas en los últimos 3,5 s).
+
+`game/game_net.cpp` es la capa de juego, con los mismos mensajes que `Game.js`: `hello`/`welcome`/`full`/`join`/`leave`/`begin`, `st` (20 Hz: posición en coordenadas de Babylon, yaw/cabeceo con el signo de la web, `a` aire, `c` agachado, `w` arma), `ps` (10 Hz: vida, escudo, muerto, bajas, muertes, tiempo), `shot`/`fx` (trazadoras), `kill`, `spawn`, `end` (15 bajas o 600 s), `reset` (a los 8 s), `dmg`, `gr`, `proj`, `loadout`, `fall`. El anfitrión (id `h`) es la autoridad: simula sus bots (`bot0`...), valida los impactos que declara cada cliente (tope `dmg*head*pellets*1,2`, x1,35 por accesorios; golpe 50 y a menos de 4,5 m), lleva vida/escudo/bajas/reaparición y reparte el estado. Los clientes (`p1`, `p2`...) predicen su propio movimiento y disparo y no aplican daño: los demás combatientes son entradas de `bots_` con `remote = true` (sin IA; posición suavizada hacia lo recibido, 14/s, como la web). Hasta 8 combatientes entre jugadores y bots. Menú **MULTIJUGADOR** (`game/menu_net.cpp`): CREAR PARTIDA (sala con IP y puerto, bots +/-, EMPEZAR), BUSCAR EN MI WI-FI (lista por baliza) y UNIRSE POR IP (teclado numérico en pantalla, recuerda la última IP). Durante la partida la pausa y los resultados no paran la simulación; tras los resultados la ronda siguiente empieza sola. PC: `--host N [--autobegin]`, `--join IP[:puerto]`, `--multi 0|1|3|4 [--ip texto]`, `--net-wait MS`.
+
+Android: permisos `INTERNET`, `ACCESS_WIFI_STATE` y `CHANGE_WIFI_MULTICAST_STATE` en el manifiesto; mientras se buscan salas se mantiene un `WifiManager.MulticastLock` (JNI, `multicastLock` en `platform/android/main.cpp`, enganchado con `Game::setMulticastHook`). Prueba `red_lan`: sockets (hello/welcome, baliza y descubrimiento, línea de más de 64 KB) y dos `Game` en el mismo proceso por 127.0.0.1 (unión, bot del anfitrión visible en el cliente, posiciones sincronizadas en los dos sentidos, baja por disparo del cliente validada por el anfitrión, `ps`, reaparición con `spawn` y salida del cliente). También probado con dos procesos `arena_pc` (`--host 2 --autobegin` y `--join 127.0.0.1`).
+
+Límites conocidos: no se sincronizan las armas del suelo (`pk`/`drop`/`pick`/`got`: cada jugador recoge las suyas y en red no se sueltan armas al morir), ni el ambiente (`amb`), ni `boom`/`reload`/`ads` (el cliente simula cohetes y granadas para verlos, pero solo el anfitrión reparte daño). No se ha probado con el APK web real (el formato de los mensajes sale de leer `plugins/lan` y `Game.js`); el bloqueo multicast y el reloj de Android solo están comprobados con cabeceras de pega.
+
+## Hecho (N6: aspecto igual a la web)
+
+- **Texto**: Chakra Petch (OFL, `tools/fonts/`) horneada en un atlas SDF (`data/ui/fonts.png/json`, 5 estilos, acentos del español, kerning) con `tools/fontbake` (`cmake --build build-native --target fontbake`). El HUD lo dibuja con `fwidth` y espaciado de letras como el CSS.
+- **Kit de interfaz** `engine/ui.h/.cpp` (`av::ui`): texto, paneles redondeados/cortados, degradados, bordes, resplandores, discos, anillos, iconos y recorte, todo en el lote único del HUD; colores de `style.css`/`armory.css`.
+- **HUD** (`game/hud.cpp`): panel de arma, radar con enemigos, escudo+salud, tiempo/marcador, botones y joystick con chevrones; medidas del DOM de `hud.js` con `s = alto/400`.
+- **Armero**: taller de `armoryScene.js` exportado a `data/ui/workshop.glb` (8 materiales; colores fijados en `menu_custom.cpp`), siluetas `w_<arma>` en `icons.png`, estadísticas con deltas y descripciones de `attachments.json`.
+- **Menús** (principal, mapa, ajustes, pausa, resultados, multijugador, personalizar) con filas, pestañas y cajas como `menu.js`/`customize.js`.
+- `NODE_PATH=/opt/node22/lib/node_modules npm run export:data` regenera iconos, siluetas y taller. Comparativas web/nativo: `python3 tools/sidebyside.py web.png nativo.png salida.png`; referencias web con `tools/webref.mjs`.
+- Peso añadido a los assets: fuentes ~415 KB, taller ~500 KB, iconos +16 KB (el APK los comprime).
+
+## Hecho (N7: calidad de imagen y menu como la web)
+
+- **Imagen** (`engine/renderer.*`): MSAA 4x en Media/Alta (FBO multimuestra + `glBlitFramebuffer`, si el equipo no lo admite se reintenta sin el); resplandor de emisivos en Alta (paso de brillo a 1/4, desenfoque separable de 9 toques, suma aditiva; el cielo se excluye con alfa 0); especular del sol por material (`spec` de `mats`, potencia 48); sombra dinamica de soldados en Alta (mapa de profundidad de 1024 con los modelos del fotograma anterior); anisotropico 4x/8x; texto SDF con supermuestreo de 4 toques cuando la letra es pequena. La web no aplica mapeo de tonos ni gamma, el nativo tampoco.
+- **Menu**: camara y escena de `camFor('main')` (`Game::menuCamera`), soldado en `ENV.showcase` (`MapData::showcase`), velo e indicaciones de `#ui::before`, texto vertical (`ui::textUp`), fundido/deslizamiento de pantalla (`ui::setAlpha/setOffset`) y barra de seleccion animada. Personalizar usa la misma camara con las vistas de `customize.js`.
+- Referencias web: `tools/webref2.mjs` (Playwright + Vite). Comparativas y diferencias: ver `igual2/diferencias.md` en la carpeta de salida.
+
 ## Siguientes pasos
 
-- Limite de tiempo de partida (600 s en la web), sombras de objetos dinamicos, sonido.
-- **N4 LAN**: protocolo compatible con `plugins/lan` (TCP 27961, JSON por líneas, baliza UDP 27962) para jugar nativo↔web en la red local.
-- **N5 internet nativo↔nativo**: STUN + MQTT para el emparejamiento.
+- Sombras de objetos dinamicos, sonido, sincronizar armas del suelo y ambiente en red.
+- **N5 internet nativo↔nativo**: STUN + MQTT para el emparejamiento (fuera de esta pasada; hoy solo Wi-Fi/LAN).

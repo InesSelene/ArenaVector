@@ -16,9 +16,11 @@ static int8_t q8(float f) { const float v = f * 127.0f; return (int8_t)(v < -127
 
 /* ---------- armas ---------- */
 
-bool loadWeaponModel(const std::string& key, WeaponModel& out, std::string& err) {
+bool loadWeaponModel(const std::string& key, WeaponModel& out, std::string& err) { return loadGlbModel("weapons/" + key + ".glb", key, out, err); }
+
+bool loadGlbModel(const std::string& rel, const std::string& key, WeaponModel& out, std::string& err) {
   std::vector<uint8_t> bytes;
-  if (!assetRead("weapons/" + key + ".glb", bytes)) { err = "no se encuentra weapons/" + key + ".glb"; return false; }
+  if (!assetRead(rel, bytes)) { err = "no se encuentra " + rel; return false; }
   cgltf_options opt{};
   cgltf_data* g = nullptr;
   if (cgltf_parse(&opt, bytes.data(), bytes.size(), &g) != cgltf_result_success) { err = "glb de arma no válido: " + key; return false; }
@@ -102,6 +104,11 @@ bool loadWeaponModel(const std::string& key, WeaponModel& out, std::string& err)
   }
   cgltf_free(g);
   if (out.v.empty()) { err = "el arma no tiene geometría: " + key; return false; }
+  out.bmin = out.bmax = {out.v[0].x, out.v[0].y, out.v[0].z};
+  for (const ModelVert& q : out.v) {
+    out.bmin = {std::fmin(out.bmin.x, q.x), std::fmin(out.bmin.y, q.y), std::fmin(out.bmin.z, q.z)};
+    out.bmax = {std::fmax(out.bmax.x, q.x), std::fmax(out.bmax.y, q.y), std::fmax(out.bmax.z, q.z)};
+  }
   return true;
 }
 

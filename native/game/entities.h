@@ -56,6 +56,7 @@ struct Projectile {
   Vec3 pos, vel;
   const WeaponDef* def = nullptr;
   float life = 0;
+  int owner = 0;   // combatiente que la disparó (0 = jugador)
   bool on = false;
 };
 

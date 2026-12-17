@@ -9,6 +9,7 @@ constexpr float kRegenDelay = 4.0f;      // s sin daño antes de regenerar
 constexpr float kShieldRegen = 40.0f;    // por segundo
 constexpr float kHealthRegen = 12.0f;    // por segundo (solo con el escudo lleno)
 constexpr float kRespawnDelay = 3.5f;    // s muerto
+constexpr float kMeleeDamage = 50.0f;    // golpe de cuchillo (MELEE de rules.js)
 constexpr float kSelfDamage = 0.5f;      // multiplicador del daño propio (cohete)
 
 struct Vitals {

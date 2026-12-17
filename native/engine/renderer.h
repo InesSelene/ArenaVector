@@ -44,9 +44,21 @@ class Renderer {
   void uploadMap(const GltfScene& scene, const MapData& map);
   /// Ambiente actual (se puede llamar en cada fotograma; solo cambia uniformes).
   void setLook(const Look& l) { look_ = l; }
+  /// false: beginFrame no dibuja el mapa ni el cielo (pantalla del Armero: solo taller y objetos).
+  void setMapVisible(bool v) { mapVisible_ = v; }
   /// Sombras: Baja = apagadas, Media 1024, Alta 2048 (mapa estático, se dibuja una vez por cambio de calidad).
   static int shadowSizeOf(Quality q) { return q == Quality::Baja ? 0 : (q == Quality::Media ? 1024 : 2048); }
   float timeSeconds = 0;  // reloj para el pulso de la lava
+  /// Brillo especular de los modelos (soldados 0.3, armas 0.55): como el `specularColor` de los StandardMaterial de la web.
+  void setModelSpec(float s) { modelSpec_ = s; }
+  /// Muestras de MSAA por calidad: Baja 0 (sin suavizado), Media y Alta 4 (si el equipo lo permite).
+  static int msaaOf(Quality q) { return q == Quality::Baja ? 0 : 4; }
+  /// Anisotropía de texturas por calidad: Baja 1 (trilineal), Media 4, Alta 8.
+  static float anisoOf(Quality q) { return q == Quality::Baja ? 1.0f : (q == Quality::Media ? 4.0f : 8.0f); }
+  /// Resplandor de emisivos (solo Alta).
+  static bool bloomOf(Quality q) { return q == Quality::Alta; }
+  /// Alta: los soldados proyectan sombra dinámica sobre el mapa (mapa de profundidad 1024 con los modelos del fotograma anterior).
+  static int dynShadowSizeOf(Quality q) { return q == Quality::Alta ? 1024 : 0; }
 
   void beginFrame(const CameraView& cam);  // dibuja el mapa en el FBO de escala (o directo) y lo copia a pantalla
 
@@ -81,6 +93,14 @@ class Renderer {
   void hudLine(float x0, float y0, float x1, float y1, float width, float r, float g, float b, float a);
   /// Anillo (o disco con r0=0) entre radios, de `segs` segmentos, solo el arco a0..a1 (radianes).
   void hudRing(float cx, float cy, float r0, float r1, int segs, float a0, float a1, float r, float g, float b, float a);
+  /// Cuadro con textura del atlas del HUD (UV 0..1; `tint` multiplica el color). Con u0 < 0 es un cuadrado liso.
+  void hudSprite(float x, float y, float w, float h, float u0, float v0, float u1, float v1, float r, float g, float b, float a);
+  /// Carga el atlas de iconos (data/ui/icons.png). Hay que llamarlo tras init(); se pierde con destroy().
+  bool loadHudAtlas(const std::string& rel);
+  /// Carga el atlas SDF de fuentes (data/ui/fonts.png, un canal). Tras init(); se pierde con destroy().
+  bool loadHudFont(const std::string& rel);
+  /// Vértices crudos del HUD: 8 floats cada uno (x, y, u, v, r, g, b, a). u < 0 = color liso; v >= 4 = texto SDF (UV del atlas de fuentes con v + 4).
+  void hudRaw(const float* v, int n);
   void endFrame();  // dibuja el HUD sobre la pantalla completa
 
   int width() const { return w_; }
@@ -89,9 +109,10 @@ class Renderer {
   void readPixels(std::vector<uint8_t>& rgba) const;
 
  private:
+  bool mapVisible_ = true;
   struct Batch { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool idx32 = false; int material = 0; };
   /// Material listo para dibujar (tabla `mats` del JSON o, si falta, el del .glb).
-  struct RMat { Vec3 base, emit; float alpha = 1, u = 1, v = 1; bool unlit = false, blend = false, doubleSided = false; int tex = -1; float pulse[3] = {0, 0, 0}; };
+  struct RMat { Vec3 base, emit; float alpha = 1, u = 1, v = 1; bool unlit = false, blend = false, doubleSided = false; int tex = -1; float spec = 0; float pulse[3] = {0, 0, 0}; };
   unsigned loadTexture(const std::string& rel, bool repeat);
   void buildShadow();
   void drawSky(const CameraView& cam, float aspect);
@@ -101,13 +122,26 @@ class Renderer {
   void setObjUniforms(const Mat4& vp, float fogDen, bool shadows);
   void drawDyn(const Mat4& vp, float fogDen, bool shadows);
   void pushHud(const float* v, int n);
+  void applyAniso();
+  void renderDynShadows();
+  void bloomPass();
 
   Quality quality_ = Quality::Alta;
   int w_ = 0, h_ = 0, rw_ = 0, rh_ = 0;
   unsigned progScene_ = 0, progHud_ = 0, progBlit_ = 0, progObj_ = 0, progFx_ = 0;
   struct GpuModel { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool owner = false, used = false; };
   std::vector<GpuModel> models_;
-  unsigned progMod_ = 0;
+  unsigned progMod_ = 0, progBloom_ = 0, progModShadow_ = 0;
+  float modelSpec_ = 0.3f;
+  int msaa_ = 0;                      // muestras reales del búfer multimuestra (0 = sin MSAA)
+  bool needTex_ = false;              // hay textura de resolución (escala < 1 o resplandor)
+  unsigned resFbo_ = 0, msColorRb_ = 0, bloomTex_[2] = {0, 0}, bloomFbo_[2] = {0, 0};
+  int bw_ = 0, bh_ = 0;
+  unsigned dynTex_ = 0, dynFbo_ = 0;
+  int dynSize_ = 0, uBloomTex_ = -1, uBloomDir_ = -1, uBloomMode_ = -1, umSpec_ = -1, uSpec_ = -1, uoSpec_ = -1, uoDyTex_ = -1, uoDynOn_ = -1, uDyTex_ = -1, uDynOn_ = -1, umDyTex_ = -1, umDynOn_ = -1, uSdbVP_ = -1, uSdbBones_ = -1;
+  float maxAniso_ = 1;
+  struct DynCaster { int id; int n; Mat4 bones[16]; };
+  std::vector<DynCaster> casters_, castersPrev_;
   int umVP_ = -1, umShVP_ = -1, umShOn_ = -1, umShTex_ = -1, umEye_ = -1, umHemiS_ = -1, umHemiG_ = -1, umSunDir_ = -1, umSunCol_ = -1, umFogCol_ = -1, umFogDen_ = -1, umBones_ = -1, umPal_ = -1, umTint_ = -1;
   Mat4 curVP_{};
   float curFog_ = 0;
@@ -124,22 +158,22 @@ class Renderer {
   int uTex_ = -1, uUVs_ = -1, uShVP_ = -1, uShOn_ = -1, uShTex_ = -1, uEmitT_ = -1, uSkyTex_ = -1, uSkyR_ = -1, uSkyU_ = -1, uSkyF_ = -1, uSkyTint_ = -1, uSkyRot_ = -1, uSdVP_ = -1;
   int uoShVP_ = -1, uoShOn_ = -1, uoShTex_ = -1;
   int uVP_ = -1, uEye_ = -1, uHemiS_ = -1, uHemiG_ = -1, uSunDir_ = -1, uSunCol_ = -1, uFogCol_ = -1, uFogDen_ = -1, uBase_ = -1, uEmit_ = -1, uAlpha_ = -1;
-  int uHudScr_ = -1, uBlitTex_ = -1;
+  int uHudScr_ = -1, uHudTex_ = -1, uHudFont_ = -1, uBlitTex_ = -1;
   int uoVP_ = -1, uoEye_ = -1, uoHemiS_ = -1, uoHemiG_ = -1, uoSunDir_ = -1, uoSunCol_ = -1, uoFogCol_ = -1, uoFogDen_ = -1, ufVP_ = -1;
   unsigned objVao_ = 0, objVbo_ = 0, fxVao_ = 0, fxVbo_ = 0;
   unsigned fbo_ = 0, colorTex_ = 0, depthRb_ = 0;
-  unsigned hudVao_ = 0, hudVbo_ = 0, blitVao_ = 0;
+  unsigned hudVao_ = 0, hudVbo_ = 0, blitVao_ = 0, hudTex_ = 0, fontTex_ = 0;
   std::vector<Batch> batches_;
   Mat4 vp_{};
   Vec3 eye_;
   bool mapReady_ = false;
-  static constexpr int kMaxObjVerts = 16384, kMaxFxVerts = 12288, kMaxHudVerts = 12000;
+  static constexpr int kMaxObjVerts = 16384, kMaxFxVerts = 12288, kMaxHudVerts = 48000;
   ObjVert obj_[kMaxObjVerts];
   FxVert fxA_[kMaxFxVerts], fxB_[kMaxFxVerts];  // A: alfa normal (marcas), B: aditivo
   int objN_ = 0, fxAN_ = 0, fxBN_ = 0;
   Vec3 camR_{1, 0, 0}, camU_{0, 1, 0};
   Mat4 worldVP_{};
-  float hudVerts_[kMaxHudVerts * 6];  // x,y,r,g,b,a por vértice
+  float hudVerts_[kMaxHudVerts * 8];  // x,y,u,v,r,g,b,a por vértice
   int hudCount_ = 0;                  // vértices
   bool inited_ = false;
 };

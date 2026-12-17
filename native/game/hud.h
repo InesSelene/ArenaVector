@@ -1,4 +1,4 @@
-// HUD en 2D con cuadrados y triángulos (Renderer::hudRect/hudTri) y fuente de mapa de bits stb_easy_font. Sin texturas.
+// HUD en 2D con el kit de interfaz (engine/ui.h): fuentes SDF de Chakra Petch, paneles de cristal neón y botones con aro luminoso, como client/src/game/hud.js.
 #pragma once
 #include "data.h"
 #include "input.h"
@@ -18,6 +18,7 @@ struct HudState {
   const char* prompt = nullptr;   // "RECOGER ..." (ya con la tecla)
   const char* tip = nullptr; float tipT = 0;
   bool touch = false;
+  Insets ins;               // márgenes seguros (muesca)
   float nv = 0;             // visión nocturna 0..1 (capa verde)
   float hp = 100, sh = 100; // vida y escudo (0..100)
   bool dead = false;
@@ -34,9 +35,25 @@ struct HudState {
   const char* scoreName[8] = {};
   int scoreKills[8] = {};
   bool scoreMe[8] = {};
+  // --- cabecera y radar (hud.js: marcador, rastreador de movimiento) ---
+  int myKills = 0, leadKills = 0;
+  bool leadMe = true;
+  int timeSec = 600;                     // tiempo de partida restante
+  struct Blip { float x = 0, y = 0; bool fire = false; };   // x = derecha, y = delante, en metros respecto al jugador
+  Blip blips[8];
+  int nBlips = 0;
+  float radarYaw = 0;
+  float time = 0;                        // reloj para animaciones (barrido del radar, parpadeo)
+  bool showBoard = false;                // marcador completo (Tab / botón MARCADOR)
+  bool showFps = false;
 };
 
-/// Escribe texto (ASCII) con sombra. Devuelve el ancho dibujado en píxeles. `scale` = píxeles por punto de la fuente.
+/// Carga data/ui/icons.json (UV del atlas) y la textura en el renderizador. Llamar tras Renderer::init (y tras cada pérdida de contexto).
+bool hudLoadIcons(Renderer& r);
+/// Dibuja el icono `name` ("fire", "aim"...) centrado en (cx, cy) con lado `size` px y color/alfa dados. false si no existe.
+bool hudIcon(Renderer& r, const char* name, float cx, float cy, float size, float cr, float cg, float cb, float ca);
+
+/// Escribe texto con sombra (compatibilidad: usa la fuente Chakra Petch; `scale` ~ 1/10 del tamaño en px, `y` = borde superior). Devuelve el ancho dibujado en píxeles. `scale` = píxeles por punto de la fuente.
 float hudText(Renderer& r, float x, float y, float scale, const char* s, float cr, float cg, float cb, float ca, bool shadow = true);
 float hudTextWidth(const char* s, float scale);
 void hudTextCentered(Renderer& r, float cx, float y, float scale, const char* s, float cr, float cg, float cb, float ca);

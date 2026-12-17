@@ -19,6 +19,7 @@
 
 #include "assets.h"
 #include "game.h"
+#include "touch_layout.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "arenavector", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "arenavector", __VA_ARGS__)
@@ -147,25 +148,149 @@ void stopGL() {
 void resetTouch() {
   for (auto& p : g.ptrs) p = Pointer{};
   g.in.moveX = g.in.moveY = 0;
-  g.in.jump = g.in.fire = g.in.ads = false;
+  g.in.jump = g.in.fire = g.in.ads = g.in.crouch = false;
+  g.in.touch.btn[BtnAds].on = g.in.touch.btn[BtnCrouch].on = false;
   g.in.touch.joyActive = false;
   for (auto& b : g.in.touch.btn) b.down = false;
 }
 
-/// Botones del lado derecho, en proporción a la altura de la pantalla (horizontal).
+/// Márgenes seguros (muesca, esquinas redondeadas) vía JNI: Window.getDecorView().getRootWindowInsets().getDisplayCutout().getSafeInsetXxx() (API 28+).
+/// Si algo falla (API < 28, sin muesca) devuelve false y se usa un margen conservador (3 % del ancho a los lados).
+bool queryInsets(android_app* app, Insets& out) {
+  JavaVM* vm = app->activity->vm;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
+    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+    attached = true;
+  }
+  bool ok = false;
+  if (env) {
+    jobject act = app->activity->clazz;
+    jclass ac = env->GetObjectClass(act);
+    jmethodID getWindow = env->GetMethodID(ac, "getWindow", "()Landroid/view/Window;");
+    jobject win = getWindow ? env->CallObjectMethod(act, getWindow) : nullptr;
+    if (win && !env->ExceptionCheck()) {
+      jclass wc = env->GetObjectClass(win);
+      jmethodID getDecor = env->GetMethodID(wc, "getDecorView", "()Landroid/view/View;");
+      jobject decor = getDecor ? env->CallObjectMethod(win, getDecor) : nullptr;
+      if (decor && !env->ExceptionCheck()) {
+        jclass vc = env->GetObjectClass(decor);
+        jmethodID getRoot = env->GetMethodID(vc, "getRootWindowInsets", "()Landroid/view/WindowInsets;");  // API 23
+        jobject wi = getRoot ? env->CallObjectMethod(decor, getRoot) : nullptr;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (wi) {
+          jclass ic = env->GetObjectClass(wi);
+          jmethodID getCut = env->GetMethodID(ic, "getDisplayCutout", "()Landroid/view/DisplayCutout;");  // API 28: en API < 28 no existe
+          if (env->ExceptionCheck()) env->ExceptionClear();
+          jobject cut = getCut ? env->CallObjectMethod(wi, getCut) : nullptr;
+          if (env->ExceptionCheck()) env->ExceptionClear();
+          if (cut) {
+            jclass cc = env->GetObjectClass(cut);
+            jmethodID gl = env->GetMethodID(cc, "getSafeInsetLeft", "()I"), gt = env->GetMethodID(cc, "getSafeInsetTop", "()I"),
+                      gr = env->GetMethodID(cc, "getSafeInsetRight", "()I"), gb = env->GetMethodID(cc, "getSafeInsetBottom", "()I");
+            if (gl && gt && gr && gb) {
+              out.l = (float)env->CallIntMethod(cut, gl); out.t = (float)env->CallIntMethod(cut, gt);
+              out.r = (float)env->CallIntMethod(cut, gr); out.b = (float)env->CallIntMethod(cut, gb);
+              ok = !env->ExceptionCheck();
+            }
+          }
+        }
+      }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
+  if (attached) vm->DetachCurrentThread();
+  return ok;
+}
+
+/// Bloqueo multicast del Wi-Fi (WifiManager.createMulticastLock): sin él muchos móviles descartan las difusiones UDP (la baliza de las salas)
+/// con la pantalla apagada o en ahorro de energía. Se activa solo mientras se buscan partidas (gancho de Game::netSearch).
+void multicastLock(bool on) {
+  static jobject lock = nullptr;  // referencia global: vive entre llamadas
+  android_app* app = g.app;
+  if (!app) return;
+  JavaVM* vm = app->activity->vm;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
+    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+    attached = true;
+  }
+  if (env) {
+    if (on && !lock) {
+      jobject act = app->activity->clazz;
+      jclass ac = env->GetObjectClass(act);
+      jmethodID getCtx = env->GetMethodID(ac, "getApplicationContext", "()Landroid/content/Context;");
+      jmethodID getSvc = env->GetMethodID(ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+      jobject ctx = getCtx ? env->CallObjectMethod(act, getCtx) : nullptr;
+      jstring wifiName = env->NewStringUTF("wifi");
+      jobject wm = (ctx && getSvc && !env->ExceptionCheck()) ? env->CallObjectMethod(ctx, getSvc, wifiName) : nullptr;
+      if (env->ExceptionCheck()) env->ExceptionClear();
+      if (wm) {
+        jclass wc = env->GetObjectClass(wm);
+        jmethodID mk = env->GetMethodID(wc, "createMulticastLock", "(Ljava/lang/String;)Landroid/net/wifi/WifiManager$MulticastLock;");
+        jstring tag = env->NewStringUTF("arenavector-lan");
+        jobject l = mk ? env->CallObjectMethod(wm, mk, tag) : nullptr;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (l) {
+          jclass lc = env->GetObjectClass(l);
+          jmethodID setRef = env->GetMethodID(lc, "setReferenceCounted", "(Z)V"), acq = env->GetMethodID(lc, "acquire", "()V");
+          if (setRef) env->CallVoidMethod(l, setRef, (jboolean)JNI_FALSE);
+          if (acq) env->CallVoidMethod(l, acq);
+          if (env->ExceptionCheck()) env->ExceptionClear();
+          lock = env->NewGlobalRef(l);
+        }
+      }
+    } else if (!on && lock) {
+      jclass lc = env->GetObjectClass(lock);
+      jmethodID rel = env->GetMethodID(lc, "release", "()V");
+      if (rel) env->CallVoidMethod(lock, rel);
+      if (env->ExceptionCheck()) env->ExceptionClear();
+      env->DeleteGlobalRef(lock);
+      lock = nullptr;
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
+  if (attached) vm->DetachCurrentThread();
+}
+
+/// Pide dibujar bajo la muesca (layoutInDisplayCutoutMode = SHORT_EDGES / ALWAYS) para ocupar toda la pantalla; el HUD respeta los márgenes seguros.
+void allowCutout(android_app* app) {
+  JavaVM* vm = app->activity->vm;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (vm->GetEnv((void**)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
+    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+    attached = true;
+  }
+  if (env) {
+    jobject act = app->activity->clazz;
+    jclass ac = env->GetObjectClass(act);
+    jmethodID getWindow = env->GetMethodID(ac, "getWindow", "()Landroid/view/Window;");
+    jobject win = getWindow ? env->CallObjectMethod(act, getWindow) : nullptr;
+    if (win && !env->ExceptionCheck()) {
+      jclass wc = env->GetObjectClass(win);
+      jmethodID getAttr = env->GetMethodID(wc, "getAttributes", "()Landroid/view/WindowManager$LayoutParams;");
+      jmethodID setAttr = env->GetMethodID(wc, "setAttributes", "(Landroid/view/WindowManager$LayoutParams;)V");
+      jobject lp = getAttr ? env->CallObjectMethod(win, getAttr) : nullptr;
+      if (lp && setAttr && !env->ExceptionCheck()) {
+        jclass lc = env->GetObjectClass(lp);
+        jfieldID f = env->GetFieldID(lc, "layoutInDisplayCutoutMode", "I");  // API 28; si no existe lanza NoSuchFieldError (se limpia)
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        else if (f) { env->SetIntField(lp, f, 1 /* SHORT_EDGES */); env->CallVoidMethod(win, setAttr, lp); }
+      }
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+  }
+  if (attached) vm->DetachCurrentThread();
+}
+
 void layoutTouch() {
-  TouchHud& t = g.in.touch;
-  t.enabled = true;
-  t.joyRadius = g.h * 0.14f;
-  const float u = g.h, W = (float)g.w;
-  auto set = [&](TouchBtn b, float x, float y, float r) { t.btn[b].x = x; t.btn[b].y = y; t.btn[b].r = r; };
-  set(BtnFire, W - u * 0.20f, u * 0.62f, u * 0.115f);
-  set(BtnAds, W - u * 0.43f, u * 0.76f, u * 0.075f);
-  set(BtnJump, W - u * 0.15f, u * 0.88f, u * 0.075f);
-  set(BtnReload, W - u * 0.40f, u * 0.50f, u * 0.06f);
-  set(BtnSwitch, W - u * 0.14f, u * 0.36f, u * 0.06f);
-  set(BtnPickup, W - u * 0.55f, u * 0.32f, u * 0.07f);
-  set(BtnGrenade, W - u * 0.33f, u * 0.25f, u * 0.062f);
+  Insets ins;
+  if (!queryInsets(g.app, ins)) { ins.l = ins.r = g.w * 0.03f; ins.t = ins.b = 0; }  // margen conservador si no hay datos
+  g.in.insets = ins;
+  layoutTouchHud(g.in.touch, (float)g.w, (float)g.h, ins);
 }
 
 /// Botón bajo (x, y) o -1. Se usa un radio algo mayor que el dibujado para que sea fácil de pulsar.
@@ -185,7 +310,11 @@ void pressButton(int b, bool down) {
   t.btn[b].down = down;
   switch (b) {
     case BtnFire: g.in.fire = down; if (down) g.in.firePress = true; break;
-    case BtnAds: if (down) g.in.ads = !g.in.ads; break;  // alterna (más cómodo en táctil)
+    case BtnAds: if (down) { g.in.ads = !g.in.ads; t.btn[b].on = g.in.ads; } break;  // alterna (más cómodo en táctil)
+    case BtnMelee: if (down) g.in.meleePress = true; break;
+    case BtnCrouch: if (down) { g.in.crouch = !g.in.crouch; t.btn[b].on = g.in.crouch; } break;  // alterna, como en la web
+    case BtnPause: if (down) g.in.backPress = true; break;
+    case BtnBoard: g.in.board = down; break;
     case BtnJump: g.in.jump = down; break;
     case BtnReload: if (down) g.in.reloadPress = true; break;
     case BtnSwitch: if (down) g.in.switchPress = true; break;
@@ -205,7 +334,7 @@ void touchDown(int slot, int id, float x, float y) {
   TouchHud& t = g.in.touch;
   const int b = hitButton(x, y);
   if (b >= 0) { p.role = Pointer::Button; p.button = b; pressButton(b, true); }
-  else if (x < g.w * 0.5f) { p.role = Pointer::Joy; t.joyActive = true; t.joyBaseX = t.joyKnobX = x; t.joyBaseY = t.joyKnobY = y; }
+  else if (x < t.joyZoneX) { p.role = Pointer::Joy; t.joyActive = true; t.joyBaseX = t.joyKnobX = x; t.joyBaseY = t.joyKnobY = y; }
   else p.role = Pointer::Look;
 }
 
@@ -282,7 +411,7 @@ int32_t onInput(android_app*, AInputEvent* ev) {
 void onCmd(android_app* app, int32_t cmd) {
   switch (cmd) {
     case APP_CMD_INIT_WINDOW:
-      if (app->window) { startGL(); layoutTouch(); setImmersive(app); g.lastTime = nowSec(); }
+      if (app->window) { allowCutout(app); startGL(); setImmersive(app); layoutTouch(); g.lastTime = nowSec(); }
       break;
     case APP_CMD_TERM_WINDOW:  // la superficie desaparece: se libera todo lo de GL
       stopGL();
@@ -365,6 +494,7 @@ void android_main(android_app* app) {
     std::string pref;
     if (app->activity->internalDataPath) pref = std::string(app->activity->internalDataPath) + "/ajustes.txt";
     g.game.initSettings(pref, def);
+    g.game.setMulticastHook(multicastLock);
     g.game.setScreen(Game::Screen::Menu);
   }
 

@@ -1,0 +1,31 @@
+// Referencias de la web (Babylon) con Playwright + Vite: menú, HUD día/noche, armero y personalizar.
+// Uso: NODE_PATH=/opt/node22/lib/node_modules node tools/webref2.mjs SALIDA/ [ancho alto [touch]]
+import { createServer } from 'vite';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const [out, W = '1280', H = '720', touch = '', DPR = '1'] = process.argv.slice(2);
+const sfx = `${W}x${H}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const server = await createServer({ root: path.join(root, 'client'), configFile: path.join(root, 'client/vite.config.js'), logLevel: 'error', server: { port: 5199, strictPort: false, host: '127.0.0.1' } });
+await server.listen();
+const base = server.resolvedUrls.local[0];
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-sandbox'] });
+const page = await browser.newPage({ viewport: { width: Math.round(+W / +DPR), height: Math.round(+H / +DPR) }, deviceScaleFactor: +DPR, isMobile: !!touch, hasTouch: !!touch });
+page.on('pageerror', (e) => console.error('[pageerror]', e.message));
+await page.goto(`${base}?skiptitle&q=alto${touch ? '&touch' : '&desk'}`, { waitUntil: 'load' });
+await page.waitForFunction(() => window.__av, null, { timeout: 180000 });
+await sleep(4000);
+const shot = async (n) => { await sleep(1800); await page.screenshot({ path: `${out}web_${n}_${sfx}.png` }); console.log('OK', n); };
+await shot('menu');
+await page.evaluate(() => __av.game.openCustomize()); await sleep(1200); await shot('personalizar');
+await page.evaluate(() => __av.game.backToMain()); await sleep(500);
+await page.evaluate(() => __av.game.openArmory && __av.game.openArmory()); await sleep(1500); await page.evaluate(() => { try { __av.game.armory.pick('rifle'); } catch (e) { console.error('pick', e.message); } }); await sleep(2500); await shot('armero');
+await page.evaluate(() => __av.UI.show('main'));
+await page.evaluate(() => __av.start('practice', 'kepler')); await sleep(5000);
+await page.evaluate(() => { __av.forceActive(true); __av.game.map.ambience.sync({ p: 0, s: 1, t: 0 }); }); await shot('hud_dia');
+await page.evaluate(() => { __av.game.map.ambience.sync({ p: 0.5, s: 1, t: 0 }); }); await sleep(3000); await shot('hud_noche');
+await browser.close(); await server.close();

@@ -12,6 +12,15 @@ constexpr float kGravity = 19.0f, kFuse = 1.8f, kBlast = 6.0f;
 }
 
 void Game::throwGrenade(int owner, const Vec3& o, const Vec3& v) {
+  throwGrenadeImpl(owner, o, v);
+  if (nrole_ == NetRole::Off || !nStarted_) return;
+  if (nrole_ == NetRole::Client && owner != kPlayerId) return;
+  using nlohmann::json;
+  auto r = [](float x) { return std::round(x * 100.0f) / 100.0f; };
+  netSendAll(json{{"t", "gr"}, {"id", netNidOf(owner)}, {"o", json::array({r(o.x), r(o.y), r(-o.z)})}, {"v", json::array({r(v.x), r(v.y), r(-v.z)})}});
+}
+
+void Game::throwGrenadeImpl(int owner, const Vec3& o, const Vec3& v) {
   Grenade* slot = &gren_[0];
   for (Grenade& g : gren_) if (!g.on) { slot = &g; break; }  // reserva llena: reutiliza la primera
   *slot = Grenade{};

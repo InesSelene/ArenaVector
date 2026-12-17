@@ -10,56 +10,64 @@
  ],
  "files": [
   {
+   "path": "attachments.json",
+   "bytes": 5859
+  },
+  {
+   "path": "customize.json",
+   "bytes": 1361
+  },
+  {
    "path": "maps/foundry_sky.png",
-   "bytes": 170973
+   "bytes": 159796
   },
   {
    "path": "maps/foundry.glb",
-   "bytes": 398244
+   "bytes": 635400
   },
   {
    "path": "maps/foundry.json",
-   "bytes": 10106
+   "bytes": 11977
   },
   {
    "path": "maps/garden_sky.png",
-   "bytes": 185099
+   "bytes": 187285
   },
   {
    "path": "maps/garden.glb",
-   "bytes": 724852
+   "bytes": 906460
   },
   {
    "path": "maps/garden.json",
-   "bytes": 12764
+   "bytes": 14314
   },
   {
    "path": "maps/glacier_sky.png",
-   "bytes": 191057
+   "bytes": 190608
   },
   {
    "path": "maps/glacier.glb",
-   "bytes": 844500
+   "bytes": 1145564
   },
   {
    "path": "maps/glacier.json",
-   "bytes": 12324
+   "bytes": 13742
   },
   {
    "path": "maps/kepler_sky.png",
-   "bytes": 112962
+   "bytes": 112449
   },
   {
    "path": "maps/kepler.glb",
-   "bytes": 425816
+   "bytes": 725392
   },
   {
    "path": "maps/kepler.json",
-   "bytes": 8840
+   "bytes": 10550
   },
   {
    "path": "soldier.glb",
-   "bytes": 617584
+   "bytes": 556144
   },
   {
    "path": "textures/armor.png",
@@ -90,20 +98,28 @@
    "bytes": 14024
   },
   {
+   "path": "ui/icons.json",
+   "bytes": 1633
+  },
+  {
+   "path": "ui/icons.png",
+   "bytes": 23774
+  },
+  {
    "path": "weapons.json",
    "bytes": 4630
   },
   {
    "path": "weapons/arc.glb",
-   "bytes": 287552
+   "bytes": 292808
   },
   {
    "path": "weapons/carbine.glb",
-   "bytes": 295568
+   "bytes": 397728
   },
   {
    "path": "weapons/launcher.glb",
-   "bytes": 206336
+   "bytes": 207004
   },
   {
    "path": "weapons/pistol.glb",
@@ -111,11 +127,11 @@
   },
   {
    "path": "weapons/rail.glb",
-   "bytes": 349132
+   "bytes": 491604
   },
   {
    "path": "weapons/rifle.glb",
-   "bytes": 212016
+   "bytes": 217488
   },
   {
    "path": "weapons/shotgun.glb",
@@ -123,7 +139,7 @@
   },
   {
    "path": "weapons/smg.glb",
-   "bytes": 188072
+   "bytes": 193544
   }
  ]
 }
