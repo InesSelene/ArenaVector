@@ -74,7 +74,7 @@ export function initMenu(game, { touch, lobby, defaults }) {
     ['bMap', bMapTxt, 'Elige el escenario de la partida.', () => UI.show('maps')],
     ['bCust', 'ARMADURA', 'Cambia casco, pecho, hombros, colores y emblema.', () => open('customize')],
     ['bArmory', 'ARMERO', 'Equipa accesorios en tus armas.', () => (game.openArmory ? game.openArmory() : UI.toast('El armero llega pronto'))],
-    ['bSet', 'AJUSTES', 'Gráficos, controles, sonido y dificultad.', () => UI.show('settings')],
+    ['bSet', 'AJUSTES', 'Gráficos, controles y sonido.', () => UI.show('settings')],
   ];
   let mIdx = 0;
   const mDesc = h('div', { class: 'mdesc', id: 'mdesc', 'aria-live': 'polite' });
@@ -172,7 +172,6 @@ export function initMenu(game, { touch, lobby, defaults }) {
     slider('sFov', 'Campo de visión', 60, 100, 1, 'fov', (v) => v + '°'),
     slider('sVol', 'Volumen', 0, 1, 0.05, 'vol', (v) => Math.round(v * 100) + '%'),
     check('sInv', 'Invertir eje Y', 'invertY'),
-    h('label', {}, 'Dificultad de los bots'), choice('diff', ['Fácil', 'Normal', 'Difícil']),
     h('div', { class: 'mob' },
       h('label', {}, 'Ayuda de puntería (táctil)'), choice('assist', ['Off', 'Baja', 'Alta']),
       check('sAuto', 'Disparo automático al apuntar a un enemigo', 'autofire'),
