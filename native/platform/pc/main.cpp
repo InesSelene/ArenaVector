@@ -25,14 +25,14 @@ using namespace av;
 static void usage() {
   std::fprintf(stderr,
                "Uso: arena_pc [--map id] [--data dir] [--quality baja|media|alta] [--size WxH]\n"
-               "             [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I] [--bots N] [--dummies] [--time 0..1] [--weather rain|snow|ash|fog|clear]]\n");
+               "             [--shot out.png [--frames N] [--pos x,y,z] [--yaw g] [--pitch g] [--weapon clave] [--fire N] [--fire-from F] [--ads] [--reload F] [--spawn I] [--bots N] [--dummies] [--lookbot] [--time 0..1] [--weather rain|snow|ash|fog|clear]]\n");
 }
 
 int main(int argc, char** argv) {
   std::string mapId = "kepler", dataDir = ARENA_DATA_DIR, shotPath, posArg, weaponArg;
   bool touchArg = false;
   int frames = 30, W = 1280, H = 720, fireFrames = 0, fireFrom = 0, reloadFrame = -1, spawnArg = -1;
-  bool adsArg = false;
+  bool adsArg = false, lookBot = false;
   float timeArg = -1;
   int botsArg = -1;
   bool dummiesArg = false;
@@ -57,6 +57,7 @@ int main(int argc, char** argv) {
     else if (a == "--reload") reloadFrame = std::atoi(next());
     else if (a == "--spawn") spawnArg = std::atoi(next());
     else if (a == "--bots") botsArg = std::atoi(next());                 // número de bots (por defecto 5)
+    else if (a == "--lookbot") lookBot = true;                           // en el último fotograma se coloca la cámara frente al bot 1
     else if (a == "--dummies") dummiesArg = true;                        // muñecos inmóviles en lugar de bots (pruebas)
     else if (a == "--time") timeArg = (float)std::atof(next());       // fase del día 0..1 (0 mediodía, 0.5 medianoche)
     else if (a == "--weather") weatherArg = next();                    // rain|snow|ash|fog|clear
@@ -151,6 +152,11 @@ int main(int argc, char** argv) {
       in.fire = frame >= fireFrom && frame < fireFrames;
       in.ads = adsArg;
       if (frame == reloadFrame) in.reloadPress = true;
+      if (lookBot && frame == frames - 2 && !game.bots().empty()) {  // plano de un bot a 6 m (z de placeAt: Babylon)
+        const Vec3 bp = game.bots()[0].ps.pos;
+        const float dx = 5.5f, dz = 2.5f;
+        game.placeAt({bp.x + dx, bp.y + 0.05f, -(bp.z + dz)}, std::atan2(dx, dz) * 57.29578f, -4.0f);
+      }
     }
 
     Uint64 now = SDL_GetPerformanceCounter();

@@ -8,8 +8,12 @@
 |---|---|
 | `weapons.json` | `WEAPONS`, `RC_PAT` y `START` de `client/src/game/weapons.js` (`version: 1`) |
 | `maps/<id>.json` | `id, name, desc, size, ENV, SPAWNS, PICKS, PADS, WAYPOINTS, LINKS (si hay), navNodes(), PREVIEW` de cada mapa en `client/src/game/maps/` |
-| `maps/<id>.glb` | Geometría del mapa construida con `loadMap()` y exportada con el exportador glTF2 de Babylon (sin cielo, sin texturas: color medio de la textura como color base) |
-| `manifest.json` | Lista de ficheros con tamaños y `dataVersion`/`protocol` (= 1) |
+| `maps/<id>.glb` | Geometría del mapa (con UV, sin texturas embebidas ni cielo) exportada con el exportador glTF2 de Babylon; los materiales se describen en `mats` del `.json` |
+| `maps/<id>_sky.png` | Textura del cielo (equirectangular) que pinta la web; `sky {file, rotY}` en el `.json` |
+| `textures/*.png` | Las 7 texturas procedurales compartidas (suelo, pared, metal, ribete, caja, armadura, traje) a 256 px; cada entrada de `mats` indica `tex`, `u`, `v` |
+| `manifest.json` | Lista de ficheros con tamaños y `dataVersion`/`protocol` (= 1); `dataVersion` 2 desde las texturas |
+
+El `.json` de cada mapa añade `mats` (base, emit, alpha, unlit, spec, tex, u, v, pulse) y `AMB` (`daySeconds`, `weatherSeconds`, pesos y definición de los climas de `ambience.js`).
 
 Convenciones del `.glb`: sistema derecho (la `z` de Babylon va invertida; los `.json` conservan las coordenadas de Babylon y el motor nativo las convierte con `z = -z`). Las mallas cuyo nombre empieza por `col_` tienen colisión; las `vis_` son solo visuales. Los colores base van en espacio lineal (glTF).
 

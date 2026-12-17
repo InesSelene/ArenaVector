@@ -40,8 +40,22 @@ Exportación de datos, render del mapa estático con niebla y luces del `ENV`, c
 - Android: joystick a la izquierda; FUEGO (arrastrar sobre él también mira), MIRA (alterna), RECARGA, CAMBIO, RECOGER y SALTO a la derecha.
 - PC: clic izq. disparar, der. apuntar, R recargar, Q/rueda cambiar, E recoger. Pruebas de captura: `--weapon rifle --fire 30 --ads --reload N --touch`.
 
+## Hecho (N3: aspecto, clima y bots)
+
+**Aspecto** (`engine/renderer.*`): `data/maps/<id>.json` lleva una tabla `mats` (color base, emisivo, alfa, textura, repeticion UV, pulso de lava) y `data/textures/*.png` las 7 texturas procedurales de la web a 256 px (stb_image, mipmaps al cargar). Shader con hemisferica + sol + niebla del `ENV`, emisivo sin luz, vidrio con alfa, cielo equirectangular (`<id>_sky.png`) y una sombra direccional estatica (Baja: sin sombras; Media: 1024 con 1 muestra; Alta: 2048 con 4 muestras; se dibuja una sola vez; los objetos dinamicos reciben sombra pero no la proyectan).
+
+**Dia/noche y clima** (`game/ambience.*`, `game/weather.*`): port de `client/src/game/maps/ambience.js`. Ciclo de 300 s, tramos de clima de 70 s con transiciones de 8 s, clima aleatorio por mapa con los pesos de la web (lluvia, nieve, ceniza, niebla), sin opciones de usuario. Vision nocturna automatica con histeresis cuando oscurece (velo verde y vineta, "VISION NOCTURNA"). Particulas sin estado (posicion = f(tiempo, camara)), un solo VBO dinamico: 140/260/420 por calidad. En PC: `--time 0..1` (0 mediodia, 0.5 medianoche) y `--weather rain|snow|ash|fog|clear`.
+
+**Bots** (`game/nav.*`, `game/game_bots.cpp`, `game/bots.h`): port de `nav.js` (grafo de `navNodes` + armas, aristas validadas con rayos, pads y LINKS, A* con buferes reservados) y de `bots.js` con la dificultad "Veterano" fija (sin selector): patrulla, persecucion, combate y cobertura, reaccion, imprecision, flanqueo, recogida de armas, reserva infinita como en la web. No se porto la granada (el nativo no tiene). Todos contra todos: 5 bots por defecto (`--bots N`, maximo 7), marcador de bajas, reaparicion; `--dummies` vuelve a los munecos inmoviles (pruebas). Soldados procedurales con el color del equipo.
+
+**Vida y escudo** (`game/rules.h`, port de `rules.js`): escudo 100 + vida 100, regeneracion tras 4 s sin dano (escudo +40/s y luego vida +12/s), autodano al 50 %, reaparicion a los 3,5 s. HUD con barras, vineta roja, indicador de direccion del dano, pantalla "ELIMINADO", marcador y registro de bajas.
+
+**Pruebas** (`ctest`): `datos_y_colision`, `armas_y_disparo`, `bots_y_reglas` (regeneracion de escudo, camino A* entre todos los pares de spawns de los 4 mapas, simulacion en la que un bot mata al jugador quieto). Capturas: `--shot out.png --frames N --map id --time T --weather W --bots N [--lookbot]` (`--lookbot` coloca la camara delante de un bot).
+
+Herramienta de referencia web: `NODE_PATH=/opt/node22/lib/node_modules node tools/web-shot.mjs out.png mapa x,y,z yawGrados pitchGrados [fase semilla t]` saca la misma vista con el motor web para comparar.
+
 ## Siguientes pasos
 
-- **N3 bots**: navegación con `navNodes`, visibilidad por rayos, dificultad.
+- Fin de partida por limite de bajas (15 en la web), granadas de los bots, sombras de objetos dinamicos.
 - **N4 LAN**: protocolo compatible con `plugins/lan` (TCP 27961, JSON por líneas, baliza UDP 27962) para jugar nativo↔web en la red local.
 - **N5 internet nativo↔nativo**: STUN + MQTT para el emparejamiento.
