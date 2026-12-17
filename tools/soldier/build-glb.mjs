@@ -53,11 +53,11 @@ const tube = (bone, slot, path, w, t, up, o = {}) => { const bn = bname(bone), p
 const PI = Math.PI;
 
 /* ---------- primitivas curvas (v2) con detalle por LOD ---------- */
-const LF = [0.5, 0.75, 1];
+const LF = [0.5, 0.62, 1];
 /** Placa curva (ver kit.shell). seg/rows se dan para el LOD alto; el bajo baja tramos, quita cara interior y bisel. */
 const sh = (bone, slot, pos, o, rotn = [0, 0, 0], op = {}) => put(bone, slot, (lod) => shell({ ...o, seg: Math.max(3, Math.round((o.seg || 6) * LF[lod])), rows: lod === 0 ? Math.min(2, o.rows || 1) : lod === 1 ? Math.max(1, Math.ceil((o.rows || 1) * 0.67)) : (o.rows || 1), inner: lod > 0, bevel: lod > 0, ends: lod > 0 }), pos, rotn, [1, 1, 1], op, 0);
 /** Superelipsoide/esfera achatada: sf(hueso, slot, pos, [dx,dy,dz], rot, {n1,n2,v0,v1,q}) */
-const sf = (bone, slot, pos, d, rotn = [0, 0, 0], o = {}) => put(bone, slot, (lod) => sfloid(o.n1 ?? 1, o.n2 ?? 1, Math.max(5, Math.round([6, 8, 12][lod] * (o.q || 1))), Math.max(2, Math.round([3, 4, 6][lod] * (o.q || 1) * ((o.v1 ?? PI / 2) - (o.v0 ?? -PI / 2)) / PI)), o.v0 ?? -PI / 2, o.v1 ?? PI / 2), pos, rotn, d, o, autoMin(Math.max(...d) * 0.8));
+const sf = (bone, slot, pos, d, rotn = [0, 0, 0], o = {}) => put(bone, slot, (lod) => sfloid(o.n1 ?? 1, o.n2 ?? 1, Math.max(5, Math.round([6, 7, 12][lod] * (o.q || 1))), Math.max(2, Math.round([3, 4, 6][lod] * (o.q || 1) * ((o.v1 ?? PI / 2) - (o.v0 ?? -PI / 2)) / PI)), o.v0 ?? -PI / 2, o.v1 ?? PI / 2), pos, rotn, d, o, autoMin(Math.max(...d) * 0.8));
 /** Perfil revolucionado */
 const lt = (bone, slot, pos, profile, rotn = [0, 0, 0], o = {}) => put(bone, slot, (lod) => lathe(profile, Math.max(5, Math.round([6, 8, 12][lod] * (o.q || 1)))), pos, rotn, o.sc || [1, 1, 1], o, 0);
 /** Caja redondeada: a LOD alto rbox (normales suaves), si no biselada. */
@@ -238,11 +238,11 @@ function pads(i) {
   const A_ = (slot, x, y, rx, rz, len, tilt, th, o = {}) => put(B, slot, (lod) => shell({ rx, rz, h: len, th, a0: PI - 1.0, a1: PI + 0.7, r0: 1, r1: 1, seg: Math.max(4, Math.round(8 * LF[lod])), rows: 1, inner: lod > 0, bevel: lod > 0, ends: lod > 0, ...o }), [x, y, 0], [PI / 2, 0, 0], [1, 1, 1], { post: [0, 0, tilt] }, 0);
   const dome = (slot, x, y, w, hh, d, tilt, o = {}) => sf(B, slot, [x, y, 0], [w, hh, d], [0, 0, tilt], { v0: -0.25, v1: PI / 2, n1: 0.85, n2: 0.9, q: 1.2, ...o });
   if (i === 0) { // Estándar: cúpula y dos láminas bajo ella
-    dome('A', 0.04, 0.0, 0.27, 0.21, 0.28, -0.3); A_('A2', 0.085, -0.05, 0.13, 0.1, 0.25, -0.45, 0.026); A_('D', 0.115, -0.1, 0.115, 0.09, 0.22, -0.6, 0.024);
+    dome('A', 0.04, 0.0, 0.27, 0.21, 0.28, -0.3); A_('A2', 0.085, -0.045, 0.125, 0.09, 0.25, -0.42, 0.026);
     ln(B, 'G', [0.04, 0.093, 0.14], [0.1, 0.01], [-0.1, 0, -0.3], { min: 1 });
     sf(B, 'D', [0.0, 0.1, 0], [0.07, 0.03, 0.07], [0, 0, -0.3], { min: 1 });
   } else if (i === 1) { // Pesadas: domo grande con aleta
-    dome('A', 0.05, 0.0, 0.34, 0.29, 0.37, -0.22); A_('A2', 0.1, -0.07, 0.15, 0.11, 0.34, -0.42, 0.03); A_('D', 0.14, -0.13, 0.13, 0.1, 0.3, -0.6, 0.028);
+    dome('A', 0.05, 0.0, 0.34, 0.29, 0.37, -0.22); A_('A2', 0.1, -0.07, 0.15, 0.11, 0.34, -0.42, 0.03);
     rb(B, 'D', [0.02, 0.14, 0], [0.05, 0.03, 0.2], 0.014, [0, 0, -0.22], { min: 1 });
     ln(B, 'G', [0.06, 0.1, 0.185], [0.2, 0.02], [-0.1, 0, -0.22], { min: 0 });
   } else if (i === 2) { // Ligeras: cúpula baja y una lámina
@@ -328,7 +328,7 @@ const drad = (y, out = 0) => { const f = Math.sqrt(Math.max(0.03, 1 - (y / DM.Ry
 /** Banda curva que envuelve la cúpula: band(slot, y, alto, ángulo, resalte, grosor, rotX) */
 const band = (slot, y, h, wa, out = 0.008, th = 0.02, rx = 0, o = {}) => { const [a, b] = drad(y, out); sh('head', slot, [0, y, DM.zc], { rx: a, rz: b, h, th, a0: -wa, a1: wa, seg: 10, rows: 1 }, [rx, 0, 0], o); };
 const visorC = (y, h, wa, rx = 0) => { band('D', y, h + 0.018, wa + 0.12, 0.006, 0.012, rx); band('Vz', y, h, wa, 0.013, 0.022, rx); };
-const dome = (sx = 0.27, sy = 0.29, sz = 0.32) => { DM.Rx = sx / 2; DM.Ry = sy / 2; DM.Rz = sz / 2; sf('head', 'A', [0, 0, DM.zc], [sx, sy, sz], [0, 0, 0], { n1: 0.92, n2: 0.88, v0: -0.8, q: 1.25 }); };
+const dome = (sx = 0.27, sy = 0.29, sz = 0.32) => { DM.Rx = sx / 2; DM.Ry = sy / 2; DM.Rz = sz / 2; sf('head', 'A', [0, 0, DM.zc], [sx, sy, sz], [0, 0, 0], { n1: 0.92, n2: 0.88, v0: -0.8, q: 1.12 }); };
 const jaw = (w = 0.2, o = {}) => { sf('head', 'D', [0, -0.085, 0.05], [w, 0.12, 0.2], [0.1, 0, 0], { n1: 0.9, min: 0 }); sf('head', 'A2', [0, -0.12, 0.105], [w * 0.7, 0.07, 0.11], [0.3, 0, 0], { min: 1, n1: 0.9 }); };
 const ears = (r = 0.045, z = -0.03) => both(() => { cy('head', 'D', [0.14, -0.005, z], [r, r, 0.05], [0, 0, PI / 2], { q: 1 }); cy('head', 'G', [0.168, -0.005, z], [r * 0.55, r * 0.55, 0.01], [0, 0, PI / 2], { q: 0.9, min: 1 }); });
 const nape = () => { rb('head', 'D', [0, -0.03, -0.165], [0.13, 0.12, 0.05], 0.02, [0, 0, 0], { min: 1 }); ln('head', 'G', [0, 0.0, -0.1915], [0.09, 0.01], [0, PI, 0], { min: 1 }); };
