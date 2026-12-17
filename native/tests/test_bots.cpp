@@ -147,6 +147,38 @@ int main(int argc, char** argv) {
     CHECK(botKills >= 1, "los bots no registran bajas");
   }
 
+  // --- partida: límite de bajas y ajustes guardados ---
+  {
+    Game g;
+    g.setBots(3);
+    CHECK(g.loadData("kepler", err), "%s", err.c_str());
+    CHECK(g.screen() == Game::Screen::Playing, "la partida empieza jugando");
+    g.botsMut()[0].vit.kills = Game::kKillLimit - 1;
+    g.vitalsMut().hp = 100;
+    g.damageActor(0, 9999.0f, 1, false, g.botsMut()[0].ps.pos, "rifle");
+    InputState in;
+    g.update(1.0f / 60.0f, in);
+    CHECK(g.screen() == Game::Screen::Results, "al llegar al límite de bajas se muestra la pantalla de resultados");
+    const float t0 = g.gameTime();
+    g.update(0.5f, in);
+    CHECK(g.screen() == Game::Screen::Results, "los resultados se mantienen");
+    CHECK(std::fabs(g.gameTime() - t0) < 0.6f, "reloj de menú");
+    in.backPress = true; g.update(0.01f, in);
+    CHECK(g.screen() == Game::Screen::Menu, "atrás en resultados vuelve al menú");
+
+    g.initSettings("", Settings{});
+    in.uiTap = false;
+    CHECK(g.startMatch() && g.screen() == Game::Screen::Playing && g.kills() == 0 && g.bots()[0].vit.kills == 0, "revancha: partida nueva sin bajas");
+    Settings s; s.quality = 2; s.sens = 1.7f; s.fpsCap = 30; s.map = "glacier";
+    const std::string f = "/tmp/av_ajustes_prueba.txt";
+    CHECK(saveSettings(f, s), "guardar ajustes");
+    Settings r;
+    CHECK(loadSettings(f, r) && r == s, "ajustes: ida y vuelta");
+    Settings bad; bad.quality = 9; bad.sens = 99; bad.fpsCap = 45; clampSettings(bad);
+    CHECK(bad.quality == 2 && bad.sens <= 2.5f && bad.fpsCap == 0, "ajustes: límites");
+    std::remove(f.c_str());
+  }
+
   if (g_fail) { std::printf("%d fallos\n", g_fail); return 1; }
   std::printf("OK\n");
   return 0;

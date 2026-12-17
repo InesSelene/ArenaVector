@@ -24,12 +24,11 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
   world_.build(scene_);
   wpn_.init(weapons_);
   // modelos .glb (solo CPU); si falta alguno se dibuja el modelo procedural de reserva
-  wmods_.clear();
-  for (const WeaponDef& d : weapons_.list) {
+  if (wmods_.empty()) for (const WeaponDef& d : weapons_.list) {
     WeaponModel wm; std::string e2;
     if (loadWeaponModel(d.key, wm, e2)) wmods_.push_back(std::move(wm)); else std::printf("[arena] aviso: %s\n", e2.c_str());
   }
-  { std::string e2; soldierOk_ = loadSoldierModel(soldier_, e2); if (!soldierOk_) std::printf("[arena] aviso: %s\n", e2.c_str()); }
+  if (!soldierOk_) { std::string e2; soldierOk_ = loadSoldierModel(soldier_, e2); if (!soldierOk_) std::printf("[arena] aviso: %s\n", e2.c_str()); }
   setupObjects();
   setAmbience(ambPhase_, ambWeather_);
   fx_.clear();
@@ -438,9 +437,28 @@ void Game::stepFixed(InputState& in, bool first) {
 
 void Game::update(float dt, InputState& in) {
   if (dt > 1e-4f) fps_ += (1.0f / dt - fps_) * 0.05f;
+  if (screen_ != Screen::Playing) {  // menús: la simulación está en pausa; el fondo es la escena congelada con la cámara girando despacio
+    menuT_ += dt;
+    amb_.update(dt > 0.1f ? 0.1f : dt);
+    time_ += dt > 0.1f ? 0.1f : dt;
+    if (screen_ == Screen::Menu || screen_ == Screen::Maps || screen_ == Screen::Settings) player_.yaw += dt * 0.12f;
+    layoutUi();
+    if (in.backPress) { if (!handleBack()) quit_ = true; }
+    else if (in.uiTap) {
+      for (int i = 0; i < uiN_; ++i) {
+        const UiBtn& b = ui_[i];
+        if (in.uiX >= b.x && in.uiX <= b.x + b.w && in.uiY >= b.y && in.uiY <= b.y + b.h) { uiAction(b.id); break; }
+      }
+    }
+    in.uiTap = in.backPress = false;
+    in.lookDX = in.lookDY = 0;
+    in.firePress = in.reloadPress = in.switchPress = in.pickupPress = in.grenadePress = false;
+    return;
+  }
+  if (in.backPress) { in.backPress = false; handleBack(); return; }
   // Vista: se aplica por fotograma (menor latencia) y se consume. Con zoom la sensibilidad baja en proporción.
   amb_.update(dt > 0.1f ? 0.1f : dt);
-  const float sens = lookSensitivity * (fov_ / kBaseFov);
+  const float sens = lookSensitivity * set_.sens * (fov_ / kBaseFov);
   player_.yaw -= in.lookDX * sens;
   player_.pitch = clampf(player_.pitch - in.lookDY * sens, -1.5f, 1.5f);
   in.lookDX = in.lookDY = 0;
@@ -452,8 +470,9 @@ void Game::update(float dt, InputState& in) {
   acc_ += dt > 0.1f ? 0.1f : dt;
   int guard = 0;
   bool first = true, ran = false;
-  while (acc_ >= kStep && guard++ < 6) {
+  while (acc_ >= kStep && guard++ < 6 && screen_ == Screen::Playing) {
     stepFixed(in, first);
+    if (pendingWinner_ >= 0) { const int w = pendingWinner_; pendingWinner_ = -1; endMatch(w); }
     first = false; ran = true;
     acc_ -= kStep;
   }
@@ -536,6 +555,8 @@ void Game::render(const InputState& in) {
   fx_.draw(renderer_, cam.eye);
   weather_.draw(renderer_, cam.eye, time_, amb_.fx(), amb_.fxIntensity(), Weather::countFor(renderer_.quality()));
   renderer_.flushWorld();
+
+  if (screen_ != Screen::Playing) { drawUi(); renderer_.endFrame(); return; }
 
   // arma en pantalla
   if (wpn_.cur().def && !pv_.dead) {

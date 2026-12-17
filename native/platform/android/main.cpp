@@ -11,6 +11,7 @@
 #include <jni.h>
 #include <time.h>
 
+#include <android/keycodes.h>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -52,6 +53,7 @@ struct App {
   // táctil
   Pointer ptrs[10];
   double lastTime = 0;
+  int swapInterval = 1;
   bool active() const { return hasWindow && resumed && focused && dataOk; }
 };
 
@@ -112,7 +114,7 @@ bool eglStart() {
   g.ctx = eglCreateContext(g.dpy, g.cfg, EGL_NO_CONTEXT, cattr);
   if (g.surf == EGL_NO_SURFACE || g.ctx == EGL_NO_CONTEXT) { LOGE("No se pudo crear superficie/contexto EGL"); return false; }
   if (!eglMakeCurrent(g.dpy, g.surf, g.surf, g.ctx)) { LOGE("eglMakeCurrent falló"); return false; }
-  eglSwapInterval(g.dpy, 1);
+  eglSwapInterval(g.dpy, 1); g.swapInterval = 1;
   eglQuerySurface(g.dpy, g.surf, EGL_WIDTH, &g.w);
   eglQuerySurface(g.dpy, g.surf, EGL_HEIGHT, &g.h);
   return true;
@@ -194,6 +196,10 @@ void pressButton(int b, bool down) {
 }
 
 void touchDown(int slot, int id, float x, float y) {
+  if (g.game.screen() != Game::Screen::Playing) {  // menús: el toque es un clic; no se reserva el puntero
+    g.in.uiX = x; g.in.uiY = y; g.in.uiTap = true;
+    return;
+  }
   Pointer& p = g.ptrs[slot];
   p.id = id; p.lastX = x; p.lastY = y; p.button = -1;
   TouchHud& t = g.in.touch;
@@ -232,6 +238,12 @@ int findSlot(int id) {
 }
 
 int32_t onInput(android_app*, AInputEvent* ev) {
+  if (AInputEvent_getType(ev) == AINPUT_EVENT_TYPE_KEY) {  // botón atrás: pausa / vuelve del submenú; en el menú principal sale (comportamiento del sistema)
+    if (AKeyEvent_getKeyCode(ev) != AKEYCODE_BACK) return 0;
+    if (g.game.screen() == Game::Screen::Menu) return 0;
+    if (AKeyEvent_getAction(ev) == AKEY_EVENT_ACTION_UP) g.in.backPress = true;
+    return 1;
+  }
   if (AInputEvent_getType(ev) != AINPUT_EVENT_TYPE_MOTION) return 0;
   const int32_t actionRaw = AMotionEvent_getAction(ev);
   const int32_t action = actionRaw & AMOTION_EVENT_ACTION_MASK;
@@ -284,6 +296,7 @@ void onCmd(android_app* app, int32_t cmd) {
       break;
     case APP_CMD_PAUSE:
       g.resumed = false;
+      if (g.game.screen() == Game::Screen::Playing) g.in.backPress = true;  // al volver, la partida está en pausa
       resetTouch();
       break;
     case APP_CMD_GAINED_FOCUS:
@@ -307,8 +320,14 @@ void frame() {
   double t = nowSec();
   float dt = (float)(t - g.lastTime);
   g.lastTime = t;
+  const bool wasPlaying = g.game.screen() == Game::Screen::Playing;
   g.game.update(dt, g.in);
+  if (wasPlaying != (g.game.screen() == Game::Screen::Playing)) resetTouch();  // cambio juego <-> menú: se sueltan joystick y botones
   g.game.render(g.in);
+  {  // límite de FPS: 60 = sincronía vertical; 30 = una de cada dos; MAX = sin sincronía
+    const int cap = g.game.settings().fpsCap, want = cap == 0 ? 0 : (cap == 30 ? 2 : 1);
+    if (want != g.swapInterval) { eglSwapInterval(g.dpy, want); g.swapInterval = want; }
+  }
   if (!eglSwapBuffers(g.dpy, g.surf)) {
     EGLint e = eglGetError();
     if (e == EGL_CONTEXT_LOST || e == EGL_BAD_CONTEXT || e == EGL_BAD_SURFACE) {  // contexto perdido: se recrea todo
@@ -341,7 +360,13 @@ void android_main(android_app* app) {
   std::string err;
   g.dataOk = g.game.loadData("kepler", err);
   if (!g.dataOk) LOGE("Error al cargar datos: %s", err.c_str());
-  g.game.setQuality(Quality::Baja);  // objetivo: móviles de gama baja
+  {  // ajustes guardados en el almacenamiento interno de la aplicación; por defecto calidad Baja (móviles de gama baja) y 30 FPS
+    Settings def; def.quality = 0; def.fpsCap = 60;
+    std::string pref;
+    if (app->activity->internalDataPath) pref = std::string(app->activity->internalDataPath) + "/ajustes.txt";
+    g.game.initSettings(pref, def);
+    g.game.setScreen(Game::Screen::Menu);
+  }
 
   while (true) {
     int events;

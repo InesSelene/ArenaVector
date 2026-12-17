@@ -134,7 +134,10 @@ void Game::damageActor(int victim, float amt, int attacker, bool head, const Vec
 }
 
 void Game::killActor(int victim, int attacker, bool head, const char* weapon) {
-  if (attacker >= 0 && attacker < actorCount() && attacker != victim) vitalsOf(attacker).kills++;
+  if (attacker >= 0 && attacker < actorCount() && attacker != victim) {
+    vitalsOf(attacker).kills++;
+    if (!useDummies_ && vitalsOf(attacker).kills >= kKillLimit && screen_ == Screen::Playing) pendingWinner_ = attacker;
+  }
   char b[48];
   if (attacker >= 0 && attacker != victim && attacker < actorCount()) std::snprintf(b, sizeof b, "%s > %s%s", actorName(attacker), actorName(victim), head ? " *" : "");
   else std::snprintf(b, sizeof b, "%s se ha caido (%s)", actorName(victim), weapon ? weapon : "");

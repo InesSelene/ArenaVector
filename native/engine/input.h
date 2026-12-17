@@ -24,6 +24,9 @@ struct InputState {
   bool ads = false;     // mantenido (apuntar)
   // Flancos: la plataforma los pone a true al pulsar; el juego los consume (los pone a false) en update().
   bool firePress = false, reloadPress = false, switchPress = false, pickupPress = false, grenadePress = false;
+  // Menús: toque/clic en píxeles de pantalla (uiTap = flanco, lo consume el juego) y botón atrás/Esc.
+  float uiX = 0, uiY = 0;
+  bool uiTap = false, backPress = false;
   TouchHud touch;
 };
 

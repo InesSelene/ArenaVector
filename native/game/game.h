@@ -19,6 +19,7 @@
 #include "input.h"
 #include "renderer.h"
 #include "rules.h"
+#include "settings.h"
 #include "weapon.h"
 #include "weather.h"
 
@@ -94,6 +95,26 @@ class Game {
   void setAmbience(float phase, const std::string& weather);
   const Ambience& ambience() const { return amb_; }
   float lookSensitivity = 0.0022f;  // rad por píxel
+
+  // --- menús y partida (game/menu.cpp) ---
+  enum class Screen { Playing, Menu, Maps, Settings, Paused, Results };
+  static constexpr int kKillLimit = 15;  // límite de bajas de la web (rules.js)
+  Screen screen() const { return screen_; }
+  void setScreen(Screen s) { screen_ = s; }
+  /// Lee los ajustes guardados en `prefFile` (sobre `defaults`) y los aplica. Si prefFile está vacío no se guarda nada.
+  void initSettings(const std::string& prefFile, const Settings& defaults);
+  const Settings& settings() const { return set_; }
+  /// Botón atrás / Esc: true si el juego lo consumió (pausa, vuelve de un submenú...). false = salir de la aplicación.
+  bool handleBack();
+  /// Empieza una partida nueva con el mapa elegido (puede recargar el mapa).
+  bool startMatch();
+  /// Termina la partida ya (capturas y pruebas): gana `winner` (0 = jugador).
+  void endMatch(int winner);
+  /// Reparte bajas de prueba para la captura de resultados.
+  void debugScores();
+  /// true cuando se pidió salir (atrás en el menú principal).
+  bool wantsQuit() const { return quit_; }
+  const std::string& mapId() const { return map_.id; }
 
   /// Rayo contra el mapa y los muñecos vivos.
   RayResult castRay(const Vec3& o, const Vec3& d, float maxDist, int exclude = -1) const;
@@ -185,6 +206,22 @@ class Game {
   bool hasPrompt_ = false;
   Vec3 muzzle_;
   bool glReady_ = false;
+  // --- menús ---
+  Screen screen_ = Screen::Playing, settingsBack_ = Screen::Menu;
+  Settings set_;
+  std::string prefFile_;
+  struct UiBtn { float x = 0, y = 0, w = 0, h = 0; const char* label = ""; int id = 0; bool sel = false; };
+  UiBtn ui_[16];
+  int uiN_ = 0;
+  float menuT_ = 0;
+  struct ResultRow { const char* name = ""; int kills = 0, deaths = 0; bool me = false; };
+  ResultRow res_[kMaxActors];
+  int resN_ = 0, resWinner_ = 0, pendingWinner_ = -1;
+  bool quit_ = false;
+  void layoutUi();
+  void uiAction(int id);
+  void drawUi();
+  void applySettings(bool save);
   // --- modelos .glb (armas y soldado) ---
   std::vector<WeaponModel> wmods_;
   SoldierModel soldier_;
