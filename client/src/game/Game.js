@@ -77,7 +77,16 @@ export class Game {
     this.input.sens = s.sens; this.input.sensAds = s.sensAds ?? 1; this.input.invertY = !!s.invertY; this.audio.vol = s.vol;
     document.documentElement.style.setProperty('--bs', String((s.btnScale ?? 100) / 100));
     document.body.classList.toggle('fireleft', !!s.fireLeft);
-    this.baseFov = (s.fov * Math.PI) / 180;
+    this.baseFov = this.fitFov(s.fov);
+    if (!this._fovRs) { this._fovRs = true; addEventListener('resize', () => setTimeout(() => { this.baseFov = this.fitFov(this.settings.fov); }, 50)); }
+  }
+  /**
+   * Campo de visión vertical efectivo. El ajuste es vertical, pero en pantallas muy anchas (móvil 20:9) daba ~115° en
+   * horizontal: los bordes se estiraban y al girar el mapa parecía doblarse. Se limita el horizontal a ajuste + 24° (máx. 110°).
+   */
+  fitFov(deg) {
+    const v = (deg * Math.PI) / 180, a = Math.max(1, innerWidth / Math.max(1, innerHeight)), hMax = (Math.min(110, deg + 24) * Math.PI) / 180;
+    return Math.min(v, 2 * Math.atan(Math.tan(hMax / 2) / a));
   }
 
   /* ---------- mapa ---------- */
