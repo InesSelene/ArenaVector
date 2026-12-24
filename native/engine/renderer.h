@@ -39,6 +39,8 @@ class Renderer {
   void destroy();
   void resize(int w, int h);  // tamaño de la superficie en píxeles
   void setQuality(Quality q);
+  /// Intensidad global de las luces de punto del mapa (el juego la sube de noche; 0 = apagadas, p. ej. en el Armero).
+  void setLightScale(float k) { lightScale_ = k; }
   Quality quality() const { return quality_; }
 
   /// Sube el mapa (posiciones/normales/UV comprimidos), carga las texturas de `data/textures` y el cielo, y prepara la sombra estática.
@@ -167,6 +169,11 @@ class Renderer {
   unsigned resFbo_ = 0, msColorRb_ = 0, bloomTex_[2] = {0, 0}, bloomFbo_[2] = {0, 0};
   int bw_ = 0, bh_ = 0;
   unsigned dynTex_ = 0, dynFbo_ = 0;
+  std::vector<MapLight> mlights_;
+  float lightScale_ = 1.0f, lp_[16] = {}, lc_[12] = {};
+  int lpLoc_[3] = {-1, -1, -1}, lcLoc_[3] = {-1, -1, -1};
+  void selectLights(const Vec3& eye);
+  void applyLights(int prog);
   int shadowFrame_ = 0, dynSize_ = 0, uBloomTex_ = -1, uBloomDir_ = -1, uBloomMode_ = -1, umSpec_ = -1, uSpec_ = -1, uoSpec_ = -1, uoDyTex_ = -1, uoDynOn_ = -1, uDyTex_ = -1, uDynOn_ = -1, umDyTex_ = -1, umDynOn_ = -1, uSdbVP_ = -1, uSdbBones_ = -1;
   float maxAniso_ = 1;
   struct DynCaster { int id; int n; Mat4 bones[16]; };

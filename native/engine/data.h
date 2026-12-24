@@ -81,6 +81,12 @@ struct MapAmb {
 struct MapPick { std::string weapon; Vec3 pos; };
 struct MapPad { Vec3 pos; Vec3 vel; };
 
+/// Luz de punto del mapa (kit nativo): posición (mundo nativo), radio, color e intensidad.
+struct MapLight {
+  Vec3 p, c{1, 1, 1};
+  float r = 8, i = 1;
+};
+
 struct MapData {
   std::string id, name, desc;
   float sizeX = 0, sizeZ = 0;
@@ -96,10 +102,14 @@ struct MapData {
   Vec3 showcase{0, 3.6f, 0};          // dónde posa el soldado del menú (mundo nativo)
   float killY = -1e9f;                 // abismo (lava): por debajo se muere
   std::vector<std::pair<Vec3, Vec3>> links;  // saltos de un solo sentido (LINKS)
+  std::vector<MapLight> lights;        // luces de punto (kit nativo, data/native/maps/<id>.json)
+  bool nativeOnly = false;             // mapa 100 % nativo: sin .glb, la geometría sale del kit
 };
 
 bool loadWeapons(WeaponTable& out, std::string& err);
 bool loadMapData(const std::string& id, MapData& out, std::string& err);
+/// Igual pero desde una ruta de data/ cualquiera (los mapas 100 % nativos viven en native/maps/<id>.json).
+bool loadMapDataPath(const std::string& rel, MapData& out, std::string& err);
 /// Ids de mapa del manifiesto (data/manifest.json).
 bool loadMapIds(std::vector<std::string>& out, std::string& err);
 

@@ -1,4 +1,5 @@
 #include "game.h"
+#include "mapkit.h"
 
 #include <cmath>
 #include <cstdio>
@@ -22,8 +23,11 @@ static constexpr float kViewmodelFov = 66.0f * kDeg;
 bool Game::loadData(const std::string& mapId, std::string& err) {
   if (!loadWeapons(weapons_, err)) return false;
   if (!loadMapData(mapId, map_, err)) return false;
+  scene_ = GltfScene{};
+  if (!map_.nativeOnly && !loadGlbAsset("maps/" + mapId + ".glb", scene_, err)) return false;
+  if (!mapKitApply(mapId, map_, scene_, err)) return false;  // capa nativa: niveles, coberturas, luces, apariciones
+  if (scene_.prims.empty()) { err = "el mapa " + mapId + " no tiene geometría"; return false; }
   if (map_.spawns.empty()) { err = "el mapa no tiene puntos de aparición"; return false; }
-  if (!loadGlbAsset("maps/" + mapId + ".glb", scene_, err)) return false;
   world_.build(scene_);
   if (!cdata_.loaded) { std::string e2; if (!loadCustomizeData(cdata_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str()); }
   if (!adata_.loaded) { std::string e2; if (!loadAttachData(adata_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str()); }
@@ -774,6 +778,8 @@ void Game::render(const InputState& in) {
   renderer_.setLook(amb_.look());  // menús y Personalizar usan el ambiente real (día/noche/clima) como la web: ya no es siempre de día
   const bool shop = screen_ == Screen::Armory && armView_ == 2 && shop_.gpu >= 0;
   renderer_.setMapVisible(!shop);
+  // luces de punto del mapa: tenues de día, fuertes de noche; apagadas en el taller del Armero
+  renderer_.setLightScale(shop ? 0.0f : 0.5f + 1.2f * amb_.night());
   if (shop) {
     // cámara y luz del taller (armory.js: ArcRotate alpha -90°, beta 0,85, fov 0,55; arma centrada en el hueco entre lista y tarjeta)
     const float W = (float)renderer_.width(), H = (float)renderer_.height(), a = uiDesignH(W, H) / 400.0f, beta = 0.85f;

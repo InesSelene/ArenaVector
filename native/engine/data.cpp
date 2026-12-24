@@ -1,6 +1,7 @@
 #include "data.h"
 
 #include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 
 #include <nlohmann/json.hpp>
@@ -91,8 +92,18 @@ bool loadWeapons(WeaponTable& out, std::string& err) {
 }
 
 bool loadMapData(const std::string& id, MapData& out, std::string& err) {
+  std::string txt;
+  if (assetReadText("maps/" + id + ".json", txt)) return loadMapDataPath("maps/" + id + ".json", out, err);
+  // mapa 100 % nativo (kit de mapas): sin exportación web
+  if (!loadMapDataPath("native/maps/" + id + ".json", out, err)) return false;
+  out.nativeOnly = true;
+  return true;
+}
+
+bool loadMapDataPath(const std::string& rel, MapData& out, std::string& err) {
   json j;
-  if (!readJson("maps/" + id + ".json", j, err)) return false;
+  if (!readJson(rel, j, err)) return false;
+  const std::string id = rel;
   try {
     out = MapData{};
     out.id = j.at("id").get<std::string>();
@@ -114,7 +125,7 @@ bool loadMapData(const std::string& id, MapData& out, std::string& err) {
     env.hemiDiff = color3(e["hemi"].at("d"), {1, 1, 1}); env.hemiGnd = color3(e["hemi"].at("g"), {0.3f, 0.3f, 0.3f}); env.sunDiff = color3(e["sun"].at("d"), {1, 1, 1});
     for (auto& s : j.at("SPAWNS")) out.spawns.push_back(pos3(s));
     for (auto& p : j.at("PICKS")) out.picks.push_back({p.at("w").get<std::string>(), pos3(p.at("p"))});
-    for (auto& p : j.at("PADS")) {
+    if (j.contains("PADS")) for (auto& p : j["PADS"]) {
       // Kepler: {p:[x,y,z], v:[x,y,z]}. Otros mapas pueden usar la misma forma.
       if (p.is_object() && p.contains("p") && p.contains("v")) out.pads.push_back({pos3(p["p"]), pos3(p["v"])});
     }
@@ -150,7 +161,7 @@ bool loadMapData(const std::string& id, MapData& out, std::string& err) {
         out.amb.weathers.push_back(w);
       }
     }
-  } catch (const std::exception& ex) { err = "maps/" + id + ".json: " + ex.what(); return false; }
+  } catch (const std::exception& ex) { err = id + ": " + ex.what(); return false; }
   return true;
 }
 
@@ -158,6 +169,10 @@ bool loadMapIds(std::vector<std::string>& out, std::string& err) {
   json j;
   if (!readJson("manifest.json", j, err)) return false;
   try { out.clear(); for (auto& m : j.at("maps")) out.push_back(m.get<std::string>()); } catch (const std::exception& e) { err = e.what(); return false; }
+  // mapas 100 % nativos (kit de mapas): data/native/maps.json
+  json n; std::string e2;
+  if (readJson("native/maps.json", n, e2) && n.contains("maps"))
+    for (auto& m : n["maps"]) { const std::string s = m.get<std::string>(); if (std::find(out.begin(), out.end(), s) == out.end()) out.push_back(s); }
   return true;
 }
 
