@@ -33,6 +33,8 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
   if (wmods_.empty()) for (const WeaponDef& d : weapons_.list) {
     WeaponModel wm; std::string e2;
     if (loadWeaponModel(d.key, wm, e2)) wmods_.push_back(std::move(wm)); else std::printf("[arena] aviso: %s\n", e2.c_str());
+    WeaponModel lod;  // versión ligera para tercera persona (bots, jugadores remotos y armas del suelo); opcional
+    if (loadGlbModel("weapons/lod/" + d.key + ".glb", d.key, lod, e2)) wlods_.push_back(std::move(lod));
   }
   if (!att_.loaded) { std::string e2; if (!loadWeaponAtt(att_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str()); }
   if (shop_.v.empty()) { std::string e2; if (!loadGlbModel("ui/workshop.glb", "workshop", shop_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str());
@@ -104,6 +106,11 @@ const WeaponModel* Game::wmodel(const WeaponDef* d) const {
   return nullptr;
 }
 
+const WeaponModel* Game::wmodelLod(const WeaponDef* d, const WeaponModel* fallback) const {
+  if (d) for (const WeaponModel& w : wlods_) if (w.key == d->key && w.gpu >= 0) return &w;
+  return fallback;
+}
+
 const WeaponModel* Game::wmodelFor(const WeaponDef* d, const AttachCfg& c) {
   const WeaponModel* base = wmodel(d);
   if (!base || !att_.loaded) return base;
@@ -136,6 +143,7 @@ void Game::uploadModels() {
   }
   wcache_.clear();  // los modelos de accesorios se vuelven a componer y subir bajo demanda
   for (WeaponModel& w : wmods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
+  for (WeaponModel& w : wlods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
   if (!shop_.v.empty()) shop_.gpu = renderer_.createModel(shop_.v.data(), (int)shop_.v.size(), shop_.idx.data(), (int)shop_.idx.size());
   if (soldierOk_) {
     soldier_.gpu = renderer_.createModel(soldier_.v.data(), (int)soldier_.v.size(), nullptr, 0);
@@ -795,7 +803,7 @@ void Game::render(const InputState& in) {
     if (d2 > 70.0f * 70.0f || dot(dv, fwd) < -3.0f) continue;
     if (s.drop && s.ttl < 5.0f && ((int)(s.ttl * 5.0f) & 1)) continue;  // parpadea antes de desaparecer
     const float bob = std::sin(time_ * 2.0f + (float)i) * 0.06f;
-    const WeaponModel* pw = wmodel(s.def);
+    const WeaponModel* pw = wmodelLod(s.def, wmodel(s.def));
     if (pw) {
       // el arma del suelo gira; el modelo mide ~0.6 m de largo, se centra en su punto medio
       Mat4 base = makeTRS({s.pos.x, s.pos.y + 0.9f + bob, s.pos.z}, 0, time_ * 1.5f + (float)i, 0, 1.4f);
@@ -826,7 +834,7 @@ void Game::render(const InputState& in) {
     vp.ads = wpn_.ads(); vp.swapT = wpn_.swapProgress(); vp.reloadP = wpn_.reloadProgress(); vp.kick = wpn_.kick();
     vp.speed = std::sqrt(player_.vel.x * player_.vel.x + player_.vel.z * player_.vel.z); vp.time = time_; vp.grounded = player_.grounded;
     vp.melee = meleeT_ > 0 ? meleeT_ / 0.55f : 0;
-    vp.wm = wmodelPlayer(vp.def); vp.flash = flashT_ / 0.06f; vp.flashRot = flashRot_; vp.heat = wpn_.cur().heat;
+    vp.wm = wmodelPlayer(vp.def); vp.flash = flashT_ / 0.06f; vp.flashRot = flashRot_; vp.heat = wpn_.cur().heat; vp.empty = wpn_.cur().ammo <= 0;
     renderer_.beginViewmodel(cam, kViewmodelFov, 0.02f, 6.0f);
     muzzle_ = drawViewmodel(renderer_, camToWorldMatrix(cam.eye, cam.yaw, cam.pitch), vp);
     renderer_.flushViewmodel();
@@ -854,6 +862,16 @@ void Game::render(const InputState& in) {
     const bool acog = optic == "acog" && !cd.scope;
     hs.ringPx = cd.scope ? H * 0.42f : (acog ? (0.0285f / 0.15f) * (H * 0.5f) / std::tan(kViewmodelFov * 0.5f) : 0.0f);
     hs.ringKind = cd.scope ? 2 : 1;
+  }
+  if (wpn_.cur().def) {  // tipo de mira montada (retícula propia al apuntar)
+    const WeaponDef& cd = *wpn_.cur().def;
+    const AttachCfg ac = armoryCfg(cd.key);
+    const auto dop = adata_.defOptic.find(cd.key);
+    const std::string optic = !ac.opt[0].empty() ? ac.opt[0] : (dop != adata_.defOptic.end() ? dop->second : std::string());
+    hs.optic = cd.scope || optic == "scope4" ? 4 : optic == "acog" ? 3 : optic == "holo" ? 2 : optic == "red" ? 1 : 0;
+    // la retícula se mueve un poco con el balanceo del arma (mismas frecuencias que el viewmodel al apuntar)
+    hs.sway[0] = (std::sin(time_ * 0.9f) * 0.7f + std::sin(time_ * 2.3f) * 0.3f) * H * 0.0035f;
+    hs.sway[1] = std::sin(time_ * 1.55f) * H * 0.003f;
   }
   hs.hp = pv_.hp; hs.sh = pv_.sh; hs.dead = pv_.dead; hs.respawnIn = std::max(0.0f, pv_.respawnAt - time_);
   hs.hurt = hurtFlash_ / 0.16f;

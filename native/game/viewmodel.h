@@ -23,6 +23,7 @@ struct ViewmodelParams {
   bool grounded = true;
   float melee = 0;  // 1..0 durante el golpe de cuchillo
   float heat = 0;  // 0..1 (arma de haz: brillo)
+  bool empty = false;  // cargador vacío (la pistola deja la corredera atrás)
   const WeaponModel* wm = nullptr;  // modelo .glb del arma (si falta se usa el procedural)
 };
 
@@ -31,6 +32,20 @@ struct ViewmodelParams {
 void drawWeaponGlb(Renderer& r, const WeaponModel& w, const Mat4& base, const Vec3& team, float magY, bool magHide, float slideZ, float emitBoost = 0.0f, const Vec3& tint = {0, 0, 0}, float tintAmt = 0);
 /// Animación del cargador/cerrojo durante la recarga (t 0..1) y el retroceso (kick 0..1).
 void weaponAnim(float reloadT, float kick, float& magY, bool& magHide, float& slideZ);
+
+/// Pose de las piezas animables de un arma (recarga propia de cada arma). Los tiempos de cada etapa coinciden con los
+/// sonidos de Game::reloadSounds (cargador fuera, dentro y montar).
+struct WeaponPose {
+  Vec3 mag{0, 0, 0};       // desplazamiento del cargador (m del modelo)
+  float magTilt = 0;       // giro del cargador alrededor de x (sale inclinado)
+  float magSpin = 0;       // giro alrededor de z (tambor del lanzacohetes)
+  bool magHide = false;
+  float boltZ = 0;         // cerrojo / guardamanos de bombeo / palanca
+  float slideZ = 0;        // corredera de la pistola
+  float finSpread = 1;     // aletas del arco (escala en x de la pieza «bolt»)
+};
+void weaponPose(const std::string& key, float reloadT, float kick, bool empty, WeaponPose& out);
+void drawWeaponGlb(Renderer& r, const WeaponModel& w, const Mat4& base, const Vec3& team, const WeaponPose& pose, float emitBoost = 0.0f, const Vec3& tint = {0, 0, 0}, float tintAmt = 0);
 
 /// Pasada del arma: llamar tras `Renderer::beginViewmodel`. `camToWorld` = transformación cámara -> mundo.
 /// Devuelve la posición del cañón en el mundo (origen de los trazadores).

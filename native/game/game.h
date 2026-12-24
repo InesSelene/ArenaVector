@@ -373,6 +373,7 @@ class Game {
   void applySettings(bool save);
   // --- modelos .glb (armas y soldado) ---
   std::vector<WeaponModel> wmods_;
+  std::vector<WeaponModel> wlods_;  // data/weapons/lod/*.glb (tercera persona)
   WeaponModel shop_;  // taller del Armero (data/ui/workshop.glb)
   SoldierModel soldier_;
   bool soldierOk_ = false;
@@ -381,6 +382,8 @@ class Game {
   int botGpu_[kMaxBots] = {};
   int botLod_ = -1;
   const WeaponModel* wmodel(const WeaponDef* d) const;
+  /// Versión ligera del arma (tercera persona); `fallback` si no hay.
+  const WeaponModel* wmodelLod(const WeaponDef* d, const WeaponModel* fallback) const;
   /// Arma de fábrica con las piezas de los accesorios `c` (caché con desalojo; el puntero vale hasta el siguiente cuadro).
   const WeaponModel* wmodelFor(const WeaponDef* d, const AttachCfg& c);
   const WeaponModel* wmodelPlayer(const WeaponDef* d) { return d ? wmodelFor(d, armoryCfg(d->key)) : nullptr; }
