@@ -835,6 +835,7 @@ void Game::render(const InputState& in) {
     vp.speed = std::sqrt(player_.vel.x * player_.vel.x + player_.vel.z * player_.vel.z); vp.time = time_; vp.grounded = player_.grounded;
     vp.melee = meleeT_ > 0 ? meleeT_ / 0.55f : 0;
     vp.wm = wmodelPlayer(vp.def); vp.flash = flashT_ / 0.06f; vp.flashRot = flashRot_; vp.heat = wpn_.cur().heat; vp.empty = wpn_.cur().ammo <= 0;
+    if (vp.def) { const AttachCfg ac = armoryCfg(vp.def->key); const auto dop = adata_.defOptic.find(vp.def->key); vp.ocular = (!ac.opt[0].empty() ? ac.opt[0] : (dop != adata_.defOptic.end() ? dop->second : std::string())) == "acog"; }
     renderer_.beginViewmodel(cam, kViewmodelFov, 0.02f, 6.0f);
     muzzle_ = drawViewmodel(renderer_, camToWorldMatrix(cam.eye, cam.yaw, cam.pitch), vp);
     renderer_.flushViewmodel();

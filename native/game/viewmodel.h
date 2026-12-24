@@ -24,6 +24,7 @@ struct ViewmodelParams {
   float melee = 0;  // 1..0 durante el golpe de cuchillo
   float heat = 0;  // 0..1 (arma de haz: brillo)
   bool empty = false;  // cargador vacío (la pistola deja la corredera atrás)
+  bool ocular = false;  // mira con ocular (ACOG): al apuntar del todo se oculta el arma y el HUD dibuja el ocular
   const WeaponModel* wm = nullptr;  // modelo .glb del arma (si falta se usa el procedural)
 };
 

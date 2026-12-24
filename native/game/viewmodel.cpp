@@ -311,7 +311,7 @@ static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p)
   Mat4 Z = Mat4::identity(); Z.m[10] = -1;
   const Mat4 BZ = mul(base, Z);
   const Vec3 mzWorld = xform(BZ, wm.muzzle);
-  if (!hidesWhenScoped(def, p.ads)) {
+  if (!hidesWhenScoped(def, p.ads) && !(p.ocular && p.ads > 0.9f)) {
     WeaponPose pose;
     weaponPose(def.key, p.reloadP, p.kick, p.empty, pose);
     drawWeaponGlb(r, wm, base, def.rgb(), pose, def.hasHeat ? p.heat * 0.5f : 0.0f);

@@ -69,7 +69,7 @@
        ]
       },
       "file": "rifle/att_optic_acog.glb",
-      "tris": 4316
+      "tris": 4028
      },
      "scope4": {
       "hide": [
@@ -472,7 +472,7 @@
        ]
       },
       "file": "smg/att_optic_acog.glb",
-      "tris": 2852
+      "tris": 2564
      }
     },
     "muzzle": {
@@ -661,8 +661,8 @@
    "pairs": []
   },
   "carbine": {
-   "factoryTris": 4604,
-   "lodTris": 878,
+   "factoryTris": 4316,
+   "lodTris": 734,
    "defaults": {
     "muzzle": "none",
     "barrel": "std",
@@ -677,7 +677,7 @@
       "hide": [
        [
         3312,
-        1024
+        736
        ]
       ],
       "d": {
@@ -694,7 +694,7 @@
       "hide": [
        [
         3312,
-        1024
+        736
        ]
       ],
       "d": {
@@ -711,7 +711,7 @@
       "hide": [
        [
         3312,
-        1024
+        736
        ]
       ],
       "d": {
@@ -727,13 +727,13 @@
      "acog": {
       "hide": [],
       "d": {},
-      "tris": 4604
+      "tris": 4316
      },
      "scope4": {
       "hide": [
        [
         3312,
-        1024
+        736
        ]
       ],
       "d": {
@@ -751,7 +751,7 @@
      "none": {
       "hide": [],
       "d": {},
-      "tris": 4604
+      "tris": 4316
      },
      "supp": {
       "hide": [],
@@ -764,7 +764,7 @@
       },
       "file": "carbine/att_muzzle_supp.glb",
       "followBarrel": true,
-      "tris": 5292
+      "tris": 5004
      },
      "brake": {
       "hide": [],
@@ -777,7 +777,7 @@
       },
       "file": "carbine/att_muzzle_brake.glb",
       "followBarrel": true,
-      "tris": 4756
+      "tris": 4468
      },
      "comp": {
       "hide": [],
@@ -790,14 +790,14 @@
       },
       "file": "carbine/att_muzzle_comp.glb",
       "followBarrel": true,
-      "tris": 4736
+      "tris": 4448
      }
     },
     "barrel": {
      "std": {
       "hide": [],
       "d": {},
-      "tris": 4604
+      "tris": 4316
      },
      "long": {
       "hide": [
@@ -814,7 +814,7 @@
        ]
       },
       "file": "carbine/att_barrel_long.glb",
-      "tris": 4604
+      "tris": 4316
      },
      "short": {
       "hide": [
@@ -831,19 +831,19 @@
        ]
       },
       "file": "carbine/att_barrel_short.glb",
-      "tris": 4604
+      "tris": 4316
      }
     },
     "mag": {
      "std": {
       "hide": [],
       "d": {},
-      "tris": 4604
+      "tris": 4316
      },
      "ext": {
       "hide": [
        [
-        4336,
+        4048,
         212
        ]
       ],
@@ -855,25 +855,25 @@
        ]
       },
       "file": "carbine/att_mag_ext.glb",
-      "tris": 4616
+      "tris": 4328
      },
      "fast": {
       "hide": [
        [
-        4336,
+        4048,
         212
        ]
       ],
       "d": {},
       "file": "carbine/att_mag_fast.glb",
-      "tris": 4816
+      "tris": 4528
      }
     },
     "grip": {
      "none": {
       "hide": [],
       "d": {},
-      "tris": 4604
+      "tris": 4316
      },
      "vert": {
       "hide": [],
@@ -885,7 +885,7 @@
        ]
       },
       "file": "carbine/att_grip_vert.glb",
-      "tris": 4960
+      "tris": 4672
      },
      "angled": {
       "hide": [],
@@ -897,14 +897,14 @@
        ]
       },
       "file": "carbine/att_grip_angled.glb",
-      "tris": 4676
+      "tris": 4388
      }
     },
     "stock": {
      "std": {
       "hide": [],
       "d": {},
-      "tris": 4604
+      "tris": 4316
      },
      "light": {
       "hide": [
@@ -915,7 +915,7 @@
       ],
       "d": {},
       "file": "carbine/att_stock_light.glb",
-      "tris": 4580
+      "tris": 4292
      },
      "heavy": {
       "hide": [
@@ -926,7 +926,7 @@
       ],
       "d": {},
       "file": "carbine/att_stock_heavy.glb",
-      "tris": 4636
+      "tris": 4348
      }
     }
    },

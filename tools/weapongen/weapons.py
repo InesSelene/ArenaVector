@@ -211,13 +211,12 @@ def optic_acog(b, yr, z):
     L = 0.12
     mount(p, z - 0.025, yr, 0.016, w=0.032, L=0.03)
     mount(p, z + 0.03, yr, 0.016, w=0.032, L=0.03)
-    # el eje optico queda libre (tubos abiertos y cristal de una cara): desde el ojo se ve a traves, el HUD pone la reticula
     box(p, 'wAnod', (0, ay - 0.026, z), (0.04, 0.016, 0.075), bevel=bev(0.005))  # carcasa del prisma (bajo el eje)
     for sx in (-1, 1):
         box(p, 'wAnod', (sx * 0.021, ay - 0.008, z), (0.008, 0.03, 0.07), bevel=bev(0.003))
-    cyl(p, 'wAnod', (0, ay, z), 0.024, 0.07, seg=seg(16), inner=0.022)  # interior negro: tapa lo que hay fuera del tubo
-    cyl(p, 'wAnod', (0, ay, z + L / 2 - 0.018), 0.026, 0.036, seg=seg(16), r2=0.03, inner=0.024)
-    cyl(p, 'wAnod', (0, ay, z - L / 2 + 0.016), ACOG_R + 0.004, 0.032, seg=seg(16), inner=ACOG_R)
+    cyl(p, 'wAnod', (0, ay, z), 0.024, 0.07, seg=seg(16), caps=False)  # al apuntar del todo el motor oculta el arma y el HUD pinta el ocular
+    cyl(p, 'wAnod', (0, ay, z + L / 2 - 0.018), 0.026, 0.036, seg=seg(16), r2=0.03, caps=False)
+    cyl(p, 'wAnod', (0, ay, z - L / 2 + 0.016), ACOG_R + 0.004, 0.032, seg=seg(16), caps=False)
     disc(p, 'wGlass', (0, ay, z + L / 2 - 0.004), 0.028, seg=seg(16), face=1)
     torus(p, 'wAnod', (0, ay, z - L / 2 + 0.002), ACOG_R + 0.002, 0.0025, seg=seg(16), rseg=4)
     if detail():
