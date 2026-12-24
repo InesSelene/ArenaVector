@@ -31,6 +31,12 @@ int main(int argc, char** argv) {
     CHECK(w.teamSlot >= 0, "%s: sin material del equipo", d.key.c_str());
     for (uint32_t i : w.idx) if (i >= w.v.size()) { CHECK(false, "%s: índice fuera de rango", d.key.c_str()); break; }
     tris += w.idx.size() / 3;
+    // versión ligera (tercera persona): mismos puntos de agarre y pocos triángulos
+    WeaponModel lod;
+    CHECK(loadGlbModel("weapons/lod/" + d.key + ".glb", d.key, lod, err), "%s", err.c_str());
+    CHECK(lod.idx.size() / 3 <= 1200 && lod.idx.size() / 3 < w.idx.size() / 3, "%s: LOD con %zu triángulos", d.key.c_str(), lod.idx.size() / 3);
+    CHECK(length(lod.grip - w.grip) < 1e-3f && length(lod.fore - w.fore) < 1e-3f && length(lod.muzzle - w.muzzle) < 1e-3f, "%s: el LOD no coincide con el arma", d.key.c_str());
+    CHECK(lod.hasMag == w.hasMag && lod.teamSlot >= 0, "%s: piezas del LOD", d.key.c_str());
   }
   std::printf("armas: %zu modelos, %zu triángulos\n", wt.list.size(), tris);
 
@@ -65,13 +71,13 @@ int main(int argc, char** argv) {
       WeaponModel m;
       if (!build(ids, m)) continue;
       ++singles;
-      CHECK((int)(m.idx.size() / 3) == w.slot[s].at(opts[s][o]).tris, "%s %s=%s: %zu triángulos, la web tiene %d", d.key.c_str(), "ranura", opts[s][o].c_str(), m.idx.size() / 3, w.slot[s].at(opts[s][o]).tris);
+      CHECK((int)(m.idx.size() / 3) == w.slot[s].at(opts[s][o]).tris, "%s %s=%s: %zu triángulos, el generador da %d", d.key.c_str(), "ranura", opts[s][o].c_str(), m.idx.size() / 3, w.slot[s].at(opts[s][o]).tris);
     }
     for (const auto& p : w.pairs) {
       std::string ids[WeaponAtt::kSlots]; for (int k = 0; k < WeaponAtt::kSlots; ++k) ids[k] = w.defaults[k];
       ids[p.sa] = p.ia; ids[p.sb] = p.ib;
       WeaponModel m;
-      if (build(ids, m)) CHECK((int)(m.idx.size() / 3) == p.o.tris, "%s pareja %s+%s: %zu triángulos, la web tiene %d", d.key.c_str(), p.ia.c_str(), p.ib.c_str(), m.idx.size() / 3, p.o.tris);
+      if (build(ids, m)) CHECK((int)(m.idx.size() / 3) == p.o.tris, "%s pareja %s+%s: %zu triángulos, el generador da %d", d.key.c_str(), p.ia.c_str(), p.ib.c_str(), m.idx.size() / 3, p.o.tris);
     }
     // todas las combinaciones (producto cartesiano de las ranuras)
     size_t n[WeaponAtt::kSlots], tot = 1;

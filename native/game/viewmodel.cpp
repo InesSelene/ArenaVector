@@ -303,9 +303,9 @@ static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p)
   pos.y -= sw * 0.3f; rx -= sw * 0.7f;
   float ry = 0;
   if (p.melee > 0) { const float m = std::sin((1 - p.melee / 1.0f) * 3.14159f); pos.z -= m * 0.2f; ry += m * 0.7f; rz += m * 0.35f; }  // golpe: el arma se lanza y gira
-  if (p.reloadP > 0) {
+  if (p.reloadP > 0) {  // recarga: el arma se acerca y se gira para enseñar el pozo del cargador (o la ventana de carga)
     const float t = p.reloadP, tilt = smooth(t / 0.15f) * (1 - smooth((t - 0.85f) / 0.15f));
-    rx += 0.25f * tilt; rz += 0.45f * tilt; pos.y -= 0.07f * tilt; pos.x -= 0.03f * tilt;
+    rx -= 0.06f * tilt; rz += 0.5f * tilt; ry += 0.3f * tilt; pos.y += 0.02f * tilt; pos.x -= 0.05f * tilt; pos.z += 0.03f * tilt;
   }
   const Mat4 base = mul(c2w, makeTRS(pos, rx, ry, rz, SC));
   Mat4 Z = Mat4::identity(); Z.m[10] = -1;
