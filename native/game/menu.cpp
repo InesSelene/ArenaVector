@@ -115,7 +115,7 @@ void Game::debugScores() {
 void Game::layoutUi() {
   if (screen_ == Screen::Customize || screen_ == Screen::Armory) { layoutCustom(); return; }
   if (screen_ == Screen::Multi) { layoutMulti(); return; }
-  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = H / 720.0f;
+  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = uiDesignH(W, H) / 720.0f;
   uiN_ = 0;
   // lista de filas a la izquierda como el menú web: x 115, ancho 665, filas de 79 px
   const float rx = 115 * k, rw = 665 * k, ry = 137 * k, rp = 79 * k, rh = 78 * k;
@@ -280,7 +280,7 @@ void paintBtn(const Game::UiBtn& b, float k, float s, float an, float flash) {
 
 void Game::drawUi() {
   Renderer& r = renderer_;
-  const float W = (float)r.width(), H = (float)r.height(), k = H / 720.0f, s = H / 400.0f, cx = W * 0.5f;
+  const float W = (float)r.width(), H = (float)r.height(), k = uiDesignH(W, H) / 720.0f, s = uiDesignH(W, H) / 400.0f, cx = W * 0.5f;
   layoutUi();
   ui::begin(r);
   const bool results = screen_ == Screen::Results, showcase = screen_ == Screen::Customize || screen_ == Screen::Armory;

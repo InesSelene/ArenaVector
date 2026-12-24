@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <tuple>
 
 #include <nlohmann/json.hpp>
 
@@ -268,6 +269,58 @@ void SoldierModel::gather(const char* const* names, int n, int lod, std::vector<
   }
 }
 
+/// Placas redondeadas sin geometría extra: cada pieza suelta (las cajas del modelo traen normales planas por cara) se agrupa
+/// soldando posiciones y sus normales se inclinan hacia las esquinas de su caja envolvente. Al interpolar, las caras se
+/// sombrean como si tuvieran los bordes biselados. Coste cero en la GPU (mismo número de vértices). No toca el visor, el brillo ni el emblema.
+void roundSoldierNormals(SoldierModel& m) {
+  const size_t nv = m.v.size();
+  std::vector<uint32_t> par(nv);
+  for (size_t i = 0; i < nv; ++i) par[i] = (uint32_t)i;
+  auto root = [&](uint32_t x) { while (par[x] != x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+  auto join = [&](uint32_t a, uint32_t b) { a = root(a); b = root(b); if (a != b) par[a] = b; };
+  for (size_t k = 0; k + 2 < m.idx.size(); k += 3) { join(m.idx[k], m.idx[k + 1]); join(m.idx[k], m.idx[k + 2]); }
+  {  // mismas posiciones (caras distintas de la misma caja) y mismo hueso y ranura -> misma pieza
+    std::map<std::tuple<int, int, int, int>, uint32_t> weld;
+    for (size_t i = 0; i < nv; ++i) {
+      const ModelVert& v = m.v[i];
+      const auto key = std::make_tuple((int)std::lround(v.x * 2000.0f), (int)std::lround(v.y * 2000.0f), (int)std::lround(v.z * 2000.0f), (int)v.joint * 16 + v.slot);
+      auto it = weld.find(key);
+      if (it == weld.end()) weld.emplace(key, (uint32_t)i); else join(it->second, (uint32_t)i);
+    }
+  }
+  struct Box { float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}; int n = 0; };
+  std::map<uint32_t, Box> boxes;
+  for (size_t i = 0; i < nv; ++i) {
+    Box& b = boxes[root((uint32_t)i)];
+    const float p[3] = {m.v[i].x, m.v[i].y, m.v[i].z};
+    for (int a = 0; a < 3; ++a) { b.lo[a] = std::fmin(b.lo[a], p[a]); b.hi[a] = std::fmax(b.hi[a], p[a]); }
+    ++b.n;
+  }
+  for (size_t i = 0; i < nv; ++i) {
+    ModelVert& v = m.v[i];
+    if (v.slot > 3) continue;  // 4/5 visor y brillo, 6 emblema: planos
+    const Box& b = boxes[root((uint32_t)i)];
+    if (b.n < 8) continue;
+    const float p[3] = {v.x, v.y, v.z};
+    float n[3] = {v.nx / 127.0f, v.ny / 127.0f, v.nz / 127.0f}, q[3];
+    float minH = 1e9f;
+    for (int a = 0; a < 3; ++a) minH = std::fmin(minH, (b.hi[a] - b.lo[a]) * 0.5f);
+    for (int a = 0; a < 3; ++a) {
+      const float c = (b.lo[a] + b.hi[a]) * 0.5f, h = std::fmax((b.hi[a] - b.lo[a]) * 0.5f, 1e-3f);
+      q[a] = (p[a] - c) / h;
+      // el radio del bisel es parecido en todos los ejes: en el eje largo solo se dobla cerca del borde
+      const float edge = std::fmin(1.0f, minH * 1.6f / h);
+      const float aq = std::fabs(q[a]), k = aq > 1.0f - edge ? (aq - (1.0f - edge)) / std::fmax(edge, 1e-3f) : 0.0f;
+      q[a] = (q[a] < 0 ? -1.0f : 1.0f) * k;
+    }
+    const float bend = 0.55f;
+    for (int a = 0; a < 3; ++a) n[a] += q[a] * bend;
+    const float L = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (L < 1e-4f) continue;
+    v.nx = (int8_t)std::lround(n[0] / L * 127.0f); v.ny = (int8_t)std::lround(n[1] / L * 127.0f); v.nz = (int8_t)std::lround(n[2] / L * 127.0f);
+  }
+}
+
 bool loadSoldierModel(SoldierModel& out, std::string& err) {
   std::vector<uint8_t> b;
   if (!assetRead("soldier.glb", b)) { err = "no se encuentra soldier.glb"; return false; }
@@ -353,6 +406,7 @@ bool loadSoldierModel(SoldierModel& out, std::string& err) {
     }
   } catch (const std::exception& e) { err = std::string("soldier.glb: ") + e.what(); return false; }
   if (out.v.empty() || out.jointCount < 16) { err = "soldier.glb sin geometría o sin esqueleto"; return false; }
+  roundSoldierNormals(out);
   return true;
 }
 
