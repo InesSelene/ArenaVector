@@ -2,6 +2,7 @@
 // Escala de render por preset de calidad (FBO reducido + blit). Sin asignaciones por fotograma.
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "data.h"
@@ -142,7 +143,17 @@ class Renderer {
   Quality quality_ = Quality::Alta;
   int w_ = 0, h_ = 0, rw_ = 0, rh_ = 0;
   unsigned progScene_ = 0, progHud_ = 0, progBlit_ = 0, progObj_ = 0, progFx_ = 0;
-  struct GpuModel { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool owner = false, used = false; };
+  struct GpuModel {
+    unsigned vao = 0, vbo = 0, ibo = 0; int count = 0, nv = 0; bool owner = false, used = false, idx16 = false;
+    // GLES2 sin índices de 32 bits y más de 65 536 vértices (soldado con todas las piezas): copia en CPU compartida y un VBO propio
+    // con solo los vértices que usa este atuendo (renumerados a 16 bits)
+    std::shared_ptr<std::vector<ModelVert>> cpu;
+    unsigned privVbo = 0;
+  };
+  void uploadModelIndices(GpuModel& m, const uint32_t* idx, int ni);
+  std::vector<uint16_t> idx16_;
+  std::vector<int32_t> remap_;
+  std::vector<ModelVert> remapVerts_;  // conversión de índices para GLES2 sin índices de 32 bits
   std::vector<GpuModel> models_;
   unsigned progMod_ = 0, progBloom_ = 0, progModShadow_ = 0;
   float modelSpec_ = 0.3f;
@@ -179,7 +190,7 @@ class Renderer {
   unsigned embTex_ = 0;
   int embCols_ = 1, embRows_ = 1, umEmbRect_ = -1, umEmbTex_ = -1;
   float embRect_[4] = {0, 0, 0, 0};
-  unsigned hudVao_ = 0, hudVbo_ = 0, blitVao_ = 0, hudTex_ = 0, fontTex_ = 0;
+  unsigned hudVao_ = 0, hudVbo_ = 0, blitVao_ = 0, blitVbo_ = 0, hudTex_ = 0, fontTex_ = 0;
   std::vector<Batch> batches_;
   Mat4 vp_{};
   Vec3 eye_;

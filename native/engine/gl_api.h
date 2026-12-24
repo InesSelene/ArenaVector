@@ -1,4 +1,5 @@
-// Acceso a OpenGL: GLES 3.0 en Android (enlazado directo) y GL 3.3 core en PC (funciones cargadas con un cargador propio).
+// Acceso a OpenGL: GLES 3.0 / 2.0 en Android (enlazado directo; las funciones de ES3 solo se llaman con un contexto ES3, ver gpu.h)
+// y en PC GL 3.3 core o ES 3/2 de Mesa (--gles) con funciones cargadas con un cargador propio.
 #pragma once
 
 #ifdef ARENA_ANDROID
@@ -25,7 +26,9 @@ namespace av { inline bool glLoadFunctions(void* (*)(const char*)) { return true
   X(PFNGLGENRENDERBUFFERSPROC, glGenRenderbuffers) X(PFNGLBINDRENDERBUFFERPROC, glBindRenderbuffer)                           \
   X(PFNGLRENDERBUFFERSTORAGEPROC, glRenderbufferStorage) X(PFNGLFRAMEBUFFERRENDERBUFFERPROC, glFramebufferRenderbuffer)       \
   X(PFNGLDELETERENDERBUFFERSPROC, glDeleteRenderbuffers) X(PFNGLGENERATEMIPMAPPROC, glGenerateMipmap) X(PFNGLDRAWBUFFERSPROC, glDrawBuffers) \
-  X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample) X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer)
+  X(PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC, glRenderbufferStorageMultisample) X(PFNGLBLITFRAMEBUFFERPROC, glBlitFramebuffer) \
+  X(PFNGLGETSTRINGIPROC, glGetStringi) X(PFNGLGETSHADERPRECISIONFORMATPROC, glGetShaderPrecisionFormat) \
+  X(PFNGLDISABLEVERTEXATTRIBARRAYPROC, glDisableVertexAttribArray) X(PFNGLBINDATTRIBLOCATIONPROC, glBindAttribLocation)
 
 // Punteros de función globales (mismo nombre que la API, sin prefijo).
 #define X(T, N) extern T N;

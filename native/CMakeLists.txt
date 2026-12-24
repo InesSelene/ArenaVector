@@ -48,11 +48,16 @@ add_library(arena_core STATIC
   engine/data.cpp
   engine/weapon.cpp
   engine/audio.cpp
+  engine/diag.cpp
   engine/collision.cpp
   engine/controller.cpp)
 target_include_directories(arena_core PUBLIC engine ${cgltf_SOURCE_DIR})
 target_include_directories(arena_core SYSTEM PRIVATE third_party/minimp3)  # minimp3 (CC0): decodificador de MP3 de una cabecera
 target_link_libraries(arena_core PUBLIC nlohmann_json::nlohmann_json)
+if(ANDROID)
+  target_compile_definitions(arena_core PUBLIC ARENA_ANDROID=1)
+  target_link_libraries(arena_core PUBLIC log)
+endif()
 
 # --- Red Wi-Fi (sockets POSIX, protocolo de plugins/lan): sin OpenGL ni SDL ---
 add_library(arena_net STATIC net/lan.cpp net/inet.cpp)
@@ -60,7 +65,7 @@ target_include_directories(arena_net PUBLIC net)
 target_link_libraries(arena_net PUBLIC nlohmann_json::nlohmann_json)
 
 # --- Render (GLES 3.0 / GL 3.3 core) ---
-add_library(arena_render STATIC engine/renderer.cpp engine/ui.cpp)
+add_library(arena_render STATIC engine/renderer.cpp engine/ui.cpp engine/gpu.cpp)
 target_link_libraries(arena_render PUBLIC arena_core)
 target_include_directories(arena_render SYSTEM PRIVATE ${stb_SOURCE_DIR}) # stb_image (texturas PNG y cielo)
 if(NOT ANDROID)

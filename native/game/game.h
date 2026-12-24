@@ -62,6 +62,8 @@ class Game {
   void resize(int w, int h);
   void setQuality(Quality q) { renderer_.setQuality(q); }
   Quality quality() const { return renderer_.quality(); }
+  /// Calidad recomendada por la plataforma tras detectar la GPU: se aplica si la calidad está en automático (o si la GPU no admite más).
+  void setRecommendedQuality(int q);
 
   /// Avanza `dt` segundos de reloj (acumula y ejecuta pasos fijos de 1/60 s). Consume el movimiento de la vista y los flancos de `in`.
   void update(float dt, InputState& in);
@@ -371,6 +373,7 @@ class Game {
   void uiAction(int id);
   void drawUi();
   void applySettings(bool save);
+  int recQuality_ = -1;  // calidad recomendada para esta GPU (-1 = sin detectar)
   // --- modelos .glb (armas y soldado) ---
   std::vector<WeaponModel> wmods_;
   WeaponModel shop_;  // taller del Armero (data/ui/workshop.glb)
