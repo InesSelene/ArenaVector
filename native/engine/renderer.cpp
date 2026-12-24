@@ -244,6 +244,49 @@ void main() {
 }
 )";
 
+// Modelos (soldados y armas): luz por píxel con la normal interpolada (las placas redondeadas del soldado se ven suaves),
+// especular por acabado en la armadura (uLook.x/y: Mate/Satinado/Metálico como FIN de soldier.js), y en soldados (uLook.z = 1)
+// un borde de luz del cielo (Fresnel) y oclusión suave hacia los pies para que no parezcan de plástico plano.
+static const char* kModFS = SHADER_HEAD SHADOW_FN R"(
+in vec3 vHemi;
+in float vNdl;
+in vec3 vPos;
+in vec3 vCol;
+in vec3 vSh;
+in float vEm;
+in vec3 vN;
+in vec3 vEU;
+in float vArm;
+in float vAO;
+uniform sampler2D uEmb;
+uniform vec3 uEye, uFogCol, uSunCol, uSunDir, uHemiS, uHemiG;
+uniform float uFogDen, uSpec;
+uniform vec4 uLook;
+out vec4 oCol;
+void main() {
+  vec3 ev = uEye - vPos;
+  float d = length(ev);
+  vec3 V = ev / max(d, 1e-4);
+  float f = exp(-d * d * uFogDen * uFogDen);
+  vec3 n = normalize(vN);
+  if (dot(n, V) < -0.2) n = -n;  // caras vistas por detrás (piezas finas): que no salgan negras
+  float ndl = max(dot(n, -uSunDir), 0.0);
+  vec3 hemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5) * vAO;
+  float sh = (ndl > 0.0 && vEm < 0.5) ? min(shadowAt(vSh), dynShadowAt(vSh)) : 1.0;
+  vec3 lit = mix(hemi + uSunCol * (ndl * sh), vec3(1.0), vEm);
+  vec3 c = vCol * lit;
+  float sp = mix(uSpec, uLook.x, vArm), pw = mix(48.0, uLook.y, vArm);
+  if (sp > 0.0 && ndl > 0.0 && vEm < 0.5) c += uSunCol * (sp * mix(1.0, 0.7, vArm) * sh * pow(max(dot(n, normalize(V - uSunDir)), 0.0), pw));
+  if (uLook.z > 0.5 && vEm < 0.5) {
+    float fr = 1.0 - max(dot(n, V), 0.0);
+    c += uHemiS * (fr * fr * fr * (0.14 + 0.14 * vArm * uLook.x)) * vAO;          // borde de luz del cielo
+    c += uHemiS * (vArm * uLook.x * 0.07 * max(n.y, 0.0));                          // reflejo del cielo en la armadura brillante
+  }
+  if (vEU.z > 0.5) c = mix(vec3(0.02, 0.035, 0.047), vCol, texture(uEmb, vEU.xy).a);
+  oCol = vec4(mix(uFogCol, c, f), 1.0);
+}
+)";
+
 static const char* kModVS = SHADER_HEAD R"(
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec4 aNrm;
@@ -254,6 +297,9 @@ uniform vec4 uPal[8];
 uniform vec3 uHemiS, uHemiG, uSunDir;
 uniform vec4 uTint;
 uniform vec4 uEmbRect;  // u0, v0, du, dv de la celda del emblema en el atlas (du = 0: sin emblema)
+uniform vec4 uLook;
+out float vArm;
+out float vAO;
 out vec3 vHemi;
 out float vNdl;
 out vec3 vPos;
@@ -274,6 +320,8 @@ void main() {
   vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
   vNdl = max(dot(n, -uSunDir), 0.0);
   vEm = pal.a;
+  vArm = uLook.z > 0.5 ? step(aJS.y, 1.5) : 0.0;  // ranuras 0/1: armadura (color primario y secundario)
+  vAO = uLook.z > 0.5 ? mix(0.6, 1.0, smoothstep(0.05, 1.0, aPos.y)) : 1.0;
   vCol = mix(pal.rgb, uTint.rgb, uTint.a);
   vPos = wp;
   vSh = (uShVP * vec4(wp + n * 0.05, 1.0)).xyz * 0.5 + 0.5;
@@ -410,7 +458,7 @@ bool Renderer::init() {
   progFx_ = program(kFxVS, kFxFS);
   progSky_ = program(kSkyVS, kSkyFS);
   progShadow_ = program(kShadowVS, kShadowFS);
-  progMod_ = program(kModVS, kObjFS);
+  progMod_ = program(kModVS, kModFS);
   if (!progMod_) return false;
   if (!progBloom_ || !progModShadow_ || !progScene_ || !progHud_ || !progBlit_ || !progObj_ || !progFx_ || !progSky_ || !progShadow_) return false;
   auto U = [](unsigned p, const char* n) { return glGetUniformLocation(p, n); };
@@ -431,6 +479,7 @@ bool Renderer::init() {
 
   uBloomTex_ = U(progBloom_, "uTex"); uBloomDir_ = U(progBloom_, "uDir"); uBloomMode_ = U(progBloom_, "uMode");
   lpLoc_[0] = U(progScene_, "uLP"); lcLoc_[0] = U(progScene_, "uLC"); lpLoc_[1] = U(progObj_, "uLP"); lcLoc_[1] = U(progObj_, "uLC"); lpLoc_[2] = U(progMod_, "uLP"); lcLoc_[2] = U(progMod_, "uLC");
+  umLook_ = U(progMod_, "uLook");
   umSpec_ = U(progMod_, "uSpec"); uSpec_ = U(progScene_, "uSpec"); uoSpec_ = U(progObj_, "uSpec");
   uoDyTex_ = U(progObj_, "uDyTex"); uoDynOn_ = U(progObj_, "uDynOn"); uDyTex_ = U(progScene_, "uDyTex"); uDynOn_ = U(progScene_, "uDynOn");
   umEmbRect_ = U(progMod_, "uEmbRect"); umEmbTex_ = U(progMod_, "uEmb");
@@ -1358,6 +1407,7 @@ void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* 
   glActiveTexture(GL_TEXTURE0);
   glUniform1f(umDynOn_, curShadows_ && dynFbo_ ? 1.0f : 0.0f);  // los soldados reciben la sombra del mapa y la de los demás (y la propia)
   glUniform1f(umSpec_, modelSpec_);
+  glUniform4f(umLook_, modelLook_[0], modelLook_[1], modelLook_[2], 0.0f);
   glActiveTexture(GL_TEXTURE2);
   glBindTexture(GL_TEXTURE_2D, dynFbo_ ? dynTex_ : (shadowSize_ ? shadowTex_ : whiteTex_));
   glActiveTexture(GL_TEXTURE0);

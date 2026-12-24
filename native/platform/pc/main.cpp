@@ -52,7 +52,8 @@ int main(int argc, char** argv) {
   int multiPage = -1, hostBots = -1, netWait = 0;
   bool autoBegin = false;
   std::string joinArg, ipArg;
-  bool lineup = false;
+  bool lineup = false, poses = false;
+  float drag[4] = {0, 0, 0, 0}; bool dragArg = false;
   float yawArg = 0, pitchArg = 0;
   bool haveYaw = false, havePitch = false;
   Quality q = Quality::Alta;
@@ -98,7 +99,9 @@ int main(int argc, char** argv) {
     else if (a == "--autobegin") autoBegin = true;                      // el anfitrión empieza al entrar el primer cliente
     else if (a == "--net-wait") netWait = std::atoi(next());            // ms de espera por fotograma (las capturas van más rápido que la red)
     else if (a == "--grenade") grenadeFrame = std::atoi(next());       // pulsa GRANADA en ese fotograma
-    else if (a == "--lineup") lineup = true;                           // en el último fotograma, los bots posan en fila delante de la cámara
+    else if (a == "--lineup") lineup = true;
+    else if (a == "--poses") poses = true;
+    else if (a == "--drag" && i + 1 < argc) { dragArg = std::sscanf(argv[++i], "%f,%f,%f,%f", &drag[0], &drag[1], &drag[2], &drag[3]) == 4; }  // arrastre en menús: pulsa en x0,y0, mueve a x1,y1 y suelta (fotogramas -60..-30)                              // fila de soldados quietos con poses: reposo, agachado, recarga, golpe, caída atrás, de rodillas                           // en el último fotograma, los bots posan en fila delante de la cámara
     else if (a == "--play") playArg = true;                              // sin menú: directo a la partida
     else if (a == "--size") std::sscanf(next(), "%dx%d", &W, &H);
     else if (a == "--quality") { std::string v = next(); q = v == "baja" ? Quality::Baja : (v == "media" ? Quality::Media : Quality::Alta); }
@@ -223,11 +226,16 @@ int main(int argc, char** argv) {
         const bool down = e.type == SDL_MOUSEBUTTONDOWN;
         if (e.button.button == SDL_BUTTON_LEFT) {
           in.fire = down; if (down) in.firePress = true;
-          if (down) { int ww = W, wh = H; SDL_GetWindowSize(win, &ww, &wh); in.uiX = (float)e.button.x * (float)dw / (float)(ww > 0 ? ww : 1); in.uiY = (float)e.button.y * (float)dh / (float)(wh > 0 ? wh : 1); in.uiTap = true; }
+          { int ww = W, wh = H; SDL_GetWindowSize(win, &ww, &wh); in.uiX = (float)e.button.x * (float)dw / (float)(ww > 0 ? ww : 1); in.uiY = (float)e.button.y * (float)dh / (float)(wh > 0 ? wh : 1); }
+          if (down) in.uiTap = true; else if (in.uiHeld) in.uiRelease = true;
+          in.uiHeld = down;
         }
         if (e.button.button == SDL_BUTTON_RIGHT) in.ads = down;
       } else if (e.type == SDL_MOUSEWHEEL) { if (e.wheel.y != 0) in.switchPress = true; }
-      else if (e.type == SDL_MOUSEMOTION && !shot) { in.lookDX += (float)e.motion.xrel; in.lookDY += (float)e.motion.yrel; }
+      else if (e.type == SDL_MOUSEMOTION && !shot) {
+        in.lookDX += (float)e.motion.xrel; in.lookDY += (float)e.motion.yrel;
+        if (in.uiHeld) { int ww = W, wh = H; SDL_GetWindowSize(win, &ww, &wh); in.uiX = (float)e.motion.x * (float)dw / (float)(ww > 0 ? ww : 1); in.uiY = (float)e.motion.y * (float)dh / (float)(wh > 0 ? wh : 1); }
+      }
       else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
         SDL_GL_GetDrawableSize(win, &dw, &dh);
         game.resize(dw, dh);
@@ -248,6 +256,31 @@ int main(int argc, char** argv) {
       in.ads = adsArg;
       if (frame == reloadFrame) in.reloadPress = true;
       if (frame == grenadeFrame) in.grenadePress = true;
+      if (dragArg) {
+        const int f0 = frames - 60, f1 = frames - 30;
+        if (frame == f0) { in.uiX = drag[0]; in.uiY = drag[1]; in.uiTap = true; in.uiHeld = true; }
+        else if (frame > f0 && frame < f1) { const float t = (float)(frame - f0) / (float)(f1 - f0); in.uiX = drag[0] + (drag[2] - drag[0]) * t; in.uiY = drag[1] + (drag[3] - drag[1]) * t; }
+        else if (frame == f1) { in.uiX = drag[2]; in.uiY = drag[3]; in.uiHeld = false; in.uiRelease = true; }
+      }
+      if (poses && frame >= frames - 90) {  // los bots pasan a "remotos" (sin IA) y posan delante de la cámara
+        auto& bs = game.botsMut();
+        const Vec3 P = game.player().pos;
+        const float yw = game.player().yaw, sy = std::sin(yw), cy = std::cos(yw);
+        const int k = frame - (frames - 90);
+        for (size_t i = 0; i < bs.size(); ++i) {
+          auto& b = bs[i];
+          const float o = ((float)i - (float)(bs.size() - 1) * 0.5f) * 1.05f, d = 5.0f;
+          const Vec3 q{P.x - sy * d + cy * o, P.y, P.z - cy * d - sy * o};
+          b.remote = true; b.ps.pos = q; b.tp = q; b.ps.vel = {0, 0, 0};
+          b.ps.yaw = b.tyaw = yw + 3.14159f + (i % 2 ? 0.35f : -0.35f); b.ps.pitch = b.tpitch = 0;
+          b.vit.respawnAt = 1e9f;
+          const int pz = (int)(i % 6);
+          b.crouch = pz == 1;
+          b.nrD = 2.0f; b.nrT = pz == 2 ? 2.0f - std::min(1.4f, k / 60.0f) : 0.0f;
+          if (pz == 3 && k % 30 == 0) { b.flash = 0.12f; b.hitSide = (k / 30) % 2 ? 1.0f : -1.0f; }
+          if ((pz == 4 || pz == 5) && k == 0) { b.vit.dead = true; b.fallDir = pz == 4 ? -1 : 0; b.fallRoll = 0.15f; }
+        }
+      }
       if (lineup && frame == frames - 2) {
         auto& bs = game.botsMut();
         const Vec3 P = game.player().pos;
