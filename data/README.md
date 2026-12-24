@@ -1,6 +1,6 @@
 # data/ — datos compartidos web → nativo
 
-**Esta carpeta está generada. No se edita a mano.** La fuente de verdad es el código web (`client/src/game/`).
+**Esta carpeta está generada. No se edita a mano**, salvo `data/native/` (kit de mapas del motor nativo, ver `native/README.md` N10; se regenera con `tools/mapkit/*.py`). La fuente de verdad es el código web (`client/src/game/`).
 
 ## Contenido
 
