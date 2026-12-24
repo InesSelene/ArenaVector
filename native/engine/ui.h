@@ -6,6 +6,8 @@
 
 #include "renderer.h"
 
+#include "ui_scale.h"
+
 namespace av::ui {
 
 struct Color { float r = 1, g = 1, b = 1, a = 1; };

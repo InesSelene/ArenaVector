@@ -221,6 +221,8 @@ class Game {
   void respawnActor(int id);
   int pickSpawnFor(int id);
   void killActor(int victim, int attacker, bool head, const char* weapon);
+  void botFall(Bot& b, int attacker);              // dirección de caída del soldado al morir (lejos del tirador, sin atravesar paredes)
+  void botHitSide(Bot& b, const Vec3& from);         // lado del golpe para la reacción del torso
   bool los(const Vec3& a, const Vec3& b) const;
   void botShoot(Bot& b, int id);
   void botGrant(Bot& b, int pick);
@@ -235,6 +237,7 @@ class Game {
   void botSafe(const Bot& b, float& wx, float& wz, float dist) const;
   void botAlert(Bot& b, const Vec3& from);
   void drawBot(const Bot& b, int bi);
+  static void setSoldierLook(Renderer& r, const Loadout& lo);
   void addFeed(const char* text);
   bool applyPads(PlayerState& s);
   float rnd() { return brng_.uni(); }
@@ -407,6 +410,10 @@ class Game {
   int custCat_ = 0, armWeapon_ = 0, armSlot_ = 0;
   int armView_ = 2, armTarget_ = 0;       // Armero: vista (0 inicio con tarjetas, 1 elegir arma, 2 mesa de trabajo) y ranura que se edita (0 principal, 1 secundaria)
   float tabScroll_ = 0;                   // Personalizar: desplazamiento de la fila de pestañas
+  // arrastre de la fila de pestañas con el dedo: franja de las pestañas (la escribe layoutUi), inicio, inercia y si ya se movió
+  float tabX0_ = 0, tabY0_ = 0, tabS0_ = 0, tabMax_ = 0, tabVel_ = 0, tabLastX_ = 0;
+  float tabStrip_[4] = {0, 0, 0, 0};      // x0, y0, x1, y1
+  bool tabDrag_ = false, tabMoved_ = false, tabManual_ = false;
   std::string loadoutKey(int slot) const;  // arma elegida para la ranura 0 (principal) / 1 (secundaria)
   void refreshPlayerWeapons();
   const WeaponDef* pdef(const WeaponDef* base) const { return base ? pw_.find(base->key) : nullptr; }

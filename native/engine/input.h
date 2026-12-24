@@ -36,6 +36,7 @@ struct InputState {
   // Menús: toque/clic en píxeles de pantalla (uiTap = flanco, lo consume el juego) y botón atrás/Esc.
   float uiX = 0, uiY = 0;
   bool uiTap = false, backPress = false;
+  bool uiHeld = false, uiRelease = false;  // dedo/botón aún pulsado (uiX/uiY siguen al puntero) y flanco al soltar: arrastres en menús
   Insets insets;        // márgenes seguros (los rellena la plataforma; el HUD los respeta)
   TouchHud touch;
 };

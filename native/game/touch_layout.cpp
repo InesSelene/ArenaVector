@@ -1,4 +1,5 @@
 #include "touch_layout.h"
+#include "ui_scale.h"
 
 #include <algorithm>
 
@@ -23,7 +24,7 @@ const char* touchIconName(int b) {
 
 void layoutTouchHud(TouchHud& t, float W, float H, const Insets& ins) {
   // 1 px CSS = u píxeles: un móvil apaisado tiene ~400 px CSS de alto (escala 1 en la web); en pantallas más altas la web agranda (--vs) y aquí también.
-  const float u = H / 400.0f;
+  const float u = uiDesignH(W, H) / 400.0f;
   t.enabled = true;
   t.unit = u;
   const float sl = std::max(12.0f * u, ins.l), sr = std::max(12.0f * u, ins.r), st = std::max(8.0f * u, ins.t), sb = std::max(8.0f * u, ins.b);
