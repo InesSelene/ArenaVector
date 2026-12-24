@@ -349,6 +349,18 @@ void Game::botSafe(const Bot& b, float& wx, float& wz, float dist) const {
     ok = world_.raycast(o, {0, -1, 0}, 2.4f) >= 0;
   }
   if (ok) return;
+  // bloqueado (borde, lava): probar a deslizarse en diagonal antes de pararse en seco; así no se quedan clavados
+  // delante de un puente o de la esquina de un canal con el camino detrás
+  static const float kTry[4] = {0.6f, -0.6f, 1.2f, -1.2f};
+  for (float a : kTry) {
+    const float cs = std::cos(a), sn = std::sin(a), vx = ux * cs - uz * sn, vz = ux * sn + uz * cs;
+    bool safe = true;
+    for (int k = -1; k <= 1 && safe; ++k) {
+      const Vec3 o{b.ps.pos.x + vx * dist - vz * 0.4f * (float)k, b.ps.pos.y + 0.7f, b.ps.pos.z + vz * dist + vx * 0.4f * (float)k};
+      safe = world_.raycast(o, {0, -1, 0}, 2.4f) >= 0;
+    }
+    if (safe) { wx = vx * l * std::fabs(cs); wz = vz * l * std::fabs(cs); return; }
+  }
   wx = wz = 0;
 }
 
@@ -585,6 +597,8 @@ void Game::botThink(Bot& b, int id, float dt) {
     else b.pulseT = (0.15f + rnd() * 0.15f) * calm + std::max(0.0f, 0.12f - W->rate);
   }
 
+  // salida de un atasco largo (vigilante de abajo): andar hacia el nodo libre elegido
+  if (b.escT > 0) { b.escT -= dt; wx = b.escX; wz = b.escZ; spd = 1; }
   // --- mover (sin caerse de puentes en combate)
   const bool tryMove = (wx || wz) && spd > 0.3f;  // intención de moverse ANTES de los filtros de borde (para detectar atascos)
   const bool hazard = map_.killY > -1e8f;         // mapa con abismo (lava): nunca avanzar ni saltar hacia el vacío
@@ -619,6 +633,40 @@ void Game::botThink(Bot& b, int id, float dt) {
     } else b.stuck = std::max(0, b.stuck - 1);
     b.ref = b.ps.pos; b.refT = 0;
   }
+  // vigilante: 4 s sin avanzar 1 m (encima de un objeto sin nodos, encajonado en una esquina, cobertura eterna...)
+  b.wdT += dt;
+  if (b.wdT > 4.0f) {
+    const float moved = std::hypot(b.ps.pos.x - b.wdPos.x, b.ps.pos.z - b.wdPos.z);
+    if (moved < 1.0f && navReady) botUnstick(b, hasTgt);
+    b.wdPos = b.ps.pos; b.wdT = 0;
+  }
+}
+
+void Game::botUnstick(Bot& b, bool hasTgt) {
+  const Vec3& p = b.ps.pos;
+  b.plen = 0; b.goalT = 0; b.gk = 0; b.stuck = 0; b.think = 0; b.hasWant = false; b.rpT = 0;
+  if (b.st == Bot::Cover || (b.st == Bot::Combat && !hasTgt)) b.st = Bot::Patrol;
+  if (b.st == Bot::Chase) b.chaseT = 0;
+  // el nodo más cercano a 2..14 m con el paso libre (rayo a la cintura) y suelo seguro: ir hacia él 1,2 s
+  int best = -1;
+  float bd = 1e9f;
+  for (int i = 0; i < nav_.nodeCount(); ++i) {
+    if (nav_.off(i)) continue;
+    const Vec3& n = nav_.node(i);
+    const float d = std::hypot(n.x - p.x, n.z - p.z);
+    if (d < 2.0f || d > 14.0f || n.y - p.y > 1.2f) continue;
+    const float score = d + std::fabs(n.y - p.y) * 2.0f + rnd() * 3.0f;
+    if (score >= bd) continue;
+    const Vec3 o{p.x, p.y + 0.9f, p.z}, t{n.x, n.y + 0.9f, n.z};
+    if (!los(o, t)) continue;
+    bd = score; best = i;
+  }
+  float dx, dz;
+  if (best >= 0) { const Vec3& n = nav_.node(best); dx = n.x - p.x; dz = n.z - p.z; }
+  else { const float a = rnd() * 6.2832f; dx = std::cos(a); dz = std::sin(a); }  // sin nodo a la vista: dirección al azar
+  const float l = std::hypot(dx, dz);
+  b.escX = dx / l; b.escZ = dz / l; b.escT = 1.2f;
+  if (b.ps.grounded && map_.killY < -1e8f) { b.ps.vel.y = params_.jumpSpeed; b.ps.grounded = false; }
 }
 
 /* ---------- dibujo ---------- */
