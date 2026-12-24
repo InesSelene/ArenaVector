@@ -220,8 +220,31 @@ void vitals(const Metrics& m, const HudState& h) {
   }
 }
 
+Color teamCol(int t, float a = 1) { return t == 0 ? hex(0x2f7bff, a) : hex(0xf0403a, a); }
+
+/// Marcador 6 contra 6: tiempo y bajas de cada equipo (el propio primero y con borde blanco).
+void topPanelTeams(const Metrics& m, const HudState& h) {
+  const float s = m.s, y = m.st, hgt = 28 * s, tw = 42 * s, cw = 40 * s, pad = 5 * s, total = tw + 2 * cw + 3 * pad;
+  const float x = m.W - m.sr - 108 * s - total, cy = y + hgt * 0.5f;
+  glassPanel(box(x, y, total, hgt, 4.4f * s), s, 0, 3 * s);
+  char b[16];
+  std::snprintf(b, sizeof b, "%d:%02d", std::max(0, h.timeSec) / 60, std::max(0, h.timeSec) % 60);
+  textIn(BoldI, 14 * s, x + pad, tw - pad, cy, b, col::warm, Center);
+  for (int i = 0; i < 2; ++i) {
+    const int t = i == 0 ? h.myTeam : 1 - h.myTeam;
+    const float bx = x + pad + tw + (float)i * (cw + pad * 0.6f), by = y + 4.5f * s, bh = hgt - 9 * s;
+    const Shape q = box(bx, by, cw - pad * 0.4f, bh, 2.5f * s);
+    fill(q, teamCol(t, 0.8f));
+    rect(bx, by + bh - 2 * s, (cw - pad * 0.4f) * clampf((float)h.teamScore[t] / (float)std::max(1, h.teamLimit), 0, 1), 2 * s, hex(0xffffff, 0.85f));  // avance hacia el límite
+    if (i == 0) stroke(q, 1.2f * s, col::white);
+    std::snprintf(b, sizeof b, "%d", h.teamScore[t]);
+    textIn(Bold, 14 * s, bx, cw - pad * 0.4f, cy - 0.5f * s, b, col::white, Center);
+  }
+}
+
 // ---------- marcador (#topc) ----------
 void topPanel(const Metrics& m, const HudState& h) {
+  if (h.teams) { topPanelTeams(m, h); return; }
   const float s = m.s, pad = 0.6f * m.em, y = m.st, hgt = 28 * s;
   char tm[16], a[16], l[16];
   std::snprintf(tm, sizeof tm, "%d:%02d", std::max(0, h.timeSec) / 60, std::max(0, h.timeSec) % 60);
@@ -269,10 +292,11 @@ void radar(const Metrics& m, const HudState& h) {
   for (int i = 0; i < h.nBlips; ++i) {
     const float bx = h.blips[i].x, by = h.blips[i].y;
     if (std::sqrt(bx * bx + by * by) > R) continue;
+    const Color bc = h.blips[i].mate ? hex(0x5fb4ff) : hex(0xff4a4a);
     const float f = rr / R, X = cx + bx * f * S, Y = cy - by * f * S, rad = (h.blips[i].fire ? 6.0f : 4.0f) * S;
-    ring(X, Y, rad, rad + (h.blips[i].fire ? 8 : 3) * S, hex(0xff4a4a, 0.5f), hex(0xff4a4a, 0));
-    disc(X, Y, rad, hex(0xff4a4a), hex(0xff4a4a));
-    if (h.blips[i].fire) ring(X, Y, 9 * S - S * 0.6f, 9 * S + S * 0.6f, hex(0xff7878, 0.8f), hex(0xff7878, 0.8f));
+    ring(X, Y, rad, rad + (h.blips[i].fire ? 8 : 3) * S, alpha(bc, 0.5f), alpha(bc, 0));
+    disc(X, Y, rad, bc, bc);
+    if (h.blips[i].fire) ring(X, Y, 9 * S - S * 0.6f, 9 * S + S * 0.6f, alpha(bc, 0.8f), alpha(bc, 0.8f));
   }
   tri(cx, cy - 8 * S, cx + 6 * S, cy + 6 * S, cx, cy + 3 * S, col::acc);
   tri(cx, cy - 8 * S, cx, cy + 3 * S, cx - 6 * S, cy + 6 * S, col::acc);
@@ -362,7 +386,34 @@ void visorCorners(const Metrics& m) {
 }
 
 // marcador completo (#board): panel de acero con tabla
+void boardTeams(const Metrics& m, const HudState& h) {
+  const float s = m.s, cw = 210 * s, gap = 8 * s, rowH = 21 * s, hd = 30 * s, hh = hd + 6 * rowH + 8 * s;
+  const float y = m.H * 0.5f - hh * 0.5f;
+  char b[40];
+  for (int c = 0; c < 2; ++c) {
+    const int t = c == 0 ? h.myTeam : 1 - h.myTeam;
+    const float x = c == 0 ? m.W * 0.5f - gap * 0.5f - cw : m.W * 0.5f + gap * 0.5f;
+    steelPanel(x, y, cw, hh, s);
+    fill(box(x, y, cw, hd), teamCol(t, 0.7f));
+    textIn(Semi, 13 * s, x + 10 * s, cw * 0.6f, y + hd * 0.5f, t == 0 ? "AZUL" : "ROJO", col::white, Left, 1.2f * s);
+    std::snprintf(b, sizeof b, "%d", h.teamScore[t]);
+    textIn(Bold, 18 * s, x + cw - 70 * s, 60 * s, y + hd * 0.5f, b, col::white, Right);
+    int idx[12], n = 0;
+    for (int i = 0; i < h.nScores; ++i) if (h.scoreTeam[i] == t) idx[n++] = i;
+    std::stable_sort(idx, idx + n, [&](int p, int q) { return h.scoreKills[p] > h.scoreKills[q]; });
+    for (int r = 0; r < n && r < 6; ++r) {
+      const int i = idx[r];
+      const float ry = y + hd + 4 * s + (float)r * rowH;
+      if (h.scoreMe[i]) fill(box(x + 4 * s, ry, cw - 8 * s, rowH), hex(0x47e6ff, 0.14f));
+      textIn(Reg, 11.5f * s, x + 10 * s, cw * 0.55f, ry + rowH * 0.5f, h.scoreMe[i] ? "T\xC3\x9A" : h.scoreName[i], h.scoreMe[i] ? col::acc : col::ink, Left);
+      std::snprintf(b, sizeof b, "%d / %d", h.scoreKills[i], h.scoreDeaths[i]);
+      textIn(Semi, 11.5f * s, x + cw - 90 * s, 80 * s, ry + rowH * 0.5f, b, col::ink, Right);
+    }
+  }
+}
+
 void board(const Metrics& m, const HudState& h) {
+  if (h.teams) { boardTeams(m, h); return; }
   const float s = m.s, w = 330 * s, rowH = 20 * s, hh = (46 + (float)h.nScores * 20) * s;
   const float x = m.W * 0.5f - w * 0.5f, y = m.H * 0.5f - hh * 0.5f;
   steelPanel(x, y, w, hh, s);

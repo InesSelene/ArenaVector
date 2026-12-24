@@ -159,7 +159,7 @@ int main(int argc, char** argv) {
     g.setBots(3);
     CHECK(g.loadData("kepler", err), "%s", err.c_str());
     CHECK(g.screen() == Game::Screen::Playing, "la partida empieza jugando");
-    g.botsMut()[0].vit.kills = Game::kKillLimit - 1;
+    g.setTeamScore(g.teamOf(1), kTeamKillLimit - 1);
     g.vitalsMut().hp = 100;
     g.damageActor(0, 9999.0f, 1, false, g.botsMut()[0].ps.pos, "rifle");
     InputState in;
@@ -174,7 +174,7 @@ int main(int argc, char** argv) {
 
     g.initSettings("", Settings{});
     in.uiTap = false;
-    CHECK(g.startMatch() && g.screen() == Game::Screen::Playing && g.kills() == 0 && g.bots()[0].vit.kills == 0, "revancha: partida nueva sin bajas");
+    CHECK(g.startMatch() && g.teamScore(0) == 0 && g.teamScore(1) == 0 && g.screen() == Game::Screen::Playing && g.kills() == 0 && g.bots()[0].vit.kills == 0, "revancha: partida nueva sin bajas");
     Settings s; s.quality = 2; s.sens = 1.7f; s.fpsCap = 30; s.map = "glacier";
     const std::string f = "/tmp/av_ajustes_prueba.txt";
     CHECK(saveSettings(f, s), "guardar ajustes");

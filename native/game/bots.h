@@ -43,6 +43,8 @@ struct Bot {
   bool crouch = false, remote = false;  // remote: jugador de red (sin IA; su estado llega por la red)
   bool gone = false;             // hueco libre (el jugador de red salió): ni se dibuja ni cuenta
   char nid[12] = "";             // id de red del protocolo LAN ("h", "p1", "bot0"...)
+  int team = 1;                  // equipo: 0 = azul, 1 = rojo
+  bool batch = false;            // anfitrión: el cliente entiende el estado agrupado (`sn`); la web no
   int conn = -1;                 // anfitrión: conexión TCP del jugador remoto (-1 = bot propio)
   Vec3 tp;                       // destino recibido por la red (se suaviza hacia él)
   float tyaw = 0, tpitch = 0;

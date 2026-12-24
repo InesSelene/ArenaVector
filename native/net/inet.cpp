@@ -536,7 +536,7 @@ void InetHost::onMsg(const std::string& payload, double now) {
   if (cid.empty() || cid.size() > 32 || !parseEp(ep, ip, port)) return;
   for (auto& p : peers_)
     if (p->cid == cid) { p->okSent = false; return; }  // petición repetida: se reenvía el «ok»
-  if (peers_.size() >= 7) return;
+  if (peers_.size() >= static_cast<size_t>(kMaxPlayers)) return;
   auto p = std::make_unique<Peer>();
   p->cid = cid;
   p->cep = ep;
