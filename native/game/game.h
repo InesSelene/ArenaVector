@@ -219,6 +219,8 @@ class Game {
   void respawnActor(int id);
   int pickSpawnFor(int id);
   void killActor(int victim, int attacker, bool head, const char* weapon);
+  void botFall(Bot& b, int attacker);              // dirección de caída del soldado al morir (lejos del tirador, sin atravesar paredes)
+  void botHitSide(Bot& b, const Vec3& from);         // lado del golpe para la reacción del torso
   bool los(const Vec3& a, const Vec3& b) const;
   void botShoot(Bot& b, int id);
   void botGrant(Bot& b, int pick);

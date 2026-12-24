@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
   int multiPage = -1, hostBots = -1, netWait = 0;
   bool autoBegin = false;
   std::string joinArg, ipArg;
-  bool lineup = false;
+  bool lineup = false, poses = false;
   float yawArg = 0, pitchArg = 0;
   bool haveYaw = false, havePitch = false;
   Quality q = Quality::Alta;
@@ -98,7 +98,8 @@ int main(int argc, char** argv) {
     else if (a == "--autobegin") autoBegin = true;                      // el anfitrión empieza al entrar el primer cliente
     else if (a == "--net-wait") netWait = std::atoi(next());            // ms de espera por fotograma (las capturas van más rápido que la red)
     else if (a == "--grenade") grenadeFrame = std::atoi(next());       // pulsa GRANADA en ese fotograma
-    else if (a == "--lineup") lineup = true;                           // en el último fotograma, los bots posan en fila delante de la cámara
+    else if (a == "--lineup") lineup = true;
+    else if (a == "--poses") poses = true;                              // fila de soldados quietos con poses: reposo, agachado, recarga, golpe, caída atrás, de rodillas                           // en el último fotograma, los bots posan en fila delante de la cámara
     else if (a == "--play") playArg = true;                              // sin menú: directo a la partida
     else if (a == "--size") std::sscanf(next(), "%dx%d", &W, &H);
     else if (a == "--quality") { std::string v = next(); q = v == "baja" ? Quality::Baja : (v == "media" ? Quality::Media : Quality::Alta); }
@@ -248,6 +249,25 @@ int main(int argc, char** argv) {
       in.ads = adsArg;
       if (frame == reloadFrame) in.reloadPress = true;
       if (frame == grenadeFrame) in.grenadePress = true;
+      if (poses && frame >= frames - 90) {  // los bots pasan a "remotos" (sin IA) y posan delante de la cámara
+        auto& bs = game.botsMut();
+        const Vec3 P = game.player().pos;
+        const float yw = game.player().yaw, sy = std::sin(yw), cy = std::cos(yw);
+        const int k = frame - (frames - 90);
+        for (size_t i = 0; i < bs.size(); ++i) {
+          auto& b = bs[i];
+          const float o = ((float)i - (float)(bs.size() - 1) * 0.5f) * 1.05f, d = 5.0f;
+          const Vec3 q{P.x - sy * d + cy * o, P.y, P.z - cy * d - sy * o};
+          b.remote = true; b.ps.pos = q; b.tp = q; b.ps.vel = {0, 0, 0};
+          b.ps.yaw = b.tyaw = yw + 3.14159f + (i % 2 ? 0.35f : -0.35f); b.ps.pitch = b.tpitch = 0;
+          b.vit.respawnAt = 1e9f;
+          const int pz = (int)(i % 6);
+          b.crouch = pz == 1;
+          b.nrD = 2.0f; b.nrT = pz == 2 ? 2.0f - std::min(1.4f, k / 60.0f) : 0.0f;
+          if (pz == 3 && k % 30 == 0) { b.flash = 0.12f; b.hitSide = (k / 30) % 2 ? 1.0f : -1.0f; }
+          if ((pz == 4 || pz == 5) && k == 0) { b.vit.dead = true; b.fallDir = pz == 4 ? -1 : 0; b.fallRoll = 0.15f; }
+        }
+      }
       if (lineup && frame == frames - 2) {
         auto& bs = game.botsMut();
         const Vec3 P = game.player().pos;
