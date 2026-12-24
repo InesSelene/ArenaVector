@@ -232,7 +232,8 @@ class Game {
   int botFlankNode(const Bot& b, const Vec3& ls);
   void botListen(Bot& b, int id);
   void botReposition(Bot& b);
-  void botSafe(const Bot& b, float& wx, float& wz, float dist) const;
+  void botUnstick(Bot& b, bool hasTgt);
+  void botSafe(const Bot& b, float& wx, float& wz, float dist, bool slide = true) const;
   void botAlert(Bot& b, const Vec3& from);
   void drawBot(const Bot& b, int bi);
   static void setSoldierLook(Renderer& r, const Loadout& lo);

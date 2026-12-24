@@ -146,6 +146,16 @@ Menú MULTIJUGADOR > **POR INTERNET**: **CREAR SALA** (muestra un código de 6 d
 - **Tabletas y escritorio**: `uiDesignH` (`engine/ui_scale.h`) escala menús, Personalizar, Armero, sala, HUD y botones táctiles por el ancho cuando la pantalla es más alta que 16:9 (4:3, 16:10, ventanas de PC altas): ya no se monta el perfil sobre el título ni los botones táctiles entre sí. En 16:9 o más ancho no cambia nada.
 - Capturas: `--poses` (fila de soldados quietos: reposo, agachado, recarga, golpe, caída atrás, de rodillas) y `--drag x0,y0,x1,y1` (arrastre scriptado en menús). Prueba `modelos_glb` ampliada (agachado y de rodillas).
 
+## Hecho (N11: mapas nativos, varios niveles y 6 vs 6)
+
+- **Kit de mapas** (`engine/mapkit.*`): `data/native/maps/<id>.json` (escrito a mano, **no** lo genera la web) añade a un mapa exportado piezas con o sin colisión (`box`, `cyl`, `wall`, `ramp` con cuña maciza, `stairs` con rampa invisible de colisión), materiales nuevos, luces de punto (`light`, con lámpara emisiva opcional), nodos de navegación, apariciones y armas. Si el fichero trae los campos de un mapa (`ENV`, `SPAWNS`, `PICKS`...) y no existe `maps/<id>.glb`, el mapa entero sale del kit. `data/native/maps.json` lista los mapas 100 % nativos para el menú. Los `.json` se escriben con los generadores de `tools/mapkit/` (`python3 tools/mapkit/zenith.py`, `python3 tools/mapkit/overlays.py`).
+- **Ciudadela Cénit** (`zenith`, nuevo, solo nativo): dos bases de tres niveles (suelo, cubierta a 4,5 m con rampas, torre a 8 m con escaleras), plataforma central con el riel, dos puentes altos sobre el campo, pasarelas laterales a 2,5 m y 16 apariciones. Cielo propio (`tools/mapkit/sky_zenith.py`).
+- **Capas sobre los mapas web**: Kepler (pasarelas altas a 4 m en los dos laterales con rampas), Fundición (cuatro pasarelas de grúa a 3,4 m con rampa y escalera), Glaciar (anillo alto transitable a 3,55 m sobre los muros, 4 rampas), Jardín (dos puentes de galería a galería a 4,4 m con cruce sobre el estanque). Todos con 16 o más apariciones, más coberturas y luces.
+- **Luces de punto** en el mapa, objetos y soldados: 4 huecos fijos (2 en Baja), las más cercanas al ojo con fundido por distancia, intensidad 0,5 de día y 1,7 de noche (`Renderer::setLightScale`), apagadas en el taller del Armero.
+- **Bots**: vigilante de atascos largos (`botUnstick`: 4 s sin avanzar 1 m → replanifica y sale andando hacia un nodo libre), deslizamiento en bordes fuera de combate (`botSafe`), nunca se lanzan a la lava al saltar.
+- **Pruebas**: `bots_movilidad` (ningún bot pasa 9 s quieto ni más del 4 % del tiempo en ningún mapa), `datos_y_colision` y `bots_y_reglas` recorren todos los mapas del menú (incluido el nativo), exigen 12+ apariciones con 0,9 m libres alrededor y camino entre todas.
+- Límite: el APK web no conoce Ciudadela Cénit ni las capas nativas (el anfitrión nativo puede elegirla; con un cliente web, usar los 4 mapas clásicos).
+
 ## Siguientes pasos
 
 - Internet con relé para NAT simétricos (hoy solo hole punching).

@@ -62,6 +62,9 @@ struct Bot {
   float grenCd = 0;
   float strafeT = 0, jumpT = 2, pauseT = 0, pulseT = 0, refT = 0, rpT = 0, lost = 0, animT = 0, flash = 0, muzzle = 0, deadT = 0;
   int strafe = 1, stuck = 0;
+  // vigilante de atascos largos: si en 4 s no avanza 1 m, se replanifica y sale andando hacia un nodo libre
+  Vec3 wdPos;
+  float wdT = 0, escT = 0, escX = 0, escZ = 0;
   bool flanked = false;
   Vec3 ref;
   // --- arma que busca ---

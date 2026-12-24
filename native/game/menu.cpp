@@ -15,13 +15,14 @@ namespace av {
 namespace {
 enum Id {
   Play = 1, PickMap, OpenSettings, Back,
-  MapBase = 10, MapRandom = 14,
+  MapBase = 10, MapRandom = 19,
   QLow = 20, QMid, QHigh, SensDown = 30, SensUp, VolDown, VolUp, Fps30 = 40, Fps60, FpsMax,
   Resume = 50, ToMenu, Again,
   OpenCustom = 60, OpenArmory, OpenMulti
 };
 struct MapEntry { const char* id; const char* label; };
-const MapEntry kMaps[4] = {{"kepler", "ESTACIÓN KEPLER"}, {"foundry", "FUNDICIÓN ÍGNEA"}, {"glacier", "DOMO GLACIAR"}, {"garden", "JARDÍN ORBITAL"}};
+constexpr int kMapCount = 5;
+const MapEntry kMaps[kMapCount] = {{"kepler", "ESTACIÓN KEPLER"}, {"foundry", "FUNDICIÓN ÍGNEA"}, {"glacier", "DOMO GLACIAR"}, {"garden", "JARDÍN ORBITAL"}, {"zenith", "CIUDADELA CÉNIT"}};
 }  // namespace
 
 void Game::initSettings(const std::string& prefFile, const Settings& defaults) {
@@ -69,8 +70,8 @@ bool Game::startMatch() {
   std::string id = set_.map;
   if (id == "random") {  // al azar según el reloj, distinto del mapa actual
     const long long t = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    int k = (int)(t % 4);
-    if (id = kMaps[k].id, id == map_.id) id = kMaps[(k + 1) % 4].id;
+    int k = (int)(t % kMapCount);
+    if (id = kMaps[k].id, id == map_.id) id = kMaps[(k + 1) % kMapCount].id;
   }
   return startMatchOn(id);
 }
@@ -144,9 +145,9 @@ void Game::layoutUi() {
       break;
     }
     case Screen::Maps:
-      for (int i = 0; i < 4; ++i) row(i, kMaps[i].label, MapBase + i, set_.map == kMaps[i].id);
-      row(4, "ALEATORIO", MapRandom, set_.map == "random");
-      row(5, "VOLVER", Back);
+      for (int i = 0; i < kMapCount; ++i) row(i, kMaps[i].label, MapBase + i, set_.map == kMaps[i].id);
+      row(kMapCount, "ALEATORIO", MapRandom, set_.map == "random");
+      row(kMapCount + 1, "VOLVER", Back);
       break;
     case Screen::Settings: {
       row(0, "CALIDAD", 0); row(1, "SENSIBILIDAD", 0); row(2, "VOLUMEN", 0); row(3, "LÍMITE DE FPS", 0); row(4, "VOLVER", Back);
@@ -194,7 +195,7 @@ void Game::uiAction(int id) {
     case Resume: screen_ = Screen::Playing; break;
     case ToMenu: netLeave(); screen_ = Screen::Menu; break;
     default:
-      if (id >= MapBase && id < MapBase + 4) { set_.map = kMaps[id - MapBase].id; applySettings(true); screen_ = Screen::Menu; }
+      if (id >= MapBase && id < MapBase + kMapCount) { set_.map = kMaps[id - MapBase].id; applySettings(true); screen_ = Screen::Menu; }
       else if (id == MapRandom) { set_.map = "random"; applySettings(true); screen_ = Screen::Menu; }
       break;
   }
