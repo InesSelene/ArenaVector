@@ -31,16 +31,18 @@ struct HudState {
   Ind ind[4];
   const char* feed[4] = {nullptr, nullptr, nullptr, nullptr};  // últimas bajas
   float feedA[4] = {0, 0, 0, 0};
-  int nScores = 0;           // marcador (todos contra todos)
-  const char* scoreName[8] = {};
-  int scoreKills[8] = {};
-  bool scoreMe[8] = {};
+  int nScores = 0;           // marcador completo
+  const char* scoreName[12] = {};
+  int scoreKills[12] = {}, scoreDeaths[12] = {}, scoreTeam[12] = {};
+  bool scoreMe[12] = {};
+  bool teams = false;        // 6 contra 6: marcador azul/rojo
+  int myTeam = 0, teamScore[2] = {0, 0}, teamLimit = 75;
   // --- cabecera y radar (hud.js: marcador, rastreador de movimiento) ---
   int myKills = 0, leadKills = 0;
   bool leadMe = true;
   int timeSec = 600;                     // tiempo de partida restante
-  struct Blip { float x = 0, y = 0; bool fire = false; };   // x = derecha, y = delante, en metros respecto al jugador
-  Blip blips[8];
+  struct Blip { float x = 0, y = 0; bool fire = false, mate = false; };   // x = derecha, y = delante, en metros respecto al jugador
+  Blip blips[12];
   int nBlips = 0;
   float radarYaw = 0;
   float time = 0;                        // reloj para animaciones (barrido del radar, parpadeo)

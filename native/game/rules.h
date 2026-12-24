@@ -12,6 +12,10 @@ constexpr float kRespawnDelay = 3.5f;    // s muerto
 constexpr float kMeleeDamage = 50.0f;    // golpe de cuchillo (MELEE de rules.js)
 constexpr float kSelfDamage = 0.5f;      // multiplicador del daño propio (cohete)
 
+// Partida por equipos (6 contra 6)
+constexpr int kTeamSize = 6;             // combatientes por equipo (los puestos libres los ocupan bots)
+constexpr int kTeamKillLimit = 75;       // bajas del equipo para ganar
+
 struct Vitals {
   float hp = kHealthMax, sh = kShieldMax;
   float regenAt = 0;     // instante (reloj de la partida, s) desde el que regenera

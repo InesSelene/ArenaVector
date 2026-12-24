@@ -174,6 +174,34 @@ int main() {
   CHECK(bigOk, "20 mensajes de 30 KB en orden (%d)", bigRecv);
   CHECK(host.peers() == 1, "un par conectado");
 
+  // Sala de 6 contra 6: diez personas más entran por el mismo código y cada una recibe 200 KB (con la primera, 11 pares a la vez).
+  {
+    constexpr int kMore = 10;
+    InetClient ic[kMore];
+    LanClient l2[kMore];
+    int got[kMore] = {}, sentN[kMore] = {}, connOf[kMore];
+    bool on[kMore] = {};
+    for (int i = 0; i < kMore; ++i) { connOf[i] = -1; CHECK(ic[i].start(host.code(), err), "%s", err.c_str()); }
+    const double t2 = nowSec();
+    auto done = [&] { for (int g : got) if (g < 10) return false; return true; };
+    while (nowSec() - t2 < 15 && !done()) {
+      const double now = nowSec();
+      host.poll(now); lh.poll(now); cli.poll(now); lc.poll();
+      LanHost::Event e;
+      while (lh.next(e)) if (e.kind == LanHost::Event::Data && e.j.value("t", "") == "hello") { const int n = e.j.value("n", -1); if (n >= 0 && n < kMore) connOf[n] = e.conn; }
+      for (int i = 0; i < kMore; ++i) {
+        ic[i].poll(now);
+        if (ic[i].state() == InetClient::Ready && !on[i]) { on[i] = true; CHECK(l2[i].connect("127.0.0.1", ic[i].localPort(), err), "%s", err.c_str()); l2[i].send({{"t", "hello"}, {"n", i}}); }
+        if (on[i]) l2[i].poll();
+        nlohmann::json j;
+        while (l2[i].next(j)) if (j.value("pad", std::string()).size() == 20000) ++got[i];
+        if (connOf[i] >= 0 && sentN[i] < 10) { ++sentN[i]; lh.send(connOf[i], {{"t", "big"}, {"pad", std::string(20000, 'y')}}); }
+      }
+      usleep(500);
+    }
+    CHECK(done() && host.peers() == kMore + 1, "11 pares por Internet a la vez (%d)", host.peers());
+  }
+
   // Un código que no existe acaba en fallo (sin colgarse).
   InetClient none;
   CHECK(none.start("000000", err) || true, "inicio");

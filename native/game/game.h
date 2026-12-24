@@ -52,7 +52,7 @@ class Game {
   Game(const Game&) = delete;
   Game& operator=(const Game&) = delete;
   static constexpr float kBaseFov = 72.0f * kDeg;
-  static constexpr int kMaxGrenades = 16, kMaxProjectiles = 8, kMaxDrops = 8, kMaxDummies = 8, kMaxBots = 7, kMaxActors = kMaxBots + 1, kPlayerId = 0;
+  static constexpr int kMaxGrenades = 24, kMaxProjectiles = 12, kMaxDrops = 14, kMaxDummies = 8, kMaxBots = 2 * kTeamSize - 1, kMaxActors = kMaxBots + 1, kPlayerId = 0;
 
   /// Carga data/weapons.json y el mapa (CPU). No toca GL.
   bool loadData(const std::string& mapId, std::string& err);
@@ -90,8 +90,19 @@ class Game {
   void throwGrenadeImpl(int owner, const Vec3& o, const Vec3& v);
   int grenadesLeft() const { return grenades_; }
   int liveGrenades() const { int n = 0; for (const Grenade& g : gren_) n += g.on; return n; }
-  // --- partida: todos contra todos con bots (dificultad fija alta, sin selector) ---
-  /// Número de bots (0..7; por defecto 5). Llamar antes de loadData.
+  // --- partida: 6 contra 6 con bots (dificultad fija alta, sin selector) ---
+  /// Equipo de un combatiente (0 = azul, 1 = rojo).
+  int teamOf(int id) const { return id == kPlayerId ? pteam_ : bots_[(size_t)(id - 1)].team; }
+  /// true si son compañeros (uno mismo no cuenta). Sin equipos (cliente de un anfitrión web) nadie lo es.
+  bool friends(int a, int b) const { return teams_ && a != b && a >= 0 && b >= 0 && a < actorCount() && b < actorCount() && teamOf(a) == teamOf(b); }
+  bool teamGame() const { return teams_; }
+  int teamScore(int team) const { return teamScore_[team & 1]; }
+  void setTeamScore(int team, int v) { teamScore_[team & 1] = v; }  // pruebas
+  /// Equipo ganador de la última partida (-1 = empate).
+  int winnerTeam() const { return resTeam_; }
+  /// Jugadores y bots que hay ahora en un equipo.
+  int teamCount(int team) const { int n = pteam_ == team; for (const Bot& b : bots_) n += !b.gone && b.team == team; return n; }
+  /// Número de bots (0..11; por defecto 11, dos equipos de 6). Llamar antes de loadData.
   void setBots(int n) { botCount_ = n < 0 ? 0 : (n > kMaxBots ? kMaxBots : n); }
   /// Muñecos de prueba inmóviles en lugar de bots (--dummies).
   void setDummies(bool on) { useDummies_ = on; }
@@ -131,6 +142,7 @@ class Game {
   void endMatch(int winner);
   /// Reparte bajas de prueba para la captura de resultados.
   void debugScores();
+  void drawTeamResults(float k);
   /// true cuando se pidió salir (atrás en el menú principal).
   bool wantsQuit() const { return quit_; }
   const std::string& mapId() const { return map_.id; }
@@ -165,7 +177,12 @@ class Game {
   bool netBegin();
   int netPort() const { return nhost_.port(); }
   bool netStarted() const { return nStarted_; }
-  int netPlayers() const;
+  int netPlayers() const;   // personas en la sala (los bots no cuentan)
+  /// Bots que pone el anfitrión ahora mismo: los elegidos en la sala sin pasar de 12 combatientes.
+  int netBotTarget() const { return std::max(0, std::min(nHostBots_, 2 * kTeamSize - netPlayers())); }
+  /// Sala de espera: cambia de equipo si hay sitio en el otro.
+  void netSwitchTeam();
+  size_t netBytesOut() const { return nhost_.bytesOut(); }
   const std::string& netError() const { return nErr_; }
   /// Búsqueda de salas en el Wi-Fi (baliza UDP). `on` false la detiene.
   bool netSearch(bool on, int port = net::kBeaconPort);
@@ -218,6 +235,11 @@ class Game {
   void botThink(Bot& b, int id, float dt);
   void respawnActor(int id);
   int pickSpawnFor(int id);
+  Vec3 spawnPosFor(int id, int spawn) const;   // el punto o, si está ocupado, un hueco libre a su lado
+  void computeSides();                         // reparte los SPAWNS del mapa entre los dos equipos
+  void initOwnBot(Bot& b, int slot, int team);
+  int addOwnBot(int team);                     // ocupa un puesto libre en plena partida; devuelve el combatiente o -1
+  Vec3 teamColor(int team) const { return team == 0 ? Vec3{0.12f, 0.36f, 0.95f} : Vec3{0.88f, 0.13f, 0.11f}; }
   void killActor(int victim, int attacker, bool head, const char* weapon);
   void botFall(Bot& b, int attacker);              // dirección de caída del soldado al morir (lejos del tirador, sin atravesar paredes)
   void botHitSide(Bot& b, const Vec3& from);         // lado del golpe para la reacción del torso
@@ -272,7 +294,11 @@ class Game {
   int nearPick_ = -1, spawnIndex_ = 0;
   NavGraph nav_;
   std::vector<Bot> bots_;
-  int botCount_ = 5;
+  int botCount_ = kMaxBots;
+  bool teams_ = true;
+  int pteam_ = 0, teamScore_[2] = {0, 0}, resTeam_ = -1;
+  std::vector<int> spawnSide_;   // equipo de cada SPAWN del mapa
+  float kickUntil_ = 0;          // hasta este instante todos aparecen en su mitad (comienzo de ronda)
   bool useDummies_ = false;
   Vitals pv_;
   Rng brng_;
@@ -316,7 +342,7 @@ class Game {
   bool nStarted_ = false, roundOver_ = false;
   std::string nErr_, nRoom_, nMap_;
   float nErrT_ = 0, nSendT_ = 0, nPsT_ = 0, nEndT_ = 0, roundT_ = 600, nFallCd_ = 0, nHelloT_ = 0;
-  int nHostBots_ = 3, nMulti_ = 0;   // nMulti_: página de la pantalla Multijugador (menu_net.cpp)
+  int nHostBots_ = kMaxBots, nMulti_ = 0;   // nMulti_: página de la pantalla Multijugador (menu_net.cpp)
   std::string ipText_;
   void (*mcHook_)(bool) = nullptr;
   InputState idle_;
@@ -327,6 +353,9 @@ class Game {
   void netClientMsg(const nlohmann::json& j);
   void netHello(int conn, const nlohmann::json& d);
   void netLoseConn(int conn);
+  int netHumans(int team) const;
+  void netTeamScore(const nlohmann::json& j);
+  void netSetTeam(int actor, int team);
   int netAddRemote(const char* nid, const std::string& name, const Loadout& lo, int conn);
   int netActorOf(const char* nid) const;
   const char* netNidOf(int actor) const { return actor == kPlayerId ? myNid_ : bots_[(size_t)(actor - 1)].nid; }
@@ -346,6 +375,7 @@ class Game {
   bool startMatchOn(const std::string& id);
   void layoutMulti();    // menu_net.cpp
   void drawMulti();
+  void drawRoomTeams(float k, float y0);
   bool multiAction(int id);
  public:
   enum UiKind { KBtn = 0, KRow, KTab, KChip, KSwatch, KWeapon, KOpt, KText, KGhost, KHit };
@@ -363,7 +393,8 @@ class Game {
   bool sceneOrbit() const { return menuOrbit() || screen_ == Screen::Customize; }
   bool menuOrbit() const { return screen_ == Screen::Menu || screen_ == Screen::Maps || (screen_ == Screen::Settings && settingsBack_ == Screen::Menu); }
   void menuCamera(CameraView& cam);   // órbita del menú web (ArcRotateCamera alrededor del soldado)
-  struct ResultRow { const char* name = ""; int kills = 0, deaths = 0; bool me = false; };
+  struct ResultRow { const char* name = ""; int kills = 0, deaths = 0, team = 0; bool me = false; };
+  bool iWon() const { return teams_ ? resTeam_ == pteam_ : resWinner_ == kPlayerId; }
   ResultRow res_[kMaxActors];
   int resN_ = 0, resWinner_ = 0, pendingWinner_ = -1;
   bool quit_ = false;
@@ -383,6 +414,7 @@ class Game {
   SoldierRig rigs_[kMaxBots];
   SoldierOut sout_;
   int botGpu_[kMaxBots] = {};
+  int botFarGpu_[kMaxBots] = {};  // el mismo atuendo con pocos triángulos (LOD 0), para soldados lejanos
   int botLod_ = -1;
   const WeaponModel* wmodel(const WeaponDef* d) const;
   /// Arma de fábrica con las piezas de los accesorios `c` (caché con desalojo; el puntero vale hasta el siguiente cuadro).
@@ -417,7 +449,7 @@ class Game {
   const WeaponDef* pdef(const WeaponDef* base) const { return base ? pw_.find(base->key) : nullptr; }
   void loadPersonalization();
   void saveJson();
-  void fillPal(ModelPal pal[8], const Loadout& lo) const;
+  void fillPal(ModelPal pal[8], const Loadout& lo, int team = -1) const;   // team >= 0: armadura primaria del color del equipo
 };
 
 }  // namespace av

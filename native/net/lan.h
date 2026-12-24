@@ -1,4 +1,4 @@
-// Red Wi-Fi compatible con plugins/lan (web/APK): TCP 27961 con mensajes JSON de una línea ('\n', máx. 64 KB, hasta 7 clientes) y baliza UDP 27962
+// Red Wi-Fi compatible con plugins/lan (web/APK): TCP 27961 con mensajes JSON de una línea ('\n', máx. 64 KB, hasta 11 jugadores más el anfitrión) y baliza UDP 27962
 // {"game":"arenavector","v":1,"name":..,"players":..,"max":..,"port":..} cada segundo. Sockets POSIX no bloqueantes: todo se avanza con poll() desde el bucle
 // del juego (sin hilos). Sin dependencias de OpenGL ni de SDL: se prueba con sockets reales en 127.0.0.1.
 #pragma once
@@ -10,7 +10,7 @@
 
 namespace av::net {
 
-constexpr int kTcpPort = 27961, kBeaconPort = 27962, kMaxClients = 7;
+constexpr int kTcpPort = 27961, kBeaconPort = 27962, kMaxPlayers = 12, kMaxClients = kMaxPlayers;  // una conexión de sobra: el que no cabe recibe `full`
 constexpr size_t kMaxLine = 64 * 1024;
 
 /// Conexión TCP con búfer de líneas (entrada y salida).
@@ -26,7 +26,7 @@ struct Line {
   bool put(const std::string& s);
 };
 
-/// Anfitrión: escucha, acepta hasta 7 clientes, difunde la baliza.
+/// Anfitrión: escucha, acepta hasta 11 jugadores, difunde la baliza.
 class LanHost {
  public:
   struct Event { enum Kind { Join, Leave, Data } kind = Data; int conn = -1; nlohmann::json j; };
@@ -42,7 +42,9 @@ class LanHost {
   void poll(double now);
   bool next(Event& e);
   void send(int conn, const nlohmann::json& j);
+  void sendRaw(int conn, const std::string& line);
   void broadcast(const nlohmann::json& j, int except = -1);
+  size_t bytesOut() const { return sent_; }   // bytes encolados desde start() (medición)
   void kick(int conn);
   bool has(int conn) const { return conn >= 0 && conn < kMaxClients && c_[conn].fd >= 0; }
   int clients() const { int n = 0; for (const Line& l : c_) n += l.fd >= 0; return n; }
@@ -51,6 +53,7 @@ class LanHost {
   void beacon();
   int lfd_ = -1, ufd_ = -1, port_ = 0, bport_ = kBeaconPort, players_ = 1, max_ = 8;
   bool loop_ = false;
+  size_t sent_ = 0;
   double nextBeacon_ = 0;
   std::string name_;
   Line c_[kMaxClients];

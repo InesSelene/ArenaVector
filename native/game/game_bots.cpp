@@ -1,5 +1,6 @@
 // Bots y combate entre combatientes (jugador = 0, bots = 1..N): IA, daño con escudo/vida, bajas, reaparición y dibujo.
 // Port de client/src/game/bots.js (sin granadas, que el nativo aún no tiene) con la dificultad «Veterano» fija.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -13,8 +14,7 @@ namespace {
 constexpr float kStep = 1.0f / 60.0f;
 constexpr float kPickRespawn = 30.0f;
 const BotDiff D;
-const char* const kBotNames[Game::kMaxBots] = {"Kestrel", "Orion", "Vega", "Talos", "Nova", "Rook", "Zeta"};
-const Vec3 kBotColors[Game::kMaxBots] = {{1.0f, 0.3f, 0.28f}, {1.0f, 0.65f, 0.15f}, {0.35f, 0.9f, 0.4f}, {0.85f, 0.35f, 0.95f}, {1.0f, 0.9f, 0.25f}, {0.2f, 0.9f, 0.85f}, {0.95f, 0.95f, 0.95f}};
+const char* const kBotNames[Game::kMaxBots] = {"Kestrel", "Orion", "Vega", "Talos", "Nova", "Rook", "Zeta", "Lince", "Atlas", "Bruma", "Quasar"};
 const char* const kBotWeapons[] = {"rifle", "rifle", "smg", "carbine", "rifle", "carbine"};  // tryhard: sin pistola ni escopeta de inicio (las recogen del suelo)
 /// Armas que un bot sabe usar (el lanzacohetes y el arco no).
 int wantOf(const std::string& k) {
@@ -64,40 +64,124 @@ void Game::setupBots() {
   bots_.reserve(kMaxBots);
   for (float& t : lastShot_) t = -99.0f;
   pv_ = Vitals{};
-  if (useDummies_) return;
-  const int own = std::min(botCount_, kMaxBots - keep);
+  teamScore_[0] = teamScore_[1] = 0;
+  kickUntil_ = time_ + 1.0f;
+  computeSides();
+  if (useDummies_ || nrole_ == NetRole::Client) return;  // en un cliente todos los demás llegan por la red
+  const int own = std::min(nrole_ == NetRole::Host ? netBotTarget() : botCount_, kMaxBots - keep);
   for (int i = 0; i < own; ++i) {
+    const int t0 = teamCount(0), t1 = teamCount(1);
     Bot b;
-    b.name = kBotNames[i];
-    b.color = kBotColors[i];
-    b.lo = cdata_.loaded ? randomLoadout(cdata_, brng_) : Loadout{};  // atuendo aleatorio
-    b.color = rgbOf(b.lo.c1);
-    b.wpn.rng.s ^= 0x9e3779b9u * (uint32_t)(i + 1);
-    std::snprintf(b.nid, sizeof b.nid, "bot%d", i);
+    initOwnBot(b, (int)bots_.size(), t0 == t1 ? 1 - pteam_ : (t0 < t1 ? 0 : 1));
     bots_.push_back(std::move(b));
   }
-  for (int i = 0; i < (int)bots_.size(); ++i) respawnActor(i + 1);
+  if (bots_.empty()) return;
+  for (Bot& b : bots_) b.vit.dead = true;  // así nadie cuenta como ocupante de un punto hasta que aparece
+  pv_.dead = true;
+  for (int i = 0; i < actorCount(); ++i) respawnActor(i);
 }
 
+/// Bot propio recién creado: nombre e id de red que no use nadie y atuendo aleatorio (la armadura primaria se dibuja del color del equipo).
+void Game::initOwnBot(Bot& b, int slot, int team) {
+  b = Bot{};
+  b.team = team;
+  b.name = kBotNames[slot % kMaxBots];
+  for (const char* n : kBotNames) {
+    bool used = false;
+    for (const Bot& o : bots_) used |= &o != &b && !o.gone && !std::strcmp(o.name, n);
+    if (!used) { b.name = n; break; }
+  }
+  for (int k = 0; k < 2 * kMaxBots; ++k) { std::snprintf(b.nid, sizeof b.nid, "bot%d", k); bool used = false; for (const Bot& o : bots_) used |= &o != &b && !o.gone && !std::strcmp(o.nid, b.nid); if (!used) break; }
+  b.lo = cdata_.loaded ? randomLoadout(cdata_, brng_) : Loadout{};
+  b.color = rgbOf(b.lo.c1);
+  b.wpn.rng.s ^= 0x9e3779b9u * (uint32_t)(slot + 1);
+}
+
+int Game::addOwnBot(int team) {
+  int slot = -1;
+  for (size_t i = 0; i < bots_.size() && slot < 0; ++i) if (bots_[i].gone) slot = (int)i;
+  if (slot < 0) {
+    if ((int)bots_.size() >= kMaxBots) return -1;
+    bots_.emplace_back();
+    slot = (int)bots_.size() - 1;
+  }
+  initOwnBot(bots_[(size_t)slot], slot, team);
+  rigs_[slot] = SoldierRig{};
+  botLoValid_[slot] = false;
+  return slot + 1;
+}
+
+/* ---------- puntos de aparición por equipos ---------- */
+
+/// Bases = los dos SPAWNS más alejados entre sí; la mitad de los puntos más cercana a cada base es de ese equipo. No hace falta marcar nada en el mapa.
+void Game::computeSides() {
+  const auto& sp = map_.spawns;
+  const size_t n = sp.size();
+  spawnSide_.assign(n, 0);
+  size_t A = 0, B = 0;
+  float far = -1;
+  for (size_t i = 0; i < n; ++i) for (size_t j = i + 1; j < n; ++j) if (const float d = hdist(sp[i], sp[j]); d > far + 0.01f) { far = d; A = i; B = j; }
+  std::vector<std::pair<float, size_t>> o;
+  for (size_t i = 0; i < n; ++i) o.push_back({hdist(sp[i], sp[A]) - hdist(sp[i], sp[B]), i});
+  std::sort(o.begin(), o.end());
+  for (size_t k = 0; k < n; ++k) spawnSide_[o[k].second] = k < (n + 1) / 2 ? 0 : 1;
+}
+
+/// Al empezar la ronda, un punto libre de la mitad propia; después, lejos de los enemigos (y fuera de su vista) y cerca de los compañeros.
 int Game::pickSpawnFor(int id) {
+  const bool kick = teams_ && time_ < kickUntil_;
   int best = 0;
-  float bd = -1;
+  float bs = -1e9f;
   for (size_t i = 0; i < map_.spawns.size(); ++i) {
-    float d = 1e9f;
+    const Vec3& s = map_.spawns[i];
+    const bool mine = !teams_ || i >= spawnSide_.size() || spawnSide_[i] == teamOf(id);
+    if (kick && !mine) continue;
+    float de = 45.0f, df = 40.0f;
+    int busy = 0;
+    bool seen = false;
     for (int o = 0; o < actorCount(); ++o) {
       if (o == id || !actorAlive(o)) continue;
-      d = std::min(d, length(actorPos(o) - map_.spawns[i]));
+      const Vec3 q = actorPos(o);
+      const float d = length(q - s);
+      busy += d < 3.0f;
+      if (friends(id, o)) { df = std::min(df, d); continue; }
+      de = std::min(de, d);
+      if (!kick && !seen && d < 55.0f) seen = los({s.x, s.y + 1.5f, s.z}, {q.x, q.y + 1.5f, q.z});
     }
-    d += rr(0, 14.0f);
-    if (d > bd) { bd = d; best = (int)i; }
+    const float sc = kick ? rr(0, 1.0f) - 10.0f * (float)busy : de - (seen ? 22.0f : 0.0f) - 0.25f * df + (mine ? 5.0f : 0.0f) - 12.0f * (float)busy + rr(0, 8.0f);
+    if (sc > bs) { bs = sc; best = (int)i; }
   }
   return best;
 }
 
+Vec3 Game::spawnPosFor(int id, int spawn) const {
+  const Vec3 s = map_.spawns[(size_t)spawn], base{s.x, s.y + 0.05f, s.z};
+  auto freeAt = [&](const Vec3& p) {
+    for (int o = 0; o < actorCount(); ++o) if (o != id && actorAlive(o) && length(actorPos(o) - p) < 1.1f) return false;
+    return true;
+  };
+  if (freeAt(base)) return base;
+  const Vec3 chest{s.x, s.y + 0.9f, s.z};
+  for (const float r : {1.5f, 2.6f})
+    for (int k = 0; k < 8; ++k) {
+      const float a = 0.7854f * (float)k;
+      const Vec3 u{std::cos(a), 0, std::sin(a)}, c = chest + u * r;
+      if (world_.raycast(chest, u, r + 0.55f) >= 0) continue;       // pared en medio o pegada
+      const float g = world_.raycast(c, {0, -1, 0}, 1.4f);
+      if (g < 0 || std::fabs(g - 0.9f) > 0.35f) continue;           // sin suelo o a otra altura
+      const Vec3 p{c.x, c.y - g + 0.05f, c.z};
+      if (freeAt(p)) return p;
+    }
+  return base;
+}
+
 void Game::respawnActor(int id) {
   const int si = pickSpawnFor(id);
+  const Vec3 at = spawnPosFor(id, si);
   if (id == kPlayerId) {
     respawn(si);
+    player_.pos = at;
+    muzzle_ = eye();
     pv_.reset();
     grenades_ = 2; throwT_ = 0;
     wpn_.init(pw_);
@@ -109,14 +193,14 @@ void Game::respawnActor(int id) {
   const Vec3 s = map_.spawns[(size_t)si];
   if (b.remote) {  // jugador de red: el anfitrión elige el punto y se lo comunica
     b.ps = PlayerState{};
-    b.ps.pos = {s.x, s.y + 0.05f, s.z};
+    b.ps.pos = at;
     b.tp = b.ps.pos; b.tvalid = true; b.tyaw = b.ps.yaw = yawOf(-s.x, -s.z); b.tpitch = 0;
     b.vit.reset(); b.st = Bot::Patrol; b.wpn.init(weapons_); b.crouch = false;
     netSpawned(id);
     return;
   }
   b.ps = PlayerState{};
-  b.ps.pos = {s.x, s.y + 0.05f, s.z};
+  b.ps.pos = at;
   b.ps.yaw = yawOf(-s.x, -s.z);
   b.vit.reset();
   b.wpn.init(weapons_);
@@ -134,6 +218,7 @@ void Game::respawnActor(int id) {
 void Game::damageActor(int victim, float amt, int attacker, bool head, const Vec3& from, const char* weapon) {
   if (victim < 0 || victim >= actorCount()) return;
   if (nrole_ == NetRole::Client || roundOver_) return;  // en un cliente decide el anfitrión; terminada la ronda ya no hay daño
+  if (friends(victim, attacker)) return;  // sin fuego amigo
   Vitals& v = vitalsOf(victim);
   if (v.dead || !(amt > 0)) return;
   const bool self = victim == attacker;
@@ -159,7 +244,9 @@ void Game::damageActor(int victim, float amt, int attacker, bool head, const Vec
 void Game::killActor(int victim, int attacker, bool head, const char* weapon) {
   if (attacker >= 0 && attacker < actorCount() && attacker != victim) {
     vitalsOf(attacker).kills++;
-    if (!useDummies_ && vitalsOf(attacker).kills >= kKillLimit && (screen_ == Screen::Playing || nrole_ == NetRole::Host)) pendingWinner_ = attacker;
+    if (teams_) ++teamScore_[teamOf(attacker)];
+    const bool won = teams_ ? teamScore_[teamOf(attacker)] >= kTeamKillLimit : vitalsOf(attacker).kills >= kKillLimit;
+    if (!useDummies_ && won && (screen_ == Screen::Playing || nrole_ == NetRole::Host)) pendingWinner_ = attacker;
   }
   char b[48];
   if (attacker >= 0 && attacker != victim && attacker < actorCount()) std::snprintf(b, sizeof b, "%s > %s%s", actorName(attacker), actorName(victim), head ? " *" : "");
@@ -278,7 +365,7 @@ void Game::botChooseGoal(Bot& b, int id) {
   // cazar: los bots agresivos van hacia la zona de un enemigo (aproximada) en vez de pasear
   if (rnd() < D.agg * 0.55f) {
     int cand[kMaxActors], n = 0;
-    for (int o = 0; o < actorCount(); ++o) if (o != id && actorAlive(o)) cand[n++] = o;
+    for (int o = 0; o < actorCount(); ++o) if (o != id && actorAlive(o) && !friends(id, o)) cand[n++] = o;
     if (n) {
       const Vec3 q = actorPos(cand[(int)(rnd() * (float)n) % n]);
       const int gi = nav_.nearest({q.x + rr(-6, 6), q.y, q.z + rr(-6, 6)});
@@ -339,7 +426,7 @@ void Game::botListen(Bot& b, int id) {
   int best = -1;
   float bd = 1e9f;
   for (int o = 0; o < actorCount(); ++o) {
-    if (o == id || !actorAlive(o) || time_ - lastShot_[o] > 0.5f) continue;
+    if (o == id || !actorAlive(o) || friends(id, o) || time_ - lastShot_[o] > 0.5f) continue;
     const float d = length(actorPos(o) - b.ps.pos);
     if (d < D.hear && d < bd) { bd = d; best = o; }
   }
@@ -483,7 +570,7 @@ void Game::botThink(Bot& b, int id, float dt) {
     int best = -1;
     float bd = 1e9f;
     for (int o = 0; o < actorCount(); ++o) {
-      if (o == id || !actorAlive(o)) continue;
+      if (o == id || !actorAlive(o) || friends(id, o)) continue;
       const Vec3 q = actorPos(o);
       const float d = length(pos - q);
       if (d < bd && d < 60 && los(eye, {q.x, q.y + 1.3f, q.z})) { bd = d; best = o; }
@@ -705,9 +792,14 @@ static Vec3 mix3(const Vec3& a, const Vec3& b, float t) { return a + (b - a) * t
 [[maybe_unused]] static const Vec3 kTeam1[6] = {{0.784f, 0.196f, 0.235f}, {0.122f, 0.616f, 0.455f}, {0.89f, 0.604f, 0.122f}, {0.482f, 0.31f, 0.816f}, {0.937f, 0.435f, 0.357f}, {0.184f, 0.498f, 0.816f}};
 
 /// Paleta de 8 colores del soldado según el atuendo: A = primario, A2 = secundario, G/Vz/E = visor y emblema luminosos.
-void Game::fillPal(ModelPal pal[8], const Loadout& lo) const {
-  const Vec3 c1 = rgbOf(lo.c1), c2 = rgbOf(lo.c2), vz = rgbOf(lo.visor), ec = rgbOf(lo.ec);
+void Game::fillPal(ModelPal pal[8], const Loadout& lo, int team) const {
+  const Vec3 c1 = team >= 0 ? teamColor(team) : rgbOf(lo.c1), vz = rgbOf(lo.visor), ec = rgbOf(lo.ec);
+  Vec3 c2 = rgbOf(lo.c2);
   pal[0] = {c1.x, c1.y, c1.z, 0};
+  if (team >= 0) {  // el secundario se apaga hacia el gris: nadie debe llevar el color del rival
+    const float g = c2.x * 0.3f + c2.y * 0.59f + c2.z * 0.11f;
+    c2 = mix3(c2, {g, g, g}, 0.85f);
+  }
   pal[1] = {c2.x, c2.y, c2.z, 0};
   pal[2] = {0.212f, 0.235f, 0.267f, 0};
   pal[3] = {0.169f, 0.188f, 0.216f, 0};
@@ -746,13 +838,17 @@ void Game::drawBot(const Bot& b, int bi) {
     }
     sp.wall = b.vit.dead ? 1.3f : b.wallD;
     animateSoldier(rg, soldier_, wm, wd ? wd->key.c_str() : "rifle", dt, b.ps.pos, b.ps.yaw, sp, sout_);
-    const Vec3 c1 = rgbOf(b.lo.c1);
+    const Vec3 c1 = teams_ ? teamColor(b.team) : rgbOf(b.lo.c1);
     ModelPal pal[8];
-    fillPal(pal, b.lo);
+    fillPal(pal, b.lo, teams_ ? b.team : -1);
     const float hit = clampf(b.flash / 0.12f, 0, 1);
     r.setEmblem(b.lo.emblem);  // calcomanía del pecho (mismo color `ec` que la paleta 6)
+    // con 12 soldados en pantalla, los lejanos (> 25 m, más con la mira) usan el modelo de pocos triángulos
+    const Vec3 dc = b.ps.pos - player_.pos;
+    const float farD = 25.0f * kBaseFov / std::max(fov_, 0.05f);
+    const bool farLod = botLod_ > 0 && botFarGpu_[bi] >= 0 && dot(dc, dc) > farD * farD;
     setSoldierLook(r, b.lo);
-    r.drawModel(botGpu_[bi], sout_.bones, SoldierModel::kJoints, pal, 8, {1.0f, 0.25f, 0.2f}, hit * 0.6f);
+    r.drawModel(farLod ? botFarGpu_[bi] : botGpu_[bi], sout_.bones, SoldierModel::kJoints, pal, 8, {1.0f, 0.25f, 0.2f}, hit * 0.6f);
     r.resetModelLook();
     r.setEmblem(-1);
     if (wm && !b.vit.dead) {

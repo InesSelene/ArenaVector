@@ -80,7 +80,7 @@ Capturas PC nuevas: `--menu --maps --settings --pause --results`, `--play` (salt
 
 ## Hecho (N5d: multijugador por Wi-Fi)
 
-`net/lan.*` (biblioteca `arena_net`, sockets POSIX no bloqueantes, sin hilos: todo avanza con `poll()` desde `Game::update`) habla el protocolo de `plugins/lan`: TCP 27961 con mensajes JSON de una línea (máx. 64 KB, hasta 7 clientes, `TCP_NODELAY`, `MSG_NOSIGNAL`) y baliza UDP 27962 cada segundo (`{"game":"arenavector","v":1,"name","players","max","port"}`) a 255.255.255.255 y a la difusión de cada interfaz. `LanHost` (acepta, lee, envía, baliza), `LanClient` (conexión no bloqueante con 6 s de espera) y `LanDiscovery` (lista de salas vistas en los últimos 3,5 s).
+`net/lan.*` (biblioteca `arena_net`, sockets POSIX no bloqueantes, sin hilos: todo avanza con `poll()` desde `Game::update`) habla el protocolo de `plugins/lan`: TCP 27961 con mensajes JSON de una línea (máx. 64 KB, hasta 12 clientes, `TCP_NODELAY`, `MSG_NOSIGNAL`) y baliza UDP 27962 cada segundo (`{"game":"arenavector","v":1,"name","players","max","port"}`) a 255.255.255.255 y a la difusión de cada interfaz. `LanHost` (acepta, lee, envía, baliza), `LanClient` (conexión no bloqueante con 6 s de espera) y `LanDiscovery` (lista de salas vistas en los últimos 3,5 s).
 
 `game/game_net.cpp` es la capa de juego, con los mismos mensajes que `Game.js`: `hello`/`welcome`/`full`/`join`/`leave`/`begin`, `st` (20 Hz: posición en coordenadas de Babylon, yaw/cabeceo con el signo de la web, `a` aire, `c` agachado, `w` arma), `ps` (10 Hz: vida, escudo, muerto, bajas, muertes, tiempo), `shot`/`fx` (trazadoras), `kill`, `spawn`, `end` (15 bajas o 600 s), `reset` (a los 8 s), `dmg`, `gr`, `proj`, `loadout`, `fall`. El anfitrión (id `h`) es la autoridad: simula sus bots (`bot0`...), valida los impactos que declara cada cliente (tope `dmg*head*pellets*1,2`, x1,35 por accesorios; golpe 50 y a menos de 4,5 m), lleva vida/escudo/bajas/reaparición y reparte el estado. Los clientes (`p1`, `p2`...) predicen su propio movimiento y disparo y no aplican daño: los demás combatientes son entradas de `bots_` con `remote = true` (sin IA; posición suavizada hacia lo recibido, 14/s, como la web). Hasta 8 combatientes entre jugadores y bots. Menú **MULTIJUGADOR** (`game/menu_net.cpp`): CREAR PARTIDA (sala con IP y puerto, bots +/-, EMPEZAR), BUSCAR EN MI WI-FI (lista por baliza) y UNIRSE POR IP (teclado numérico en pantalla, recuerda la última IP). Durante la partida la pausa y los resultados no paran la simulación; tras los resultados la ronda siguiente empieza sola. PC: `--host N [--autobegin]`, `--join IP[:puerto]`, `--multi 0|1|3|4 [--ip texto]`, `--net-wait MS`.
 
@@ -155,6 +155,19 @@ Menú MULTIJUGADOR > **POR INTERNET**: **CREAR SALA** (muestra un código de 6 d
 - **Bots**: vigilante de atascos largos (`botUnstick`: 4 s sin avanzar 1 m → replanifica y sale andando hacia un nodo libre), deslizamiento en bordes fuera de combate (`botSafe`), nunca se lanzan a la lava al saltar.
 - **Pruebas**: `bots_movilidad` (ningún bot pasa 9 s quieto ni más del 4 % del tiempo en ningún mapa), `datos_y_colision` y `bots_y_reglas` recorren todos los mapas del menú (incluido el nativo), exigen 12+ apariciones con 0,9 m libres alrededor y camino entre todas.
 - Límite: el APK web no conoce Ciudadela Cénit ni las capas nativas (el anfitrión nativo puede elegirla; con un cliente web, usar los 4 mapas clásicos).
+
+## Hecho (6 contra 6)
+
+Todas las partidas son de dos equipos de 6 (azul y rojo); los bots ocupan los puestos libres. Sustituye al todos contra todos de 15 bajas descrito más arriba.
+
+- **Reglas** (`game/rules.h`): gana el equipo que llega a 75 bajas (`kTeamKillLimit`) o el que va por delante a los 10 minutos; puede haber empate. Sin fuego amigo: balas, cohetes y granadas ignoran a los compañeros (el autodaño sigue igual).
+- **Reaparición** (`computeSides`, `spawnPosFor`): cada equipo empieza en una mitad del mapa (los dos puntos de aparición más alejados son las bases). Después se reaparece lejos y fuera de la vista de los enemigos, cerca de compañeros y sin solaparse. Un mapa nuevo solo necesita puntos suficientes a cada lado (6 o más).
+- **Red** (`game/game_net.cpp`, `net/lan.*`, `net/inet.cpp`): hasta 12 personas. Quien entra sustituye a un bot de su equipo y quien sale deja un bot; la persona 13 recibe `full`. En la sala se puede cambiar de equipo y elegir cuántos bots hay.
+- **Protocolo**: `hello.nv=2`; `tm` (equipo) en `welcome`/`players`/`join`; `ts` (marcador) en `welcome`/`ps`; `end.tw` (equipo ganador); mensaje `team`; y `sn`, que agrupa el estado de todos a 20 Hz (`[nid, x, y, z en cm, yaw, pitch en mrad, flags, arma]`). Un cliente sin `nv` sigue recibiendo `st` sueltos. Al entrar en un anfitrión sin `tm` se juega sin equipos.
+- **Interfaz**: marcador azul/rojo, compañeros en el radar y con nombre, tabla por equipos, sala con dos columnas y pantalla de VICTORIA / DERROTA / EMPATE.
+- **Rendimiento**: en Media y Alta los soldados a más de 25 m (más lejos al apuntar) usan el modelo de pocos triángulos.
+- **Pruebas** (`tests/test_teams.cpp`): `equipos_reglas`, `equipos_red` (sala llena de 12 por 127.0.0.1, relevo de bots y rechazo de la persona 13) y `equipos_partida_<mapa>` (partida entera de bots en cada mapa). `red_internet` conecta 11 pares a la vez con broker y STUN falsos.
+- Sin probar: teléfonos reales, NAT reales con 12 personas y mezcla con el APK web.
 
 ## Siguientes pasos
 

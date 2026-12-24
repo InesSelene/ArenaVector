@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
   int multiPage = -1, hostBots = -1, netWait = 0;
   bool autoBegin = false;
   std::string joinArg, ipArg;
-  bool lineup = false, poses = false;
+  bool lineup = false, poses = false, boardArg = false;
   float drag[4] = {0, 0, 0, 0}; bool dragArg = false;
   float yawArg = 0, pitchArg = 0;
   bool haveYaw = false, havePitch = false;
@@ -78,7 +78,7 @@ int main(int argc, char** argv) {
     else if (a == "--ads") adsArg = true;
     else if (a == "--reload") reloadFrame = std::atoi(next());
     else if (a == "--spawn") spawnArg = std::atoi(next());
-    else if (a == "--bots") botsArg = std::atoi(next());                 // número de bots (por defecto 5)
+    else if (a == "--bots") botsArg = std::atoi(next());                 // número de bots (por defecto 11: 6 contra 6)
     else if (a == "--lookbot") lookBot = true;                           // en el último fotograma se coloca la cámara frente al bot 1
     else if (a == "--dummies") dummiesArg = true;                        // muñecos inmóviles en lugar de bots (pruebas)
     else if (a == "--time") timeArg = (float)std::atof(next());       // fase del día 0..1 (0 mediodía, 0.5 medianoche)
@@ -99,9 +99,10 @@ int main(int argc, char** argv) {
     else if (a == "--autobegin") autoBegin = true;                      // el anfitrión empieza al entrar el primer cliente
     else if (a == "--net-wait") netWait = std::atoi(next());            // ms de espera por fotograma (las capturas van más rápido que la red)
     else if (a == "--grenade") grenadeFrame = std::atoi(next());       // pulsa GRANADA en ese fotograma
-    else if (a == "--lineup") lineup = true;
-    else if (a == "--poses") poses = true;
-    else if (a == "--drag" && i + 1 < argc) { dragArg = std::sscanf(argv[++i], "%f,%f,%f,%f", &drag[0], &drag[1], &drag[2], &drag[3]) == 4; }  // arrastre en menús: pulsa en x0,y0, mueve a x1,y1 y suelta (fotogramas -60..-30)                              // fila de soldados quietos con poses: reposo, agachado, recarga, golpe, caída atrás, de rodillas                           // en el último fotograma, los bots posan en fila delante de la cámara
+    else if (a == "--lineup") lineup = true;                           // en el último fotograma, los bots posan en fila delante de la cámara
+    else if (a == "--board") boardArg = true;                            // marcador completo abierto (capturas)
+    else if (a == "--poses") poses = true;                             // fila de soldados quietos con poses: reposo, agachado, recarga, golpe, caída atrás, de rodillas
+    else if (a == "--drag" && i + 1 < argc) { dragArg = std::sscanf(argv[++i], "%f,%f,%f,%f", &drag[0], &drag[1], &drag[2], &drag[3]) == 4; }  // arrastre en menús: pulsa en x0,y0, mueve a x1,y1 y suelta (fotogramas -60..-30)
     else if (a == "--play") playArg = true;                              // sin menú: directo a la partida
     else if (a == "--size") std::sscanf(next(), "%dx%d", &W, &H);
     else if (a == "--quality") { std::string v = next(); q = v == "baja" ? Quality::Baja : (v == "media" ? Quality::Media : Quality::Alta); }
@@ -251,6 +252,7 @@ int main(int argc, char** argv) {
     in.jump = keys[SDL_SCANCODE_SPACE];
     if (!touchArg) in.crouch = keys[SDL_SCANCODE_C] || keys[SDL_SCANCODE_LCTRL];
     if (!touchArg) in.board = keys[SDL_SCANCODE_TAB];
+    if (boardArg) in.board = true;
     if (shot) {  // guion de captura
       in.fire = frame >= fireFrom && frame < fireFrames;
       in.ads = adsArg;
@@ -301,7 +303,7 @@ int main(int argc, char** argv) {
     Uint64 now = SDL_GetPerformanceCounter();
     float dt = (float)((double)(now - last) / (double)SDL_GetPerformanceFrequency());
     last = now;
-    if (autoBegin && game.netRole() == Game::NetRole::Host && !game.netStarted() && game.netPlayers() > 1 + (hostBots > 0 ? hostBots : 0)) game.netBegin();
+    if (autoBegin && game.netRole() == Game::NetRole::Host && !game.netStarted() && game.netPlayers() > 1) game.netBegin();
     if (netWait > 0) SDL_Delay((Uint32)netWait);
     game.update(shot ? 1.0f / 60.0f : dt, in);  // en captura el tiempo es simulado: resultado determinista
     game.render(in);
