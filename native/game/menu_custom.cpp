@@ -132,7 +132,10 @@ void Game::layoutCustom() {
       float tx[kCats + 1]; tx[0] = 0;
       for (int i = 0; i < kCats; ++i) tx[i + 1] = tx[i] + ui::textWidth(ui::Reg, 19 * k, ui::upper(kCatNames[i]), 3.4f * k) + 34 * k;
       const float maxS = std::max(0.0f, tx[kCats] - pw), want = std::max(0.0f, std::min(maxS, (tx[custCat_] + tx[custCat_ + 1]) * 0.5f - pw * 0.5f));
-      tabScroll_ += (want - tabScroll_) * 0.25f;
+      tabMax_ = maxS;
+      tabStrip_[0] = px; tabStrip_[1] = 70 * k; tabStrip_[2] = px + pw; tabStrip_[3] = 116 * k;
+      if (!tabManual_) tabScroll_ += (want - tabScroll_) * 0.25f;  // tras arrastrar con el dedo se queda donde lo dejó hasta elegir otra pestaña
+      tabScroll_ = std::max(0.0f, std::min(maxS, tabScroll_));
       for (int i = 0; i < kCats; ++i) {
         const float x = px + tx[i] - tabScroll_, w = tx[i + 1] - tx[i];
         if (x + w < px + 2 || x > px + pw - 2) continue;
@@ -229,7 +232,7 @@ void Game::layoutCustom() {
 bool Game::customAction(int id) {
   if (screen_ == Screen::Customize) {
     Loadout l = lo_;
-    if (id >= CatBase && id < CatBase + kCats) { custCat_ = id - CatBase; return true; }
+    if (id >= CatBase && id < CatBase + kCats) { custCat_ = id - CatBase; tabManual_ = false; return true; }
     if (id >= OptBase && id < OptBase + 12) {
       const int i = id - OptBase;
       switch (custCat_) { case 0: l.helmet = i; break; case 1: l.chest = i; break; case 2: l.shoulderL = i; break; case 3: l.shoulder = i; break; case 4: l.knee = i; break; case 5: l.pack = i; break; case 6: l.emblem = i; break; default: break; }
