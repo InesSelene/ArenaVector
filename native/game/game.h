@@ -235,6 +235,7 @@ class Game {
   void botSafe(const Bot& b, float& wx, float& wz, float dist) const;
   void botAlert(Bot& b, const Vec3& from);
   void drawBot(const Bot& b, int bi);
+  static void setSoldierLook(Renderer& r, const Loadout& lo);
   void addFeed(const char* text);
   bool applyPads(PlayerState& s);
   float rnd() { return brng_.uni(); }

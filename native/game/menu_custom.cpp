@@ -478,7 +478,9 @@ void Game::drawPreview3D(const CameraView& cam) {
   ModelPal pal[8];
   fillPal(pal, lo_);
   r.setEmblem(lo_.emblem);
+  setSoldierLook(r, lo_);
   r.drawModel(prevGpu_, sout_.bones, SoldierModel::kJoints, pal, 8, {0, 0, 0}, 0);
+  r.resetModelLook();
   r.setEmblem(-1);
   if (wm) {
     float magY, slideZ; bool magHide;

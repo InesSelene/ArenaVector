@@ -669,6 +669,13 @@ void Game::fillPal(ModelPal pal[8], const Loadout& lo) const {
   pal[7] = pal[0];
 }
 
+/// Acabado de la armadura (FIN de soldier.js: Mate, Satinado, Metálico) -> especular y potencia del shader de modelos.
+void Game::setSoldierLook(Renderer& r, const Loadout& lo) {
+  static const float kFin[3][2] = {{0.18f, 24.0f}, {0.6f, 80.0f}, {1.0f, 200.0f}};
+  const int f = lo.fin < 0 ? 0 : (lo.fin > 2 ? 2 : lo.fin);
+  r.setModelLook(kFin[f][0], kFin[f][1], true);
+}
+
 void Game::drawBot(const Bot& b, int bi) {
   Renderer& r = renderer_;
   if (soldierOk_ && botGpu_[bi] >= 0) {
@@ -696,7 +703,9 @@ void Game::drawBot(const Bot& b, int bi) {
     fillPal(pal, b.lo);
     const float hit = clampf(b.flash / 0.12f, 0, 1);
     r.setEmblem(b.lo.emblem);  // calcomanía del pecho (mismo color `ec` que la paleta 6)
+    setSoldierLook(r, b.lo);
     r.drawModel(botGpu_[bi], sout_.bones, SoldierModel::kJoints, pal, 8, {1.0f, 0.25f, 0.2f}, hit * 0.6f);
+    r.resetModelLook();
     r.setEmblem(-1);
     if (wm && !b.vit.dead) {
       float magY, slideZ; bool magHide;
