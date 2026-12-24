@@ -15,13 +15,14 @@ namespace av {
 namespace {
 enum Id {
   Play = 1, PickMap, OpenSettings, Back,
-  MapBase = 10, MapRandom = 14,
+  MapBase = 10, MapRandom = 19,
   QLow = 20, QMid, QHigh, SensDown = 30, SensUp, VolDown, VolUp, Fps30 = 40, Fps60, FpsMax,
   Resume = 50, ToMenu, Again,
   OpenCustom = 60, OpenArmory, OpenMulti
 };
 struct MapEntry { const char* id; const char* label; };
-const MapEntry kMaps[4] = {{"kepler", "ESTACIÓN KEPLER"}, {"foundry", "FUNDICIÓN ÍGNEA"}, {"glacier", "DOMO GLACIAR"}, {"garden", "JARDÍN ORBITAL"}};
+constexpr int kMapCount = 5;
+const MapEntry kMaps[kMapCount] = {{"kepler", "ESTACIÓN KEPLER"}, {"foundry", "FUNDICIÓN ÍGNEA"}, {"glacier", "DOMO GLACIAR"}, {"garden", "JARDÍN ORBITAL"}, {"zenith", "CIUDADELA CÉNIT"}};
 }  // namespace
 
 void Game::initSettings(const std::string& prefFile, const Settings& defaults) {
@@ -69,8 +70,8 @@ bool Game::startMatch() {
   std::string id = set_.map;
   if (id == "random") {  // al azar según el reloj, distinto del mapa actual
     const long long t = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    int k = (int)(t % 4);
-    if (id = kMaps[k].id, id == map_.id) id = kMaps[(k + 1) % 4].id;
+    int k = (int)(t % kMapCount);
+    if (id = kMaps[k].id, id == map_.id) id = kMaps[(k + 1) % kMapCount].id;
   }
   return startMatchOn(id);
 }
@@ -94,11 +95,12 @@ bool Game::startMatchOn(const std::string& id) {
 
 void Game::endMatch(int winner) {
   resWinner_ = winner;
+  resTeam_ = teamScore_[0] == teamScore_[1] ? -1 : (teamScore_[0] > teamScore_[1] ? 0 : 1);
   resN_ = 0;
   for (int i = 0; i < actorCount() && resN_ < kMaxActors; ++i) {
     if (i > 0 && bots_[(size_t)(i - 1)].gone) continue;
     ResultRow& q = res_[resN_++];
-    q.name = actorName(i); q.kills = vitalsOf(i).kills; q.deaths = vitalsOf(i).deaths; q.me = i == 0;
+    q.name = actorName(i); q.kills = vitalsOf(i).kills; q.deaths = vitalsOf(i).deaths; q.me = i == 0; q.team = teamOf(i);
   }
   roundOver_ = true; nEndT_ = 8.0f;
   netEnded(winner);
@@ -107,15 +109,53 @@ void Game::endMatch(int winner) {
 }
 
 void Game::debugScores() {
-  for (size_t i = 0; i < bots_.size(); ++i) { bots_[i].vit.kills = 15 - 2 * (int)i - (int)(i % 2); bots_[i].vit.deaths = 4 + (int)i * 2; }
+  for (size_t i = 0; i < bots_.size(); ++i) { bots_[i].vit.kills = std::max(0, 11 - (int)i); bots_[i].vit.deaths = 4 + (int)i * 2; }
   pv_.kills = 9; pv_.deaths = 7;
+  teamScore_[0] = teamScore_[1] = 0;
+  for (int i = 0; i < actorCount(); ++i) teamScore_[teamOf(i)] += vitalsOf(i).kills;
   endMatch(1);
+}
+
+/// Resultados por equipos: título, marcador grande y una columna de seis por equipo (la propia a la izquierda).
+void Game::drawTeamResults(float k) {
+  const float W = (float)renderer_.width(), cx = W * 0.5f;
+  char b[64];
+  ui::textIn(ui::Semi, 54 * k, 0, W, 62 * k, iWon() ? "VICTORIA" : (resTeam_ < 0 ? "EMPATE" : "DERROTA"), iWon() ? ui::col::warm : ui::col::ink, ui::Center, 10 * k, false);
+  const float cw = 520 * k, gap = 24 * k, rh = 48 * k, y0 = 118 * k;
+  for (int c = 0; c < 2; ++c) {
+    const int team = c == 0 ? pteam_ : 1 - pteam_;
+    const Vec3 tc = teamColor(team);
+    const ui::Color col{std::min(1.0f, tc.x + 0.12f), std::min(1.0f, tc.y + 0.12f), std::min(1.0f, tc.z + 0.12f), 1};
+    const float x = c == 0 ? cx - gap * 0.5f - cw : cx + gap * 0.5f, hh = 84 * k;
+    ui::fill(ui::box(x, y0, cw, hh + 34 * k + kTeamSize * rh + 12 * k), ui::col::steelTop, ui::col::steelBot);
+    ui::fillH(ui::box(x, y0, cw, hh), ui::alpha(col, 0.75f), ui::alpha(col, 0.25f));
+    ui::stroke(ui::box(x, y0, cw, hh + 34 * k + kTeamSize * rh + 12 * k), std::max(1.0f, 1.3f * k), resTeam_ == team ? ui::col::warm : ui::col::line);
+    ui::textIn(ui::Semi, 30 * k, x + 20 * k, 300 * k, y0 + hh * 0.5f, team == 0 ? "EQUIPO AZUL" : "EQUIPO ROJO", ui::col::white, ui::Left, 3 * k, true);
+    std::snprintf(b, sizeof b, "%d", teamScore_[team]);
+    ui::textIn(ui::Bold, 58 * k, x + cw - 170 * k, 150 * k, y0 + hh * 0.5f, b, ui::col::white, ui::Right, 0, false);
+    float y = y0 + hh;
+    ui::textIn(ui::Reg, 16 * k, x + 20 * k, 200 * k, y + 19 * k, "JUGADOR", ui::col::mut, ui::Left, 2 * k, false);
+    ui::textIn(ui::Reg, 16 * k, x + cw - 250 * k, 110 * k, y + 19 * k, "BAJAS", ui::col::mut, ui::Right, 2 * k, false);
+    ui::textIn(ui::Reg, 16 * k, x + cw - 130 * k, 110 * k, y + 19 * k, "MUERTES", ui::col::mut, ui::Right, 2 * k, false);
+    y += 34 * k;
+    for (int i = 0; i < resN_; ++i) {
+      const ResultRow& q = res_[i];
+      if (q.team != team) continue;
+      if (q.me) ui::fillH(ui::box(x, y, cw, rh - 3 * k), ui::alpha(ui::col::neon, 0.3f), ui::alpha(ui::col::neon, 0.05f));
+      const ui::Color tx = q.me ? ui::col::acc : ui::col::ink;
+      const float cy = y + (rh - 3 * k) * 0.5f;
+      ui::textIn(ui::Semi, 23 * k, x + 20 * k, 260 * k, cy, q.me ? "TÚ" : ui::upper(q.name), tx, ui::Left, 1.5f * k, true);
+      std::snprintf(b, sizeof b, "%d", q.kills); ui::textIn(ui::Semi, 23 * k, x + cw - 250 * k, 110 * k, cy, b, tx, ui::Right, 0, false);
+      std::snprintf(b, sizeof b, "%d", q.deaths); ui::textIn(ui::Semi, 23 * k, x + cw - 130 * k, 110 * k, cy, b, tx, ui::Right, 0, false);
+      y += rh;
+    }
+  }
 }
 
 void Game::layoutUi() {
   if (screen_ == Screen::Customize || screen_ == Screen::Armory) { layoutCustom(); return; }
   if (screen_ == Screen::Multi) { layoutMulti(); return; }
-  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = H / 720.0f;
+  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = uiDesignH(W, H) / 720.0f;
   uiN_ = 0;
   // lista de filas a la izquierda como el menú web: x 115, ancho 665, filas de 79 px
   const float rx = 115 * k, rw = 665 * k, ry = 137 * k, rp = 79 * k, rh = 78 * k;
@@ -144,9 +184,9 @@ void Game::layoutUi() {
       break;
     }
     case Screen::Maps:
-      for (int i = 0; i < 4; ++i) row(i, kMaps[i].label, MapBase + i, set_.map == kMaps[i].id);
-      row(4, "ALEATORIO", MapRandom, set_.map == "random");
-      row(5, "VOLVER", Back);
+      for (int i = 0; i < kMapCount; ++i) row(i, kMaps[i].label, MapBase + i, set_.map == kMaps[i].id);
+      row(kMapCount, "ALEATORIO", MapRandom, set_.map == "random");
+      row(kMapCount + 1, "VOLVER", Back);
       break;
     case Screen::Settings: {
       row(0, "CALIDAD", 0); row(1, "SENSIBILIDAD", 0); row(2, "VOLUMEN", 0); row(3, "LÍMITE DE FPS", 0); row(4, "VOLVER", Back);
@@ -194,7 +234,7 @@ void Game::uiAction(int id) {
     case Resume: screen_ = Screen::Playing; break;
     case ToMenu: netLeave(); screen_ = Screen::Menu; break;
     default:
-      if (id >= MapBase && id < MapBase + 4) { set_.map = kMaps[id - MapBase].id; applySettings(true); screen_ = Screen::Menu; }
+      if (id >= MapBase && id < MapBase + kMapCount) { set_.map = kMaps[id - MapBase].id; applySettings(true); screen_ = Screen::Menu; }
       else if (id == MapRandom) { set_.map = "random"; applySettings(true); screen_ = Screen::Menu; }
       break;
   }
@@ -280,7 +320,7 @@ void paintBtn(const Game::UiBtn& b, float k, float s, float an, float flash) {
 
 void Game::drawUi() {
   Renderer& r = renderer_;
-  const float W = (float)r.width(), H = (float)r.height(), k = H / 720.0f, s = H / 400.0f, cx = W * 0.5f;
+  const float W = (float)r.width(), H = (float)r.height(), k = uiDesignH(W, H) / 720.0f, s = uiDesignH(W, H) / 400.0f, cx = W * 0.5f;
   layoutUi();
   ui::begin(r);
   const bool results = screen_ == Screen::Results, showcase = screen_ == Screen::Customize || screen_ == Screen::Armory;
@@ -331,7 +371,7 @@ void Game::drawUi() {
     case Screen::Maps: title = "MAPA"; break;
     case Screen::Settings: title = "AJUSTES"; break;
     case Screen::Paused: title = "PAUSA"; break;
-    case Screen::Results: title = resWinner_ == 0 ? "VICTORIA" : "FIN DE PARTIDA"; break;
+    case Screen::Results: title = iWon() ? "VICTORIA" : (!teams_ ? "FIN DE PARTIDA" : (resTeam_ < 0 ? "EMPATE" : "DERROTA")); break;
     case Screen::Multi: title = "MULTIJUGADOR"; break;
     default: break;
   }
@@ -368,7 +408,7 @@ void Game::drawUi() {
     ui::textIn(ui::Reg, 20 * k, px + 92 * k, 300 * k, py + 62 * k, "SOLDADO · NIVEL 1", ui::col::dim, ui::Left, 3 * k, true);
     ui::textIn(ui::Semi, 28 * k, px + pw - 190 * k, 150 * k, py + 28 * k, "0", ui::col::ink, ui::Right, 0, false);
     ui::textIn(ui::Reg, 17 * k, px + pw - 36 * k, 30 * k, py + 33 * k, "cR", ui::col::dim, ui::Left, 0, false);
-    ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 632 * k, "Combate contra bots en el mapa elegido.", ui::col::dim, ui::Left, 0, true);
+    ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 632 * k, "6 contra 6 con bots en el mapa elegido.", ui::col::dim, ui::Left, 0, true);
     if (nErrT_ > 0 && !nErr_.empty()) ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 670 * k, ui::upper(nErr_.c_str()), ui::col::warm, ui::Left, 1 * k, true);
   }
   if (screen_ == Screen::Paused) ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 470 * k, "Partida en pausa.", ui::col::dim, ui::Left, 0, true);
@@ -377,9 +417,10 @@ void Game::drawUi() {
     std::snprintf(b, sizeof b, "NUEVA RONDA EN %d", (int)std::ceil(std::max(0.0f, nEndT_)));
     ui::textIn(ui::Reg, 22 * k, 0, W, H - 120 * k, b, ui::col::dim, ui::Center, 3 * k, true);
   }
-  if (results) {
+  if (results && teams_) drawTeamResults(k);
+  if (results && !teams_) {
     char b[64];
-    ui::textIn(ui::Semi, 54 * k, 0, W, 70 * k, ui::upper(title), resWinner_ == 0 ? ui::col::warm : ui::col::ink, ui::Center, 10 * k, false);
+    ui::textIn(ui::Semi, 54 * k, 0, W, 70 * k, ui::upper(title), iWon() ? ui::col::warm : ui::col::ink, ui::Center, 10 * k, false);
     if (resWinner_ == 0) std::snprintf(b, sizeof b, "GANAS LA PARTIDA CON %d BAJAS", pv_.kills);
     else std::snprintf(b, sizeof b, "GANA %s CON %d BAJAS", actorName(resWinner_), vitalsOf(resWinner_).kills);
     ui::textIn(ui::Reg, 24 * k, 0, W, 122 * k, ui::upper(b), ui::col::dim, ui::Center, 4 * k, true);

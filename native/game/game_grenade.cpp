@@ -66,7 +66,7 @@ void Game::explodeGrenade(const Grenade& g) {
   const Vec3 c = g.pos;
   boomFx(c, kBlast);
   for (int a = 0; a < actorCount(); ++a) {
-    if (!actorAlive(a)) continue;
+    if (!actorAlive(a) || friends(g.owner, a)) continue;
     const Vec3 ap = actorPos(a), tp{ap.x, ap.y + 1.0f, ap.z};
     const float d = length(tp - c);
     if (d >= kBlast) continue;

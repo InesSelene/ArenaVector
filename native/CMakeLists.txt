@@ -46,6 +46,7 @@ add_library(arena_core STATIC
   engine/gltf_loader.cpp
   engine/model.cpp
   engine/data.cpp
+  engine/mapkit.cpp
   engine/weapon.cpp
   engine/audio.cpp
   engine/collision.cpp
@@ -108,6 +109,10 @@ else()
     target_compile_definitions(arena_bot_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
     target_link_libraries(arena_bot_tests PRIVATE arena_game)
     add_test(NAME bots_y_reglas COMMAND arena_bot_tests)
+    add_executable(arena_mobility_tests tests/test_bot_mobility.cpp)
+    target_compile_definitions(arena_mobility_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
+    target_link_libraries(arena_mobility_tests PRIVATE arena_game)
+    add_test(NAME bots_movilidad COMMAND arena_mobility_tests)
     add_executable(arena_model_tests tests/test_models.cpp)
     target_compile_definitions(arena_model_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
     target_link_libraries(arena_model_tests PRIVATE arena_game)
@@ -124,6 +129,14 @@ else()
     target_compile_definitions(arena_net_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
     target_link_libraries(arena_net_tests PRIVATE arena_game)
     add_test(NAME red_lan COMMAND arena_net_tests)
+    add_executable(arena_team_tests tests/test_teams.cpp)
+    target_compile_definitions(arena_team_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
+    target_link_libraries(arena_team_tests PRIVATE arena_game)
+    add_test(NAME equipos_reglas COMMAND arena_team_tests reglas)
+    add_test(NAME equipos_red COMMAND arena_team_tests red)
+    foreach(M kepler foundry glacier garden zenith)
+      add_test(NAME equipos_partida_${M} COMMAND arena_team_tests sim ${M})
+    endforeach()
     add_executable(arena_inet_tests tests/test_inet.cpp)
     target_link_libraries(arena_inet_tests PRIVATE arena_net pthread)
     add_test(NAME red_internet COMMAND arena_inet_tests)

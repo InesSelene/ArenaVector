@@ -12,7 +12,7 @@
 namespace av {
 
 namespace {
-enum Id { OpenMulti = 62, Host = 100, Search, ByIp, Inet = 106, InetHostBtn, InetJoinBtn, BotsDown = 110, BotsUp, Start, RoomBase = 120, Connect = 130, Digit = 140, Dot = 150, Del = 151, kBack = 4 };
+enum Id { OpenMulti = 62, Host = 100, Search, ByIp, Inet = 106, InetHostBtn, InetJoinBtn, BotsDown = 110, BotsUp, Start, SwitchTeam, RoomBase = 120, Connect = 130, Digit = 140, Dot = 150, Del = 151, kBack = 4 };
 }
 
 std::string inetPlain(const std::string& s) {  // texto del HUD: mayúsculas sin acentos
@@ -37,12 +37,12 @@ void Game::openMulti(int page, const std::string& ip) {
 }
 
 void Game::layoutMulti() {
-  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = H / 720.0f, cx = W * 0.5f;
+  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = uiDesignH(W, H) / 720.0f, cx = W * 0.5f;
   uiN_ = 0;
   auto add = [&](float x, float y, float w, float h, const char* label, int id, bool sel = false) {
     if (uiN_ >= 48) return;
     UiBtn b{x - w * 0.5f, y - h * 0.5f, w, h, label, id, sel, false, 0};
-    b.kind = (id == BotsDown || id == BotsUp || (id >= Digit && id <= Del && id != 0)) ? KChip : (id == Start || id == Connect || id == kBack || id == 0) ? KGhost : KBtn;
+    b.kind = (id == BotsDown || id == BotsUp || id == SwitchTeam || (id >= Digit && id <= Del && id != 0)) ? KChip : (id == Start || id == Connect || id == kBack || id == 0) ? KGhost : KBtn;
     if (nMulti_ == 0 || nMulti_ == 3) { b.kind = KBtn; }
     ui_[uiN_++] = b;
   };
@@ -63,15 +63,18 @@ void Game::layoutMulti() {
       break;
     case 7: add(cx, H - 90 * k, 400 * k, bh, "CANCELAR", kBack); break;
     case 1: {
-      std::snprintf(lbl[0], sizeof lbl[0], "BOTS: %d", nHostBots_);
-      add(cx - 150 * k, H * 0.69f, 90 * k, bh, "-", BotsDown);
-      add(cx, H * 0.69f, 190 * k, bh, lbl[0], 0);
-      add(cx + 150 * k, H * 0.69f, 90 * k, bh, "+", BotsUp);
+      std::snprintf(lbl[0], sizeof lbl[0], "BOTS: %d", netBotTarget());
+      add(cx - 380 * k, H * 0.775f, 70 * k, bh * 0.82f, "-", BotsDown);
+      add(cx - 245 * k, H * 0.775f, 190 * k, bh * 0.82f, lbl[0], 0);
+      add(cx - 105 * k, H * 0.775f, 70 * k, bh * 0.82f, "+", BotsUp);
+      add(cx + 215 * k, H * 0.775f, 400 * k, bh * 0.82f, "CAMBIAR DE EQUIPO", SwitchTeam);
       add(cx - 215 * k, H - 90 * k, 400 * k, bh, "EMPEZAR", Start, true);
       add(cx + 215 * k, H - 90 * k, 400 * k, bh, "CANCELAR", kBack);
       break;
     }
-    case 2: add(cx, H - 90 * k, 400 * k, bh, "SALIR", kBack); break;
+    case 2:
+      if (teams_ && !nRoom_.empty()) add(cx, H * 0.775f, 400 * k, bh * 0.82f, "CAMBIAR DE EQUIPO", SwitchTeam);
+      add(cx, H - 90 * k, 400 * k, bh, "SALIR", kBack); break;
     case 3: {
       const int n = std::min(netRoomCount(), 6);
       for (int i = 0; i < n; ++i) {
@@ -114,8 +117,9 @@ bool Game::multiAction(int id) {
   }
   if (id == InetJoinBtn) { ipText_.clear(); nMulti_ = 6; return true; }
   if (id == ByIp) { ipText_ = set_.lastIp; nMulti_ = 4; return true; }
-  if (id == BotsDown) { nHostBots_ = std::max(0, nHostBots_ - 1); return true; }
-  if (id == BotsUp) { int r = 0; for (const Bot& b : bots_) r += b.remote && !b.gone; nHostBots_ = std::min(kMaxBots - r - 0, nHostBots_ + 1); nHostBots_ = std::min(nHostBots_, 6); return true; }
+  if (id == BotsDown) { nHostBots_ = std::max(0, netBotTarget() - 1); return true; }
+  if (id == SwitchTeam) { netSwitchTeam(); return true; }
+  if (id == BotsUp) { nHostBots_ = std::min(kMaxBots, netBotTarget() + 1); return true; }
   if (id == Start) { netBegin(); return true; }
   if (id >= RoomBase && id < RoomBase + 6) {
     const NetRoom r = netRoom(id - RoomBase);
@@ -148,9 +152,32 @@ bool Game::multiAction(int id) {
   return false;
 }
 
+/// Sala de espera: los dos equipos con sus seis puestos; los que nadie ocupa serán bots (o quedarán libres).
+void Game::drawRoomTeams(float k, float y0) {
+  Renderer& r = renderer_;
+  const float cx = (float)r.width() * 0.5f, cw = 400 * k, rh = 34 * k, hh = 36 * k;
+  int bots = nrole_ == NetRole::Host ? netBotTarget() : 0;
+  int cnt[2] = {netHumans(0), netHumans(1)}, bt[2] = {0, 0};
+  for (; bots > 0; --bots) { const int t = cnt[0] + bt[0] == cnt[1] + bt[1] ? 1 - pteam_ : (cnt[0] + bt[0] < cnt[1] + bt[1] ? 0 : 1); ++bt[t]; }  // mismo reparto que setupBots
+  for (int c = 0; c < (teams_ ? 2 : 1); ++c) {
+    const Vec3 tc = teamColor(c);
+    const float x = c == 0 ? cx - cw - 15 * k : cx + 15 * k;
+    r.hudRect(x, y0, cw, hh + kTeamSize * rh + 6 * k, 0.03f, 0.06f, 0.1f, 0.85f);
+    r.hudRect(x, y0, cw, hh, tc.x, tc.y, tc.z, 0.75f);
+    hudText(r, x + 14 * k, y0 + 7 * k, 2.4f * k, c == 0 ? "EQUIPO AZUL" : "EQUIPO ROJO", 1, 1, 1, 1);
+    float y = y0 + hh + 6 * k;
+    int n = 0;
+    auto row = [&](const char* s, float cr, float cg, float cb) { if (n++ < kTeamSize) { hudText(r, x + 14 * k, y, 2.2f * k, s, cr, cg, cb, 1); y += rh; } };
+    if (pteam_ == c) row(set_.name.c_str(), 0.5f, 0.95f, 1.0f);
+    for (const Bot& b : bots_) if (!b.gone && b.remote && b.team == c) row(b.nameBuf, 0.92f, 0.92f, 0.92f);
+    for (int i = 0; i < bt[c]; ++i) row("BOT", 0.5f, 0.58f, 0.66f);
+    while (n < kTeamSize) row("LIBRE", 0.36f, 0.42f, 0.48f);
+  }
+}
+
 void Game::drawMulti() {
   Renderer& r = renderer_;
-  const float W = (float)r.width(), H = (float)r.height(), k = std::max(1.0f, H / 720.0f), cx = W * 0.5f;
+  const float W = (float)r.width(), H = (float)r.height(), k = std::max(1.0f, uiDesignH(W, H) / 720.0f), cx = W * 0.5f;
   char b[96];
   auto line = [&](float y, float sc, const char* s, float cr, float cg, float cb) { hudTextCentered(r, cx, y, sc * k, s, cr, cg, cb, 1.0f); };
   if (nErrT_ > 0 && !nErr_.empty()) line(H * 0.22f, 2.6f, nErr_.c_str(), 1.0f, 0.55f, 0.35f);
@@ -194,35 +221,16 @@ void Game::drawMulti() {
       line(H * 0.22f, 2.8f, b, 0.5f, 0.95f, 1.0f);
       std::snprintf(b, sizeof b, "TU IP: %s   PUERTO %d", ip.empty() ? "(sin red)" : ip.c_str(), nhost_.port());
       line(H * 0.28f, 2.4f, b, 0.9f, 0.9f, 0.6f);
-      std::snprintf(b, sizeof b, "MAPA: %s   JUGADORES: %d/8", nMap_.c_str(), netPlayers());
+      std::snprintf(b, sizeof b, "MAPA: %s   JUGADORES: %d/%d   6 VS 6", nMap_.c_str(), netPlayers(), net::kMaxPlayers);
       line(H * 0.33f, 2.4f, b, 0.75f, 0.85f, 0.95f);
-      float y = H * 0.40f;
-      hudText(r, cx - 160 * k, y, 2.4f * k, set_.name.c_str(), 0.5f, 0.9f, 1.0f, 1.0f);
-      hudText(r, cx + 60 * k, y, 2.0f * k, "(ANFITRION)", 0.6f, 0.7f, 0.8f, 1.0f);
-      y += 26 * k;
-      for (const Bot& bo : bots_) {
-        if (bo.gone || !bo.remote) continue;
-        hudText(r, cx - 160 * k, y, 2.4f * k, bo.nameBuf, 0.92f, 0.92f, 0.92f, 1.0f);
-        y += 26 * k;
-      }
-      std::snprintf(b, sizeof b, "+ %d BOTS", nHostBots_);
-      hudText(r, cx - 160 * k, y, 2.2f * k, b, 0.6f, 0.7f, 0.8f, 1.0f);
+      drawRoomTeams(k, H * 0.385f);
       break;
     }
     case 2:
       std::snprintf(b, sizeof b, "SALA: %s", nRoom_.empty() ? "CONECTANDO..." : nRoom_.c_str());
       line(H * 0.25f, 3.0f, b, 0.5f, 0.95f, 1.0f);
       line(H * 0.32f, 2.4f, nRoom_.empty() ? "ESPERANDO AL ANFITRION" : "ESPERANDO A QUE EL ANFITRION EMPIECE", 0.75f, 0.85f, 0.95f);
-      {
-        float y = H * 0.40f;
-        hudText(r, cx - 160 * k, y, 2.4f * k, set_.name.c_str(), 0.5f, 0.9f, 1.0f, 1.0f);
-        y += 28 * k;
-        for (const Bot& bo : bots_) {
-          if (bo.gone) continue;
-          hudText(r, cx - 160 * k, y, 2.4f * k, bo.nameBuf[0] ? bo.nameBuf : bo.name, 0.92f, 0.92f, 0.92f, 1.0f);
-          y += 28 * k;
-        }
-      }
+      if (!nRoom_.empty()) drawRoomTeams(k, H * 0.385f);
       break;
     case 3:
       line(H * 0.22f, 2.6f, "PARTIDAS ENCONTRADAS EN TU WI-FI", 0.75f, 0.85f, 0.95f);

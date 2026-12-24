@@ -36,9 +36,15 @@ struct Bot {
   WeaponState wpn;
   float nrT = 0, nrD = 1, nAds = 0;      // jugador remoto: recarga en curso (restante/duración, mensaje `reload`) y apuntado (`ads`)
   bool nrSent = false;                   // anfitrión: ya se difundió la recarga de este bot
+  float hitSide = 0;                     // lado del último golpe (-1 izq., +1 der.): el torso se tuerce hacia ahí (soldierHit)
+  int fallDir = -1;                      // caída al morir: -1 atrás, +1 delante, 0 de rodillas (sin sitio) (soldierFall)
+  float fallRoll = 0.15f;                // giro lateral de la caída
+  mutable float wallD = 1.3f, wallT = 0; // metros libres delante (rayo cada 0,1 s): cerca de una pared recoge el arma
   bool crouch = false, remote = false;  // remote: jugador de red (sin IA; su estado llega por la red)
   bool gone = false;             // hueco libre (el jugador de red salió): ni se dibuja ni cuenta
   char nid[12] = "";             // id de red del protocolo LAN ("h", "p1", "bot0"...)
+  int team = 1;                  // equipo: 0 = azul, 1 = rojo
+  bool batch = false;            // anfitrión: el cliente entiende el estado agrupado (`sn`); la web no
   int conn = -1;                 // anfitrión: conexión TCP del jugador remoto (-1 = bot propio)
   Vec3 tp;                       // destino recibido por la red (se suaviza hacia él)
   float tyaw = 0, tpitch = 0;
@@ -58,6 +64,9 @@ struct Bot {
   float grenCd = 0;
   float strafeT = 0, jumpT = 2, pauseT = 0, pulseT = 0, refT = 0, rpT = 0, lost = 0, animT = 0, flash = 0, muzzle = 0, deadT = 0;
   int strafe = 1, stuck = 0;
+  // vigilante de atascos largos: si en 4 s no avanza 1 m, se replanifica y sale andando hacia un nodo libre
+  Vec3 wdPos;
+  float wdT = 0, escT = 0, escX = 0, escZ = 0;
   bool flanked = false;
   Vec3 ref;
   // --- arma que busca ---

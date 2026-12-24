@@ -150,6 +150,21 @@ int main(int argc, char** argv) {
   const float headY1 = o.bones[hi].m[13] + o.bones[hi].m[1] * s.joint[hi].world.x + o.bones[hi].m[5] * s.joint[hi].world.y + o.bones[hi].m[9] * s.joint[hi].world.z;
   (void)hp;
   CHECK(headY1 < 0.6f, "el soldado muerto debe estar tumbado (cabeza a %.2f)", headY1);
+  auto headY = [&](const SoldierOut& q) { const Mat4& m = q.bones[hi]; const Vec3& w = s.joint[hi].world; return m.m[13] + m.m[1] * w.x + m.m[5] * w.y + m.m[9] * w.z; };
+  {  // agachado: la cabeza baja
+    SoldierRig r2; SoldierPose q;
+    for (int i = 0; i < 90; ++i) animateSoldier(r2, s, &rifle, "rifle", 1.0f / 60.0f, {0, 0, 0}, 0, q, o);
+    const float stand = headY(o);
+    q.crouch = true;
+    for (int i = 0; i < 90; ++i) animateSoldier(r2, s, &rifle, "rifle", 1.0f / 60.0f, {0, 0, 0}, 0, q, o);
+    CHECK(headY(o) < stand - 0.2f, "agachado: la cabeza debe bajar (%.2f -> %.2f)", stand, headY(o));
+  }
+  {  // sin sitio para caer: de rodillas, el tronco sigue derecho
+    SoldierRig r3; SoldierPose q; q.dead = true; q.fallDir = 0;
+    for (int i = 0; i < 120; ++i) animateSoldier(r3, s, &rifle, "rifle", 1.0f / 60.0f, {0, 0, 0}, 0, q, o);
+    const float hk = headY(o);
+    CHECK(hk > 0.7f && hk < 1.6f, "de rodillas: cabeza baja pero sin tumbarse (%.2f)", hk);
+  }
 
   if (g_fail) { std::printf("%d fallos\n", g_fail); return 1; }
   std::printf("modelos OK\n");

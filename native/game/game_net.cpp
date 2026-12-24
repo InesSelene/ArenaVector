@@ -17,8 +17,9 @@ using nlohmann::json;
 namespace {
 constexpr float kNetStep = 0.05f, kPsStep = 0.1f;
 
-float r2(float x) { return std::round(x * 100.0f) / 100.0f; }
-float r3(float x) { return std::round(x * 1000.0f) / 1000.0f; }
+// en double: un float redondeado se escribe en JSON con 17 cifras (1.2300000190734863) y triplica el tráfico
+double r2(float x) { return std::round((double)x * 100.0) / 100.0; }
+double r3(float x) { return std::round((double)x * 1000.0) / 1000.0; }
 json wire(const Vec3& p) { return json::array({r2(p.x), r2(p.y), r2(-p.z)}); }
 
 const json* field(const json& j, const char* k) { const auto it = j.find(k); return it == j.end() ? nullptr : &*it; }
@@ -60,10 +61,26 @@ int Game::netActorOf(const char* nid) const {
 
 int Game::netPlayers() const {
   if (nrole_ == NetRole::Off) return 0;
-  int n = 1;
-  for (const Bot& b : bots_) n += !b.gone && (b.remote || nStarted_);  // antes de empezar los bots propios aún no existen (nHostBots_)
-  if (nrole_ == NetRole::Host && !nStarted_) n += nHostBots_;
+  return netHumans(0) + netHumans(1);
+}
+
+/// Personas de un equipo. En el cliente los bots del anfitrión también son `remote`: se distinguen por su id (`bot0`...).
+int Game::netHumans(int team) const {
+  int n = pteam_ == team;
+  for (const Bot& b : bots_) n += !b.gone && b.remote && b.team == team && std::strncmp(b.nid, "bot", 3) != 0;
   return n;
+}
+
+void Game::netSetTeam(int actor, int team) {
+  if (actor < 0 || actor >= actorCount()) return;
+  if (actor == kPlayerId) pteam_ = team; else bots_[(size_t)(actor - 1)].team = team;
+  if (nrole_ == NetRole::Host) nhost_.broadcast(json{{"t", "team"}, {"id", netNidOf(actor)}, {"tm", team}});
+}
+
+void Game::netSwitchTeam() {
+  if (nStarted_ || !teams_) return;
+  if (nrole_ == NetRole::Client) ncli_.send(json{{"t", "team"}});
+  else if (nrole_ == NetRole::Host && netHumans(1 - pteam_) < kTeamSize) netSetTeam(kPlayerId, 1 - pteam_);
 }
 
 Game::NetRoom Game::netRoom(int i) const {
@@ -100,6 +117,7 @@ int Game::netAddRemote(const char* nid, const std::string& name, const Loadout& 
 }
 
 void Game::netLoseConn(int conn) {
+  bool refill[2] = {false, false};
   for (Bot& b : bots_) {
     if (!b.remote || b.gone || b.conn != conn) continue;
     char t[48];
@@ -107,6 +125,17 @@ void Game::netLoseConn(int conn) {
     addFeed(t);
     nhost_.broadcast(json{{"t", "leave"}, {"id", b.nid}}, conn);
     b.gone = true; b.vit.dead = true; b.conn = -1;
+    refill[b.team & 1] = nStarted_;
+  }
+  for (int t = 0; t < 2; ++t) {  // el puesto que deja lo ocupa un bot del mismo equipo
+    int own = 0;
+    for (const Bot& b : bots_) own += !b.gone && !b.remote;
+    if (!refill[t] || own >= netBotTarget()) continue;
+    const int a = addOwnBot(t);
+    if (a < 0) continue;
+    Bot& b = bots_[(size_t)(a - 1)];
+    nhost_.broadcast(json{{"t", "join"}, {"id", b.nid}, {"name", b.name}, {"lo", loadoutToJson(b.lo)}, {"tm", b.team}});
+    b.vit.dead = true; b.vit.respawnAt = time_; b.st = Bot::Dead;  // aparece en el siguiente paso
   }
   nhost_.setPlayers(netPlayers());
 }
@@ -116,14 +145,15 @@ void Game::netLoseConn(int conn) {
 bool Game::netHost(int bots, std::string& err, int port, int beaconPort, bool loopback) {
   netLeave();
   const std::string room = "Sala de " + set_.name;
-  if (!nhost_.start(port, room, 8, err, beaconPort, loopback)) { nErr_ = "NO SE PUDO CREAR LA SALA"; nErrT_ = 5; return false; }
+  if (!nhost_.start(port, room, net::kMaxPlayers, err, beaconPort, loopback)) { nErr_ = "NO SE PUDO CREAR LA SALA"; nErrT_ = 5; return false; }
   nrole_ = NetRole::Host;
+  bots_.clear();  // fuera los bots de la práctica anterior: aquí solo cuentan los que entren
   std::snprintf(myNid_, sizeof myNid_, "h");
-  nRoom_ = room; nHostBots_ = std::max(0, std::min(bots, kMaxBots - 1));
+  nRoom_ = room; nHostBots_ = std::max(0, std::min(bots, kMaxBots));
   nMap_ = set_.map == "random" ? std::string("kepler") : set_.map;
   if (set_.map == "random") {
-    static const char* const k[4] = {"kepler", "foundry", "glacier", "garden"};
-    nMap_ = k[(unsigned)(net::nowSec() * 7.0) % 4u];
+    static const char* const k[5] = {"kepler", "foundry", "glacier", "garden", "zenith"};
+    nMap_ = k[(unsigned)(net::nowSec() * 7.0) % 5u];
   }
   nStarted_ = false; roundOver_ = false; roundT_ = 600;
   screen_ = Screen::Multi; nMulti_ = 1;
@@ -135,9 +165,10 @@ bool Game::netJoin(const std::string& ip, int port, std::string& err) {
   netSearch(false);
   if (!ncli_.connect(ip, port, err)) { nErr_ = "DIRECCION NO VALIDA"; nErrT_ = 5; return false; }
   nrole_ = NetRole::Client;
+  bots_.clear();
   std::snprintf(myNid_, sizeof myNid_, "?");
   nStarted_ = false; roundOver_ = false; nHelloT_ = 0;
-  ncli_.send(json{{"t", "hello"}, {"name", set_.name}, {"lo", loadoutToJson(lo_)}});
+  ncli_.send(json{{"t", "hello"}, {"name", set_.name}, {"lo", loadoutToJson(lo_)}, {"nv", 2}});  // nv 2: entiende equipos y el estado agrupado (`sn`)
   screen_ = Screen::Multi; nMulti_ = 2;
   return true;
 }
@@ -149,6 +180,7 @@ void Game::netLeave() {
   ihost_.stop();
   if (!keepInet_) icli_.stop();
   nrole_ = NetRole::Off; nStarted_ = false; roundOver_ = false; roundT_ = 600;
+  teams_ = true; pteam_ = 0; teamScore_[0] = teamScore_[1] = 0;
   for (size_t i = 0; i < bots_.size();) if (bots_[i].remote) bots_.erase(bots_.begin() + (long)i); else ++i;
   std::snprintf(myNid_, sizeof myNid_, "h");
   (void)was;
@@ -169,9 +201,6 @@ bool Game::netSearch(bool on, int port) {
 
 bool Game::netBegin() {
   if (nrole_ != NetRole::Host || nStarted_) return false;
-  int remotes = 0;
-  for (const Bot& b : bots_) remotes += b.remote && !b.gone;
-  botCount_ = std::min(nHostBots_, kMaxBots - remotes);
   if (!startMatchOn(nMap_)) return false;
   nStarted_ = true; roundT_ = 600; roundOver_ = false; nSendT_ = nPsT_ = 0;
   nhost_.broadcast(json{{"t", "begin"}});
@@ -181,7 +210,7 @@ bool Game::netBegin() {
     nhost_.broadcast(json{{"t", "amb"}, {"p", r3(ap)}, {"s", as}, {"t0", std::round(at * 10.0f) / 10.0f}});
   }
   for (const Bot& b : bots_)
-    if (!b.remote) nhost_.broadcast(json{{"t", "join"}, {"id", b.nid}, {"name", b.name}, {"lo", loadoutToJson(b.lo)}});
+    if (!b.remote) nhost_.broadcast(json{{"t", "join"}, {"id", b.nid}, {"name", b.name}, {"lo", loadoutToJson(b.lo)}, {"tm", b.team}});
   netSendAll(json{{"t", "ps"}, {"rt", 600}, {"l", json::array()}});
   netSendSpawns();
   return true;
@@ -258,6 +287,25 @@ void Game::netState() {
         b.nrSent = brl;
       }
   }
+  if (nrole_ == NetRole::Host) {  // clientes nativos: un solo mensaje con todos (cm y mrad enteros), ~5 veces menos tráfico que un `st` por combatiente
+    bool any = false, old = false;
+    for (const Bot& b : bots_) if (b.remote && !b.gone && b.conn >= 0) (b.batch ? any : old) = true;
+    if (any) {
+      auto e = [](const char* id, const Vec3& p, float yaw, float pitch, bool air, bool crouch, const char* w) {
+        return json::array({id, std::lround(p.x * 100), std::lround(p.y * 100), std::lround(-p.z * 100), std::lround(-std::remainder(yaw, 6.2831853f) * 1000), std::lround(-pitch * 1000), (air ? 1 : 0) | (crouch ? 2 : 0), w});
+      };
+      json l = json::array();
+      if (!pv_.dead) l.push_back(e(myNid_, player_.pos, player_.yaw, player_.pitch, !player_.grounded, crouchK_ > 0.5f, wpn_.cur().def ? wpn_.cur().def->key.c_str() : "rifle"));
+      for (const Bot& b : bots_) {
+        if (b.gone || b.vit.dead) continue;
+        if (b.remote) l.push_back(e(b.nid, b.tp, b.tyaw, b.tpitch, b.tair, b.crouch, b.wk[0] ? b.wk : "rifle"));
+        else l.push_back(e(b.nid, b.ps.pos, b.ps.yaw, b.ps.pitch, !b.ps.grounded, b.crouch, b.wpn.cur().def ? b.wpn.cur().def->key.c_str() : "rifle"));
+      }
+      const std::string s = json{{"t", "sn"}, {"l", std::move(l)}}.dump();
+      for (size_t i = 0; i < bots_.size(); ++i) if (bots_[i].remote && !bots_[i].gone && bots_[i].batch) nhost_.sendRaw(bots_[i].conn, s);
+    }
+    if (!old) return;
+  }
   for (int a = 0; a < actorCount(); ++a) {
     json m;
     if (a == kPlayerId) {
@@ -270,7 +318,8 @@ void Game::netState() {
       m = json{{"t", "st"}, {"id", b.nid}, {"p", wire(b.ps.pos)}, {"y", r3(-b.ps.yaw)}, {"x", r3(-b.ps.pitch)}, {"a", b.ps.grounded ? 0 : 1}, {"c", b.crouch ? 1 : 0},
                {"w", b.wpn.cur().def ? b.wpn.cur().def->key : std::string("rifle")}};
     }
-    netSendAll(m);
+    if (nrole_ == NetRole::Client) { ncli_.send(m); continue; }
+    for (const Bot& b : bots_) if (b.remote && !b.gone && !b.batch) nhost_.send(b.conn, m);
   }
 }
 
@@ -281,7 +330,7 @@ void Game::netSendPs() {
     const Vitals& v = vitalsOf(a);
     l.push_back(json::array({netNidOf(a), (int)std::lround(v.hp), (int)std::lround(v.sh), v.dead ? 1 : 0, v.kills, v.deaths}));
   }
-  nhost_.broadcast(json{{"t", "ps"}, {"rt", (int)std::lround(std::max(0.0f, roundT_))}, {"l", std::move(l)}});
+  nhost_.broadcast(json{{"t", "ps"}, {"rt", (int)std::lround(std::max(0.0f, roundT_))}, {"l", std::move(l)}, {"ts", {teamScore_[0], teamScore_[1]}}});
 }
 
 void Game::netSpawned(int actor) {
@@ -321,12 +370,13 @@ void Game::netOnKill(int victim, int attacker, bool head, const char* weapon) {
 void Game::netEnded(int winner) {
   if (nrole_ != NetRole::Host || !nStarted_) return;
   netSendPs();
-  nhost_.broadcast(json{{"t", "end"}, {"w", winner == kPlayerId ? set_.name : std::string(actorName(winner))}});
+  nhost_.broadcast(json{{"t", "end"}, {"w", winner == kPlayerId ? set_.name : std::string(actorName(winner))}, {"tw", resTeam_}});
 }
 
 /// Anfitrión: tras los 8 s de resultados empieza otra ronda con marcadores a cero.
 void Game::netNewRound() {
   roundOver_ = false; roundT_ = 600; pendingWinner_ = -1;
+  teamScore_[0] = teamScore_[1] = 0; kickUntil_ = time_ + 1.0f;
   pv_ = Vitals{};
   for (Bot& b : bots_) { b.vit.kills = b.vit.deaths = 0; if (!b.gone) { b.vit.dead = true; b.vit.respawnAt = time_; b.st = Bot::Dead; } }
   nhost_.broadcast(json{{"t", "reset"}});
@@ -338,7 +388,7 @@ void Game::netNewRound() {
 
 void Game::netHello(int conn, const json& d) {
   for (const Bot& b : bots_) if (b.remote && !b.gone && b.conn == conn) return;  // ya presentado
-  if (netPlayers() >= 8) {
+  if (netPlayers() >= net::kMaxPlayers) {
     nhost_.send(conn, json{{"t", "full"}});
     nhost_.kick(conn);
     return;
@@ -349,20 +399,37 @@ void Game::netHello(int conn, const json& d) {
   const std::string name = cleanName(str(d, "name"));
   const json* lj = field(d, "lo");
   const Loadout lo = loadoutFromJson(cdata_, lj ? *lj : json::object());
-  if (netAddRemote(nid, name, lo, conn) < 0) { nhost_.send(conn, json{{"t", "full"}}); nhost_.kick(conn); return; }
+  int team = netHumans(1) <= netHumans(0) ? 1 : 0;  // al equipo con menos personas
+  if (nStarted_) {  // partida en marcha: el recién llegado releva a un bot
+    int rival = -1, mate = -1;
+    for (size_t i = 0; i < bots_.size(); ++i) if (!bots_[i].gone && !bots_[i].remote) (bots_[i].team == team ? mate : rival) = (int)i;
+    if (teamCount(0) + teamCount(1) >= net::kMaxPlayers) {
+      const int out = mate >= 0 ? mate : rival;
+      if (out >= 0) {
+        Bot& o = bots_[(size_t)out];
+        team = o.team;
+        nhost_.broadcast(json{{"t", "leave"}, {"id", o.nid}});
+        o.gone = true; o.vit.dead = true;
+      }
+    } else if (teamCount(team) >= kTeamSize) team = 1 - team;
+  }
+  const int actor = netAddRemote(nid, name, lo, conn);
+  if (actor < 0) { nhost_.send(conn, json{{"t", "full"}}); nhost_.kick(conn); return; }
+  bots_[(size_t)(actor - 1)].team = team;
+  bots_[(size_t)(actor - 1)].batch = num(d, "nv") >= 2;
   json pl = json::array();
-  pl.push_back(json{{"id", "h"}, {"name", set_.name}, {"lo", loadoutToJson(lo_)}, {"k", pv_.kills}, {"d", pv_.deaths}});
+  pl.push_back(json{{"id", "h"}, {"name", set_.name}, {"lo", loadoutToJson(lo_)}, {"k", pv_.kills}, {"d", pv_.deaths}, {"tm", pteam_}});
   for (const Bot& b : bots_)
-    if (!b.gone && (b.remote || nStarted_)) pl.push_back(json{{"id", b.nid}, {"name", b.nameBuf[0] ? std::string(b.nameBuf) : std::string(b.name)}, {"lo", loadoutToJson(b.lo)}, {"k", b.vit.kills}, {"d", b.vit.deaths}});
+    if (!b.gone && (b.remote || nStarted_)) pl.push_back(json{{"id", b.nid}, {"name", b.nameBuf[0] ? std::string(b.nameBuf) : std::string(b.name)}, {"lo", loadoutToJson(b.lo)}, {"k", b.vit.kills}, {"d", b.vit.deaths}, {"tm", b.team}});
   json pk = json::array(), drops = json::array();
   for (size_t i = 0; i < mapPickCount_; ++i) pk.push_back(picks_[i].on ? 1 : 0);
   for (size_t i = mapPickCount_; i < picks_.size(); ++i)
     if (picks_[i].on && picks_[i].def && picks_[i].did[0]) drops.push_back(json{{"id", std::string(picks_[i].did)}, {"w", picks_[i].def->key}, {"a", picks_[i].ammo}, {"r", picks_[i].reserve}, {"p", wire(picks_[i].pos)}});
   float ap; uint32_t as; float at;
   amb_.netState(ap, as, at);
-  nhost_.send(conn, json{{"t", "welcome"}, {"id", nid}, {"players", std::move(pl)}, {"pk", std::move(pk)}, {"drops", std::move(drops)}, {"rt", (int)roundT_}, {"kills", kKillLimit},
+  nhost_.send(conn, json{{"t", "welcome"}, {"id", nid}, {"players", std::move(pl)}, {"pk", std::move(pk)}, {"drops", std::move(drops)}, {"rt", (int)roundT_}, {"kills", kTeamKillLimit}, {"tm", team}, {"ts", {teamScore_[0], teamScore_[1]}},
                          {"started", nStarted_}, {"name", nRoom_}, {"map", nMap_}, {"amb", json{{"p", r3(ap)}, {"s", as}, {"t", std::round(at * 10.0f) / 10.0f}}}});
-  nhost_.broadcast(json{{"t", "join"}, {"id", nid}, {"name", name}, {"lo", loadoutToJson(lo)}}, conn);
+  nhost_.broadcast(json{{"t", "join"}, {"id", nid}, {"name", name}, {"lo", loadoutToJson(lo)}, {"tm", team}}, conn);
   char t[48];
   std::snprintf(t, sizeof t, "%s entro", name.c_str());
   addFeed(t);
@@ -384,7 +451,11 @@ void Game::netHostMsg(int conn, const json& j) {
     if (!w.empty() && w != b.wk) {
       if (const WeaponDef* def = weapons_.find(w)) { b.wpn.equip(0, def, def->mag, def->reserve); std::snprintf(b.wk, sizeof b.wk, "%s", w.c_str()); }
     }
-    nhost_.broadcast(json{{"t", "st"}, {"id", b.nid}, {"p", wire(b.tp)}, {"y", j.value("y", 0.0)}, {"x", j.value("x", 0.0)}, {"a", b.tair ? 1 : 0}, {"c", b.crouch ? 1 : 0}, {"w", w}}, conn);
+    // a los clientes web se les reenvía al momento; los nativos lo reciben en el siguiente `sn`
+    for (const Bot& o : bots_)
+      if (o.remote && !o.gone && !o.batch && o.conn != conn) nhost_.send(o.conn, json{{"t", "st"}, {"id", b.nid}, {"p", wire(b.tp)}, {"y", r3(-b.tyaw)}, {"x", r3(-b.tpitch)}, {"a", b.tair ? 1 : 0}, {"c", b.crouch ? 1 : 0}, {"w", w}});
+  } else if (t == "team") {
+    if (!nStarted_ && netHumans(1 - b.team) < kTeamSize) netSetTeam(id, 1 - b.team);
   } else if (t == "shot") {
     const std::string w = str(j, "w");
     const bool melee = w == "melee";
@@ -409,11 +480,11 @@ void Game::netHostMsg(int conn, const json& j) {
     const float cap = melee ? kMeleeDamage : def->dmg * def->head * (float)def->pellets * 1.2f * 1.35f;  // 1,35: margen por los accesorios del cliente
     const json* hl = field(j, "hits");
     if (!hl || !hl->is_array()) return;
-    for (size_t i = 0; i < hl->size() && i < 8; ++i) {
+    for (size_t i = 0; i < hl->size() && i < (size_t)kMaxActors; ++i) {
       const json& h = (*hl)[i];
       if (!h.is_array() || h.size() < 3 || !h[0].is_string() || !h[1].is_number()) continue;
       const int v = netActorOf(h[0].get<std::string>().c_str());
-      if (v < 0 || v == id || !actorAlive(v)) continue;
+      if (v < 0 || v == id || !actorAlive(v) || friends(id, v)) continue;
       if (melee && length(actorPos(v) - b.ps.pos) > 4.5f) continue;
       const float amt = std::min(std::max(0.0f, h[1].get<float>()), cap);
       damageActor(v, amt, id, h[2].is_number() && h[2].get<float>() > 0.5f, b.ps.pos, melee ? "golpe" : def->name.c_str());
@@ -451,6 +522,11 @@ void Game::netHostMsg(int conn, const json& j) {
 
 /* ---------- mensajes en el cliente ---------- */
 
+void Game::netTeamScore(const json& j) {
+  const json* ts = field(j, "ts");
+  if (ts && ts->is_array() && ts->size() == 2 && (*ts)[0].is_number() && (*ts)[1].is_number()) { teamScore_[0] = (*ts)[0].get<int>(); teamScore_[1] = (*ts)[1].get<int>(); }
+}
+
 void Game::netClientMsg(const json& j) {
   const std::string t = str(j, "t");
   if (t == "welcome") {
@@ -460,13 +536,16 @@ void Game::netClientMsg(const json& j) {
     std::string mp = str(j, "map");
     for (char& c : mp) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) c = '_';
     if (!loadMapFor(mp)) { nErr_ = "MAPA DESCONOCIDO: " + mp; nErrT_ = 6; netLeave(); screen_ = Screen::Menu; nMulti_ = 0; return; }
+    teams_ = field(j, "tm") != nullptr;  // un anfitrión web no manda equipos: todos contra todos
+    pteam_ = num(j, "tm") > 0.5f ? 1 : 0;
+    netTeamScore(j);
     const json* pl = field(j, "players");
     if (pl && pl->is_array())
       for (const json& p : *pl) {
         if (!p.is_object() || str(p, "id") == myNid_ || str(p, "id").empty()) continue;
         const json* lj = field(p, "lo");
         const int a = netAddRemote(str(p, "id").substr(0, 11).c_str(), str(p, "name"), loadoutFromJson(cdata_, lj ? *lj : json::object()), -1);
-        if (a > 0) { bots_[(size_t)(a - 1)].vit.kills = (int)num(p, "k"); bots_[(size_t)(a - 1)].vit.deaths = (int)num(p, "d"); }
+        if (a > 0) { bots_[(size_t)(a - 1)].vit.kills = (int)num(p, "k"); bots_[(size_t)(a - 1)].vit.deaths = (int)num(p, "d"); bots_[(size_t)(a - 1)].team = num(p, "tm") > 0.5f ? 1 : 0; }
       }
     if (const json* pk = field(j, "pk"); pk && pk->is_array())
       for (size_t i = 0; i < pk->size() && i < mapPickCount_; ++i) if ((*pk)[i].is_number()) picks_[i].on = (*pk)[i].get<float>() > 0.5f;
@@ -490,7 +569,9 @@ void Game::netClientMsg(const json& j) {
     const json* lj = field(j, "lo");
     const std::string id = str(j, "id").substr(0, 11), name = str(j, "name");
     if (id.empty() || id == myNid_) return;
-    netAddRemote(id.c_str(), name, loadoutFromJson(cdata_, lj ? *lj : json::object()), -1);
+    const int a = netAddRemote(id.c_str(), name, loadoutFromJson(cdata_, lj ? *lj : json::object()), -1);
+    if (a > 0) bots_[(size_t)(a - 1)].team = num(j, "tm") > 0.5f ? 1 : 0;
+    if (id.compare(0, 3, "bot") == 0) return;  // los bots entran y salen sin aviso
     char b[48];
     std::snprintf(b, sizeof b, "%s entro", cleanName(name).c_str());
     addFeed(b);
@@ -500,8 +581,28 @@ void Game::netClientMsg(const json& j) {
       Bot& b = bots_[(size_t)(a - 1)];
       char s[48];
       std::snprintf(s, sizeof s, "%s salio", b.nameBuf);
-      addFeed(s);
+      if (std::strncmp(b.nid, "bot", 3) != 0) addFeed(s);
       b.gone = true; b.vit.dead = true;
+    }
+  } else if (t == "team") {
+    netSetTeam(netActorOf(str(j, "id").c_str()), num(j, "tm") > 0.5f ? 1 : 0);
+  } else if (t == "sn") {
+    const json* l = field(j, "l");
+    if (!l || !l->is_array()) return;
+    for (const json& e : *l) {
+      if (!e.is_array() || e.size() < 8 || !e[0].is_string() || !e[7].is_string()) continue;
+      float f[6];
+      bool ok = true;
+      for (int i = 0; i < 6; ++i) { ok = ok && e[(size_t)i + 1].is_number(); f[i] = ok ? e[(size_t)i + 1].get<float>() : 0; ok = ok && std::fabs(f[i]) < 300000.0f; }
+      const int a = ok ? netActorOf(e[0].get<std::string>().c_str()) : -1;
+      if (a <= 0) continue;
+      Bot& b = bots_[(size_t)(a - 1)];
+      b.tp = {f[0] * 0.01f, f[1] * 0.01f, -f[2] * 0.01f}; b.tyaw = -f[3] * 0.001f; b.tpitch = -f[4] * 0.001f;
+      const int fl = (int)f[5];
+      b.tair = fl & 1; b.crouch = (fl & 2) != 0;
+      const std::string w = e[7].get<std::string>();
+      if (!w.empty() && w != b.wk)
+        if (const WeaponDef* def = weapons_.find(w)) { b.wpn.equip(0, def, def->mag, def->reserve); std::snprintf(b.wk, sizeof b.wk, "%s", w.c_str()); }
     }
   } else if (t == "st") {
     const int a = netActorOf(str(j, "id").c_str());
@@ -528,6 +629,7 @@ void Game::netClientMsg(const json& j) {
     shotSound(*def, volAt(a > 0 ? bots_[(size_t)(a - 1)].ps.pos : o), num(j, "sp") > 0.5f);
   } else if (t == "ps") {
     roundT_ = num(j, "rt", roundT_);
+    netTeamScore(j);
     const json* l = field(j, "l");
     if (!l || !l->is_array()) return;
     for (const json& e : *l) {
@@ -536,7 +638,9 @@ void Game::netClientMsg(const json& j) {
       if (a < 0) continue;
       Vitals& v = vitalsOf(a);
       const bool wasDead = v.dead;
+      const float prevHp = v.hp + v.sh;
       v.hp = e[1].get<float>(); v.sh = e[2].get<float>(); v.dead = e[3].get<float>() > 0.5f; v.kills = (int)e[4].get<float>(); v.deaths = (int)e[5].get<float>();
+      if (a != kPlayerId && !v.dead && v.hp + v.sh < prevHp - 0.5f) { Bot& hb = bots_[(size_t)(a - 1)]; hb.flash = 0.12f; hb.hitSide = ((int)(time_ * 13.0f) & 1) ? 1.0f : -1.0f; }  // reacción al golpe en el cliente
       if (v.dead && !wasDead) { v.respawnAt = time_ + kRespawnDelay; if (a == kPlayerId) deadT_ = 0; }
     }
   } else if (t == "kill") {
@@ -550,7 +654,7 @@ void Game::netClientMsg(const json& j) {
     if (k == kPlayerId && v != kPlayerId) { killT_ = 0.45f; hitHead_ = head; audio().play(Snd::Kill); }
     Vitals& vv = vitalsOf(v);
     if (!vv.dead) { vv.dead = true; vv.hp = 0; vv.respawnAt = time_ + kRespawnDelay; }
-    if (v == kPlayerId) deadT_ = 0; else bots_[(size_t)(v - 1)].st = Bot::Dead;
+    if (v == kPlayerId) deadT_ = 0; else { bots_[(size_t)(v - 1)].st = Bot::Dead; botFall(bots_[(size_t)(v - 1)], k); }
   } else if (t == "spawn") {
     const int a = netActorOf(str(j, "id").c_str());
     Vec3 p;
@@ -579,6 +683,7 @@ void Game::netClientMsg(const json& j) {
     endMatch(win);
   } else if (t == "reset") {
     roundOver_ = false; roundT_ = 600; nEndT_ = 0; pendingWinner_ = -1;
+    teamScore_[0] = teamScore_[1] = 0;
     pv_ = Vitals{}; pv_.dead = true; pv_.respawnAt = time_;
     for (Bot& b : bots_) { b.vit.kills = b.vit.deaths = 0; b.vit.dead = true; b.st = Bot::Dead; }
     screen_ = Screen::Playing;

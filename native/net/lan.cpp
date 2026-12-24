@@ -37,10 +37,11 @@ void Line::close() {
 
 bool Line::pump(std::vector<std::string>& lines) {
   char buf[4096];
+  bool open = true;  // si el otro lado cerró, antes se entregan las líneas que mandó (p. ej. `full` seguido del cierre)
   for (;;) {
     const ssize_t n = ::recv(fd, buf, sizeof buf, 0);
     if (n > 0) { in.append(buf, (size_t)n); if (in.size() > 2 * kMaxLine) return false; continue; }
-    if (n == 0) return false;
+    if (n == 0) { open = false; break; }
     if (errno == EINTR) continue;
     if (errno == EAGAIN || errno == EWOULDBLOCK) break;
     return false;
@@ -56,7 +57,7 @@ bool Line::pump(std::vector<std::string>& lines) {
     a = e + 1;
   }
   in.erase(0, a);
-  return in.size() <= kMaxLine;
+  return open && in.size() <= kMaxLine;
 }
 
 bool Line::flush() {
@@ -103,14 +104,14 @@ std::string localIp() { std::string s; interfaces(nullptr, &s); return s; }
 
 bool LanHost::start(int port, const std::string& name, int max, std::string& err, int beaconPort, bool loopback) {
   stop();
-  name_ = name; max_ = max < 2 ? 2 : (max > 8 ? 8 : max); bport_ = beaconPort; loop_ = loopback; players_ = 1;
+  name_ = name; max_ = max < 2 ? 2 : (max > kMaxPlayers ? kMaxPlayers : max); sent_ = 0; bport_ = beaconPort; loop_ = loopback; players_ = 1;
   lfd_ = ::socket(AF_INET, SOCK_STREAM, 0);
   if (lfd_ < 0) { err = "no se pudo crear el socket"; return false; }
   const int one = 1;
   setsockopt(lfd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
   sockaddr_in a{};
   a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_ANY); a.sin_port = htons((uint16_t)port);
-  if (::bind(lfd_, (sockaddr*)&a, sizeof a) != 0 || ::listen(lfd_, 8) != 0) {
+  if (::bind(lfd_, (sockaddr*)&a, sizeof a) != 0 || ::listen(lfd_, kMaxClients) != 0) {
     err = std::string("no se pudo abrir el puerto: ") + std::strerror(errno);
     ::close(lfd_); lfd_ = -1;
     return false;
@@ -186,15 +187,19 @@ bool LanHost::next(Event& e) {
   return true;
 }
 
-void LanHost::send(int conn, const json& j) {
+void LanHost::send(int conn, const json& j) { if (has(conn)) sendRaw(conn, j.dump()); }
+
+void LanHost::sendRaw(int conn, const std::string& s) {
   if (!has(conn)) return;
-  if (!c_[conn].put(j.dump())) { c_[conn].close(); ev_.push_back({Event::Leave, conn, json()}); }
+  sent_ += s.size() + 1;
+  if (!c_[conn].put(s)) { c_[conn].close(); ev_.push_back({Event::Leave, conn, json()}); }
 }
 
 void LanHost::broadcast(const json& j, int except) {
   const std::string s = j.dump();
   for (int i = 0; i < kMaxClients; ++i) {
     if (c_[i].fd < 0 || i == except) continue;
+    sent_ += s.size() + 1;
     if (!c_[i].put(s)) { c_[i].close(); ev_.push_back({Event::Leave, i, json()}); }
   }
 }
