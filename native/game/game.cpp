@@ -140,6 +140,7 @@ void Game::uploadModels() {
   if (soldierOk_) {
     soldier_.gpu = renderer_.createModel(soldier_.v.data(), (int)soldier_.v.size(), nullptr, 0);
     for (int i = 0; i < kMaxBots; ++i) botGpu_[i] = soldier_.gpu >= 0 ? renderer_.cloneModel(soldier_.gpu) : -1;
+    for (int i = 0; i < kMaxBots; ++i) botFarGpu_[i] = soldier_.gpu >= 0 ? renderer_.cloneModel(soldier_.gpu) : -1;
     prevGpu_ = soldier_.gpu >= 0 ? renderer_.cloneModel(soldier_.gpu) : -1;
   }
   botLod_ = -1;
@@ -167,6 +168,10 @@ void Game::rebuildBotModels() {
     const char* names[7] = {"base", n[0], n[1], n[2], n[3], n[4], n[5]};
     soldier_.gather(names, 7, lod, ix);
     renderer_.setModelIndices(gpu, ix.data(), (int)ix.size());
+    if (i < kMaxBots && botFarGpu_[i] >= 0 && lod > 0) {
+      soldier_.gather(names, 7, 0, ix);
+      renderer_.setModelIndices(botFarGpu_[i], ix.data(), (int)ix.size());
+    }
   }
 }
 
@@ -226,7 +231,7 @@ RayResult Game::castRay(const Vec3& o, const Vec3& d, float maxDist, int exclude
   }
   // combatientes (jugador = 0, bots = 1..): cuerpo y cabeza
   for (int a = 0; a < actorCount(); ++a) {
-    if (a == exclude || !actorAlive(a)) continue;
+    if (a == exclude || !actorAlive(a) || friends(exclude, a)) continue;  // las balas atraviesan a los compañeros
     const Vec3 p = actorPos(a);
     float t;
     Vec3 n;
@@ -353,7 +358,7 @@ void Game::explode(const Projectile& p, const Vec3& c) {
     damageDummy(i, d.dmg * std::max(0.15f, 1.0f - dist / R), false);
   }
   for (int a = p.owner == kPlayerId ? 1 : 0; a < actorCount(); ++a) {  // el jugador solo recibe aquí el daño de cohetes ajenos
-    if (!actorAlive(a)) continue;
+    if (!actorAlive(a) || friends(p.owner, a)) continue;
     const Vec3 ap = actorPos(a), tp{ap.x, ap.y + 1.0f, ap.z};
     const float dist = length(tp - c);
     if (dist >= R) continue;
@@ -876,20 +881,23 @@ void Game::render(const InputState& in) {
       const Bot& b = bots_[(size_t)(i - 1)];
       if (b.gone) continue;
       if (b.vit.kills > hs.leadKills) { hs.leadKills = b.vit.kills; hs.leadMe = false; }
-      if (b.vit.dead || hs.nBlips >= 8) continue;
+      if (b.vit.dead || hs.nBlips >= 12) continue;
       const Vec3 d{b.ps.pos.x - player_.pos.x, 0, b.ps.pos.z - player_.pos.z};
       HudState::Blip& bl = hs.blips[hs.nBlips++];
       bl.y = -sy * d.x - cy * d.z; bl.x = cy * d.x - sy * d.z;
       bl.fire = time_ - lastShot_[i] < 0.5f;
+      bl.mate = friends(kPlayerId, i);
     }
   }
   hs.nScores = 0;
-  for (int i = 0; i < actorCount() && hs.nScores < 8; ++i) {
+  for (int i = 0; i < actorCount() && hs.nScores < 12; ++i) {
     if (i > 0 && bots_[(size_t)(i - 1)].gone) continue;
     const int n = hs.nScores++;
     hs.scoreName[n] = actorName(i); hs.scoreKills[n] = vitalsOf(i).kills; hs.scoreMe[n] = i == 0;
+    hs.scoreDeaths[n] = vitalsOf(i).deaths; hs.scoreTeam[n] = teamOf(i);
   }
   if (bots_.empty()) hs.nScores = 0;
+  hs.teams = teams_ && !useDummies_; hs.myTeam = pteam_; hs.teamScore[0] = teamScore_[0]; hs.teamScore[1] = teamScore_[1]; hs.teamLimit = kTeamKillLimit;
   drawHud(renderer_, hs, in);
   // etiquetas 3D proyectadas: nombres de las armas cercanas, vida de muñecos y números de daño
   const float k = std::max(1.0f, H / 720.0f);
@@ -914,15 +922,25 @@ void Game::render(const InputState& in) {
     renderer_.hudRect(sx - w * 0.5f - 1, sy - 1, w + 2, 6 * k + 2, 0, 0, 0, 0.6f);
     renderer_.hudRect(sx - w * 0.5f, sy, w * (m.hp / m.maxHp), 6 * k, 0.9f, 0.25f, 0.2f, 0.95f);
   }
-  for (const Bot& b : bots_) {  // nombre y barra de vida de los bots a la vista
+  for (const Bot& b : bots_) {  // compañeros: nombre siempre visible con una flecha; enemigos: nombre y barra de vida solo a la vista
     if (b.vit.dead || b.gone) continue;
+    if (teams_ && b.team == pteam_) {
+      const Vec3 top{b.ps.pos.x, b.ps.pos.y + 2.0f, b.ps.pos.z};
+      const float d = length(top - cam.eye);
+      float sx, sy;
+      if (d < 1.0f || !renderer_.project(top, sx, sy)) continue;
+      const float a = d < 30.0f ? 0.95f : 0.6f;
+      renderer_.hudTri(sx - 6 * k, sy - 7 * k, sx + 6 * k, sy - 7 * k, sx, sy, 0.45f, 0.75f, 1.0f, a);
+      if (d < 45.0f) hudTextCentered(renderer_, sx, sy - 27 * k, 1.7f * k, b.name, 0.6f, 0.83f, 1.0f, a);
+      continue;
+    }
     const Vec3 top{b.ps.pos.x, b.ps.pos.y + 1.95f, b.ps.pos.z};
     const float d = length(top - cam.eye);
     if (d > 45.0f || d < 1.0f || !los(cam.eye, top)) continue;
     float sx, sy;
     if (!renderer_.project(top, sx, sy)) continue;
     const float a = clampf((45.0f - d) / 15.0f, 0, 1);
-    hudTextCentered(renderer_, sx, sy - 18 * k, 1.8f * k, b.name, b.color.x, b.color.y, b.color.z, a);
+    hudTextCentered(renderer_, sx, sy - 18 * k, 1.8f * k, b.name, teams_ ? 1.0f : b.color.x, teams_ ? 0.42f : b.color.y, teams_ ? 0.38f : b.color.z, a);
     const float w = 46.0f * k, f = (b.vit.hp + b.vit.sh) / (kHealthMax + kShieldMax);
     renderer_.hudRect(sx - w * 0.5f - 1, sy - 1, w + 2, 6 * k + 2, 0, 0, 0, 0.6f * a);
     renderer_.hudRect(sx - w * 0.5f, sy, w * f, 6 * k, 0.9f, 0.25f, 0.2f, 0.95f * a);
