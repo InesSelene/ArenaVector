@@ -231,7 +231,7 @@ class Game {
   void botListen(Bot& b, int id);
   void botReposition(Bot& b);
   void botUnstick(Bot& b, bool hasTgt);
-  void botSafe(const Bot& b, float& wx, float& wz, float dist) const;
+  void botSafe(const Bot& b, float& wx, float& wz, float dist, bool slide = true) const;
   void botAlert(Bot& b, const Vec3& from);
   void drawBot(const Bot& b, int bi);
   void addFeed(const char* text);

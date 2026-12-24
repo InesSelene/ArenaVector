@@ -46,6 +46,7 @@ add_library(arena_core STATIC
   engine/gltf_loader.cpp
   engine/model.cpp
   engine/data.cpp
+  engine/mapkit.cpp
   engine/weapon.cpp
   engine/audio.cpp
   engine/collision.cpp

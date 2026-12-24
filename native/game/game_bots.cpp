@@ -339,7 +339,7 @@ void Game::botReposition(Bot& b) {
   }
 }
 
-void Game::botSafe(const Bot& b, float& wx, float& wz, float dist) const {
+void Game::botSafe(const Bot& b, float& wx, float& wz, float dist, bool slide) const {
   if (!(wx || wz) || !b.ps.grounded) return;
   const float l = std::hypot(wx, wz);
   const float ux = wx / l, uz = wz / l;
@@ -348,7 +348,7 @@ void Game::botSafe(const Bot& b, float& wx, float& wz, float dist) const {
     const Vec3 o{b.ps.pos.x + ux * dist - uz * 0.4f * (float)k, b.ps.pos.y + 0.7f, b.ps.pos.z + uz * dist + ux * 0.4f * (float)k};
     ok = world_.raycast(o, {0, -1, 0}, 2.4f) >= 0;
   }
-  if (ok) return;
+  if (ok || !slide) { if (!ok) wx = wz = 0; return; }
   // bloqueado (borde, lava): probar a deslizarse en diagonal antes de pararse en seco; así no se quedan clavados
   // delante de un puente o de la esquina de un canal con el camino detrás
   static const float kTry[4] = {0.6f, -0.6f, 1.2f, -1.2f};
@@ -602,12 +602,12 @@ void Game::botThink(Bot& b, int id, float dt) {
   // --- mover (sin caerse de puentes en combate)
   const bool tryMove = (wx || wz) && spd > 0.3f;  // intención de moverse ANTES de los filtros de borde (para detectar atascos)
   const bool hazard = map_.killY > -1e8f;         // mapa con abismo (lava): nunca avanzar ni saltar hacia el vacío
-  if (b.st == Bot::Combat || hazard) botSafe(b, wx, wz, hazard ? 1.3f : 0.9f);
+  if (b.st == Bot::Combat || hazard) botSafe(b, wx, wz, hazard ? 1.3f : 0.9f, b.st != Bot::Combat);  // en combate se para en seco: deslizarse con el impulso del ametrallado acaba en la lava
   if (hazard && jump && b.ps.grounded) {
     float sx = b.ps.vel.x, sz = b.ps.vel.z;
-    botSafe(b, sx, sz, 3.2f);
+    botSafe(b, sx, sz, 3.2f, false);
     if (!(sx || sz) && (b.ps.vel.x || b.ps.vel.z)) jump = false;
-    if (wx || wz) { float qx = wx, qz = wz; botSafe(b, qx, qz, 3.2f); if (!(qx || qz)) jump = false; }
+    if (wx || wz) { float qx = wx, qz = wz; botSafe(b, qx, qz, 3.2f, false); if (!(qx || qz)) jump = false; }
   }
   const float l = std::hypot(wx, wz);
   if (l > 1) { wx /= l; wz /= l; }

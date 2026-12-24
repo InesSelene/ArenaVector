@@ -122,8 +122,8 @@ bool Game::netHost(int bots, std::string& err, int port, int beaconPort, bool lo
   nRoom_ = room; nHostBots_ = std::max(0, std::min(bots, kMaxBots - 1));
   nMap_ = set_.map == "random" ? std::string("kepler") : set_.map;
   if (set_.map == "random") {
-    static const char* const k[4] = {"kepler", "foundry", "glacier", "garden"};
-    nMap_ = k[(unsigned)(net::nowSec() * 7.0) % 4u];
+    static const char* const k[5] = {"kepler", "foundry", "glacier", "garden", "zenith"};
+    nMap_ = k[(unsigned)(net::nowSec() * 7.0) % 5u];
   }
   nStarted_ = false; roundOver_ = false; roundT_ = 600;
   screen_ = Screen::Multi; nMulti_ = 1;

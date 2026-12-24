@@ -7,6 +7,7 @@
 #include "collision.h"
 #include "controller.h"
 #include "data.h"
+#include "mapkit.h"
 #include "gltf_loader.h"
 
 using namespace av;
@@ -34,9 +35,11 @@ int main(int argc, char** argv) {
     GltfScene s;
     bool ok1 = loadMapData(id, m, err);
     CHECK(ok1, "%s", err.c_str());
-    bool ok2 = loadGlbAsset("maps/" + id + ".glb", s, err);
+    bool ok2 = m.nativeOnly || loadGlbAsset("maps/" + id + ".glb", s, err);
     CHECK(ok2, "%s", err.c_str());
     if (!ok1 || !ok2) continue;
+    CHECK(mapKitApply(id, m, s, err), "%s: kit nativo: %s", id.c_str(), err.c_str());
+    CHECK(m.spawns.size() >= 12, "%s: %zu apariciones (6 contra 6 necesita 12 o más)", id.c_str(), m.spawns.size());
     CHECK(!m.spawns.empty(), "%s: sin spawns", id.c_str());
     CHECK(!m.picks.empty(), "%s: sin picks", id.c_str());
     CHECK(!m.navNodes.empty(), "%s: sin navNodes", id.c_str());
@@ -56,6 +59,16 @@ int main(int argc, char** argv) {
       if (!ps.grounded || ps.pos.y < sp.y - 1.0f || ps.pos.y > sp.y + 1.0f) ++bad;
     }
     CHECK(bad == 0, "%s: %d spawns no quedan en el suelo", id.c_str(), bad);
+    // y con sitio alrededor (nada a menos de 0,9 m a la altura de la rodilla y del pecho)
+    int tight = 0;
+    for (const Vec3& sp : m.spawns)
+      for (int k = 0; k < 8; ++k) {
+        const float a = (float)k * 0.785398f;
+        bool hit = false;
+        for (float h : {0.5f, 1.4f}) hit = hit || cw.raycast({sp.x, sp.y + h, sp.z}, {std::cos(a), 0, std::sin(a)}, 0.9f) >= 0;
+        if (hit) { ++tight; std::printf("  %s: aparición (%.1f,%.1f,%.1f) encajonada\n", id.c_str(), sp.x, sp.y, -sp.z); break; }
+      }
+    CHECK(tight == 0, "%s: %d apariciones sin sitio alrededor", id.c_str(), tight);
     std::printf("mapa %-8s spawns=%zu picks=%zu nav=%zu tris=%zu (colisión %zu) materiales=%zu\n", id.c_str(), m.spawns.size(), m.picks.size(), m.navNodes.size(),
                 s.triangleCount(), s.collisionTriangleCount(), s.materials.size());
   }

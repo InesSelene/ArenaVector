@@ -95,6 +95,19 @@ uniform sampler2D uNrm;
 uniform vec3 uEye, uFogCol, uBase, uEmit, uSunCol, uSunDir, uHemiS, uHemiG;
 uniform float uFogDen, uAlpha, uSpec, uBump;
 out vec4 oCol;
+uniform vec4 uLP[4];
+uniform vec3 uLC[4];
+// luces de punto del mapa (kit nativo): 4 huecos fijos (los vacíos con color 0), caída cuadrática y Lambert
+vec3 pointLights(vec3 P, vec3 N) {
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec3 L = uLP[i].xyz - P;
+    float dl = max(length(L), 0.001);
+    float a = clamp(1.0 - dl / uLP[i].w, 0.0, 1.0);
+    acc += uLC[i] * (a * a * max(dot(N, L / dl), 0.0));
+  }
+  return acc;
+}
 void main() {
   vec3 ev = uEye - vPos;
   float d = length(ev);
@@ -115,7 +128,7 @@ void main() {
     ndl = max(dot(N, -uSunDir), 0.0);
   }
   float sh = vNdl > 0.0 ? min(shadowAt(vSh), dynShadowAt(vSh)) : 1.0;
-  vec3 lit = hemi + uSunCol * (ndl * sh);
+  vec3 lit = hemi + uSunCol * (ndl * sh) + pointLights(vPos, N);
   vec3 c = (uBase * lit + uEmit) * texture(uTex, vUV).rgb;
   // brillo especular del sol (Blinn-Phong, potencia 48 como StandardMaterial de la web); no lleva la textura
   if (uSpec > 0.0 && ndl > 0.0) c += uSunCol * (uSpec * sh * pow(max(dot(N, normalize(ev / d - uSunDir)), 0.0), 48.0));
@@ -205,12 +218,25 @@ uniform sampler2D uEmb;
 uniform vec3 uEye, uFogCol, uSunCol, uSunDir;
 uniform float uFogDen, uSpec;
 out vec4 oCol;
+uniform vec4 uLP[4];
+uniform vec3 uLC[4];
+// luces de punto del mapa (kit nativo): 4 huecos fijos (los vacíos con color 0), caída cuadrática y Lambert
+vec3 pointLights(vec3 P, vec3 N) {
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec3 L = uLP[i].xyz - P;
+    float dl = max(length(L), 0.001);
+    float a = clamp(1.0 - dl / uLP[i].w, 0.0, 1.0);
+    acc += uLC[i] * (a * a * max(dot(N, L / dl), 0.0));
+  }
+  return acc;
+}
 void main() {
   vec3 ev = uEye - vPos;
   float d = length(ev);
   float f = exp(-d * d * uFogDen * uFogDen);
   float sh = (vNdl > 0.0 && vEm < 0.5) ? min(shadowAt(vSh), dynShadowAt(vSh)) : 1.0;
-  vec3 lit = mix(vHemi + uSunCol * (vNdl * sh), vec3(1.0), vEm);
+  vec3 lit = mix(vHemi + uSunCol * (vNdl * sh) + pointLights(vPos, normalize(vN)), vec3(1.0), vEm);
   vec3 c = vCol * lit;
   if (uSpec > 0.0 && vNdl > 0.0 && vEm < 0.5) c += uSunCol * (uSpec * sh * pow(max(dot(normalize(vN), normalize(ev / max(d, 1e-4) - uSunDir)), 0.0), 48.0));
   if (vEU.z > 0.5) c = mix(vec3(0.02, 0.035, 0.047), vCol, texture(uEmb, vEU.xy).a);
@@ -404,6 +430,7 @@ bool Renderer::init() {
   umFogCol_ = U(progMod_, "uFogCol"); umFogDen_ = U(progMod_, "uFogDen"); umBones_ = U(progMod_, "uBones[0]"); umPal_ = U(progMod_, "uPal[0]"); umTint_ = U(progMod_, "uTint");
 
   uBloomTex_ = U(progBloom_, "uTex"); uBloomDir_ = U(progBloom_, "uDir"); uBloomMode_ = U(progBloom_, "uMode");
+  lpLoc_[0] = U(progScene_, "uLP"); lcLoc_[0] = U(progScene_, "uLC"); lpLoc_[1] = U(progObj_, "uLP"); lcLoc_[1] = U(progObj_, "uLC"); lpLoc_[2] = U(progMod_, "uLP"); lcLoc_[2] = U(progMod_, "uLC");
   umSpec_ = U(progMod_, "uSpec"); uSpec_ = U(progScene_, "uSpec"); uoSpec_ = U(progObj_, "uSpec");
   uoDyTex_ = U(progObj_, "uDyTex"); uoDynOn_ = U(progObj_, "uDynOn"); uDyTex_ = U(progScene_, "uDyTex"); uDynOn_ = U(progScene_, "uDynOn");
   umEmbRect_ = U(progMod_, "uEmbRect"); umEmbTex_ = U(progMod_, "uEmb");
@@ -685,6 +712,7 @@ void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
   texIds_.clear(); nrmIds_.clear(); texNames_.clear();
   if (skyTex_) { glDeleteTextures(1, &skyTex_); skyTex_ = 0; }
   look_.env = map.env;
+  mlights_ = map.lights;
   // --- materiales: tabla del JSON (valores del juego web) o, si falta, los del .glb ---
   rmats_.clear();
   std::map<std::string, int> texIndex;
@@ -919,6 +947,35 @@ void Renderer::drawBatches(bool blendPass) {
   }
 }
 
+/// Elige las luces de punto más cercanas al ojo (4 en Media/Alta, 2 en Baja) con un fundido por distancia para que
+/// no aparezcan de golpe al cambiar de hueco. lightScale_ (día/noche, lo pone el juego) multiplica la intensidad.
+void Renderer::selectLights(const Vec3& eye) {
+  for (int i = 0; i < 4; ++i) { lp_[i * 4] = 0; lp_[i * 4 + 1] = -1000; lp_[i * 4 + 2] = 0; lp_[i * 4 + 3] = 1; lc_[i * 3] = lc_[i * 3 + 1] = lc_[i * 3 + 2] = 0; }
+  if (mlights_.empty() || lightScale_ <= 0.001f) return;
+  const int slots = quality_ == Quality::Baja ? 2 : 4;
+  int best[4] = {-1, -1, -1, -1};
+  float bd[4] = {1e9f, 1e9f, 1e9f, 1e9f};
+  for (int i = 0; i < (int)mlights_.size(); ++i) {
+    const float d = length(mlights_[(size_t)i].p - eye) - mlights_[(size_t)i].r;
+    for (int k = 0; k < slots; ++k) if (d < bd[k]) {
+      for (int m = slots - 1; m > k; --m) { bd[m] = bd[m - 1]; best[m] = best[m - 1]; }
+      bd[k] = d; best[k] = i; break;
+    }
+  }
+  for (int k = 0; k < slots; ++k) {
+    if (best[k] < 0) continue;
+    const MapLight& L = mlights_[(size_t)best[k]];
+    const float fade = clampf((40.0f - bd[k]) / 15.0f, 0.0f, 1.0f) * lightScale_ * L.i;
+    lp_[k * 4] = L.p.x; lp_[k * 4 + 1] = L.p.y; lp_[k * 4 + 2] = L.p.z; lp_[k * 4 + 3] = std::max(0.5f, L.r);
+    lc_[k * 3] = L.c.x * fade; lc_[k * 3 + 1] = L.c.y * fade; lc_[k * 3 + 2] = L.c.z * fade;
+  }
+}
+
+void Renderer::applyLights(int prog) {
+  if (lpLoc_[prog] >= 0) glUniform4fv(lpLoc_[prog], 4, lp_);
+  if (lcLoc_[prog] >= 0) glUniform3fv(lcLoc_[prog], 4, lc_);
+}
+
 void Renderer::drawSky(const CameraView& cam, float aspect) {
   if (!hasSky_) return;
   const Vec3 f = forwardFromAngles(cam.yaw, cam.pitch), r = normalize(cross(f, Vec3{0, 1, 0})), u = cross(r, f);
@@ -981,6 +1038,8 @@ void Renderer::beginFrame(const CameraView& cam) {
   glUniform1i(uShTex_, 1);
   glUniform1i(uDyTex_, 2);
   glUniform1f(uDynOn_, dynFbo_ ? 1.0f : 0.0f);
+  selectLights(cam.eye);
+  applyLights(0);
   glActiveTexture(GL_TEXTURE2);
   glBindTexture(GL_TEXTURE_2D, dynFbo_ ? dynTex_ : (shadowSize_ ? shadowTex_ : whiteTex_));
   glActiveTexture(GL_TEXTURE0);
@@ -1136,6 +1195,7 @@ void Renderer::fxVertex(bool additive, const Vec3& p, float r, float g, float b,
 void Renderer::setObjUniforms(const Mat4& vp, float fogDen, bool shadows) {
   const MapEnv& env_ = look_.env;
   glUseProgram(progObj_);
+  applyLights(1);
   glUniformMatrix4fv(uoVP_, 1, GL_FALSE, vp.m);
   glUniformMatrix4fv(uoShVP_, 1, GL_FALSE, shadowVP_.m);
   glUniform1i(uoShTex_, 1);
@@ -1286,6 +1346,7 @@ void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* 
   const MapEnv& env = look_.env;
   glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glEnable(GL_CULL_FACE);
   glUseProgram(progMod_);
+  applyLights(2);
   glUniformMatrix4fv(umVP_, 1, GL_FALSE, curVP_.m);
   glUniformMatrix4fv(umShVP_, 1, GL_FALSE, shadowVP_.m);
   glUniform1i(umShTex_, 1);
