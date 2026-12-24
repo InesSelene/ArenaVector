@@ -7,6 +7,7 @@
 
 #include <nlohmann/json.hpp>
 #include "assets.h"
+#include "ui_scale.h"
 #include "viewmodel.h"
 
 namespace av {
@@ -661,7 +662,7 @@ void Game::update(float dt, InputState& in) {
       }
     };
     // Personalizar: la fila de pestañas se arrastra con el dedo (o el ratón); un toque sin mover elige la pestaña al soltar
-    const float dtc = dt > 0.1f ? 0.1f : dt, kk = (float)renderer_.height() / 720.0f;
+    const float dtc = dt > 0.1f ? 0.1f : dt, kk = uiDesignH((float)renderer_.width(), (float)renderer_.height()) / 720.0f;
     const bool strip = screen_ == Screen::Customize && tabMax_ > 0 && in.uiX >= tabStrip_[0] && in.uiX <= tabStrip_[2] && in.uiY >= tabStrip_[1] && in.uiY <= tabStrip_[3];
     if (screen_ != Screen::Customize) { tabDrag_ = false; tabVel_ = 0; }
     if (in.uiTap && strip && !tabDrag_) { tabDrag_ = true; tabMoved_ = false; tabX0_ = tabLastX_ = in.uiX; tabY0_ = in.uiY; tabS0_ = tabScroll_; tabVel_ = 0; }
@@ -774,7 +775,7 @@ void Game::render(const InputState& in) {
   renderer_.setMapVisible(!shop);
   if (shop) {
     // cámara y luz del taller (armory.js: ArcRotate alpha -90°, beta 0,85, fov 0,55; arma centrada en el hueco entre lista y tarjeta)
-    const float W = (float)renderer_.width(), H = (float)renderer_.height(), a = H / 400.0f, beta = 0.85f;
+    const float W = (float)renderer_.width(), H = (float)renderer_.height(), a = uiDesignH(W, H) / 400.0f, beta = 0.85f;
     cam.fovY = 0.55f;
     const float hf = 2.0f * std::atan(std::tan(cam.fovY * 0.5f) * (W / H));
     const float L = 179 * a, R = 282 * a, free = std::max(160.0f, W - L - R - 20), need = 2.6f;

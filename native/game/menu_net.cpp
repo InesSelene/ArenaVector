@@ -37,7 +37,7 @@ void Game::openMulti(int page, const std::string& ip) {
 }
 
 void Game::layoutMulti() {
-  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = H / 720.0f, cx = W * 0.5f;
+  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = uiDesignH(W, H) / 720.0f, cx = W * 0.5f;
   uiN_ = 0;
   auto add = [&](float x, float y, float w, float h, const char* label, int id, bool sel = false) {
     if (uiN_ >= 48) return;
@@ -150,7 +150,7 @@ bool Game::multiAction(int id) {
 
 void Game::drawMulti() {
   Renderer& r = renderer_;
-  const float W = (float)r.width(), H = (float)r.height(), k = std::max(1.0f, H / 720.0f), cx = W * 0.5f;
+  const float W = (float)r.width(), H = (float)r.height(), k = std::max(1.0f, uiDesignH(W, H) / 720.0f), cx = W * 0.5f;
   char b[96];
   auto line = [&](float y, float sc, const char* s, float cr, float cg, float cb) { hudTextCentered(r, cx, y, sc * k, s, cr, cg, cb, 1.0f); };
   if (nErrT_ > 0 && !nErr_.empty()) line(H * 0.22f, 2.6f, nErr_.c_str(), 1.0f, 0.55f, 0.35f);

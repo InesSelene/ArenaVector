@@ -117,7 +117,7 @@ void Game::openArmory(const std::string& weapon, int slot) {
 /* ---------- botones ---------- */
 
 void Game::layoutCustom() {
-  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = H / 720.0f, a = H / 400.0f;
+  const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = uiDesignH(W, H) / 720.0f, a = uiDesignH(W, H) / 400.0f;
   g_lblN = g_dscN = g_icoN = 0;
   uiN_ = 0;
   auto add = [&](float x, float y, float w, float h, const char* label, int id, int kind, bool sel = false, unsigned rgb = 0, const char* sub = "", const char* ic = "") {
@@ -289,7 +289,7 @@ bool Game::customAction(int id) {
 
 void Game::drawCustom() {
   Renderer& r = renderer_;
-  const float W = (float)r.width(), H = (float)r.height(), k = H / 720.0f, a = H / 400.0f;
+  const float W = (float)r.width(), H = (float)r.height(), k = uiDesignH(W, H) / 720.0f, a = uiDesignH(W, H) / 400.0f;
   using namespace ui;
   if (screen_ == Screen::Customize) {
     const float px = W - 742 * k, pw = 704 * k, py = 15 * k, ph = 690 * k;
