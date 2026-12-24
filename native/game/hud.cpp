@@ -75,7 +75,7 @@ struct Metrics { float W, H, s, em, sl, sr, st, sb; };
 Metrics metricsOf(Renderer& r, const Insets& ins) {
   Metrics m;
   m.W = (float)r.width(); m.H = (float)r.height();
-  m.s = m.H / 400.0f;                    // 1 px CSS de un móvil apaisado (la web tiene ~400 px de alto)
+  m.s = uiDesignH(m.W, m.H) / 400.0f;                    // 1 px CSS de un móvil apaisado (la web tiene ~400 px de alto)
   m.em = 12.5f * m.s;
   m.sl = std::max(12.0f * m.s, ins.l); m.sr = std::max(12.0f * m.s, ins.r);
   m.st = std::max(8.0f * m.s, ins.t); m.sb = std::max(8.0f * m.s, ins.b);

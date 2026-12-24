@@ -638,7 +638,9 @@ void Game::netClientMsg(const json& j) {
       if (a < 0) continue;
       Vitals& v = vitalsOf(a);
       const bool wasDead = v.dead;
+      const float prevHp = v.hp + v.sh;
       v.hp = e[1].get<float>(); v.sh = e[2].get<float>(); v.dead = e[3].get<float>() > 0.5f; v.kills = (int)e[4].get<float>(); v.deaths = (int)e[5].get<float>();
+      if (a != kPlayerId && !v.dead && v.hp + v.sh < prevHp - 0.5f) { Bot& hb = bots_[(size_t)(a - 1)]; hb.flash = 0.12f; hb.hitSide = ((int)(time_ * 13.0f) & 1) ? 1.0f : -1.0f; }  // reacción al golpe en el cliente
       if (v.dead && !wasDead) { v.respawnAt = time_ + kRespawnDelay; if (a == kPlayerId) deadT_ = 0; }
     }
   } else if (t == "kill") {
@@ -652,7 +654,7 @@ void Game::netClientMsg(const json& j) {
     if (k == kPlayerId && v != kPlayerId) { killT_ = 0.45f; hitHead_ = head; audio().play(Snd::Kill); }
     Vitals& vv = vitalsOf(v);
     if (!vv.dead) { vv.dead = true; vv.hp = 0; vv.respawnAt = time_ + kRespawnDelay; }
-    if (v == kPlayerId) deadT_ = 0; else bots_[(size_t)(v - 1)].st = Bot::Dead;
+    if (v == kPlayerId) deadT_ = 0; else { bots_[(size_t)(v - 1)].st = Bot::Dead; botFall(bots_[(size_t)(v - 1)], k); }
   } else if (t == "spawn") {
     const int a = netActorOf(str(j, "id").c_str());
     Vec3 p;

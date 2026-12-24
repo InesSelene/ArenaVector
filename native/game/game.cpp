@@ -7,6 +7,7 @@
 
 #include <nlohmann/json.hpp>
 #include "assets.h"
+#include "ui_scale.h"
 #include "viewmodel.h"
 
 namespace av {
@@ -649,10 +650,11 @@ void Game::update(float dt, InputState& in) {
     if (screen_ == Screen::Customize || screen_ == Screen::Armory) player_.yaw += dt * 0.12f;
     layoutUi();
     if (in.backPress) { if (!handleBack()) quit_ = true; else audio().play(Snd::UiBack); }
-    else if (in.uiTap) {
+    else {
+    auto tapAt = [&](float tx, float ty) {
       for (int i = 0; i < uiN_; ++i) {
         const UiBtn& b = ui_[i];
-        if (in.uiX >= b.x && in.uiX <= b.x + b.w && in.uiY >= b.y && in.uiY <= b.y + b.h) {
+        if (tx >= b.x && tx <= b.x + b.w && ty >= b.y && ty <= b.y + b.h) {
           if (b.kind == KRow && screen_ == Screen::Menu) {  // como `onpointerdown: mFocus(i)` de la web: la selección salta a la fila pulsada (suena ui_move y luego ui_ok)
             if (menuSel_ != i) audio().play(Snd::UiMove);
             menuSel_ = i;
@@ -663,8 +665,29 @@ void Game::update(float dt, InputState& in) {
           break;
         }
       }
+    };
+    // Personalizar: la fila de pestañas se arrastra con el dedo (o el ratón); un toque sin mover elige la pestaña al soltar
+    const float dtc = dt > 0.1f ? 0.1f : dt, kk = uiDesignH((float)renderer_.width(), (float)renderer_.height()) / 720.0f;
+    const bool strip = screen_ == Screen::Customize && tabMax_ > 0 && in.uiX >= tabStrip_[0] && in.uiX <= tabStrip_[2] && in.uiY >= tabStrip_[1] && in.uiY <= tabStrip_[3];
+    if (screen_ != Screen::Customize) { tabDrag_ = false; tabVel_ = 0; }
+    if (in.uiTap && strip && !tabDrag_) { tabDrag_ = true; tabMoved_ = false; tabX0_ = tabLastX_ = in.uiX; tabY0_ = in.uiY; tabS0_ = tabScroll_; tabVel_ = 0; }
+    else if (in.uiTap && !tabDrag_) tapAt(in.uiX, in.uiY);
+    if (tabDrag_) {
+      const float dx = in.uiX - tabX0_;
+      if (std::fabs(dx) > 10.0f * kk) tabMoved_ = true;
+      if (tabMoved_) {
+        tabManual_ = true;
+        tabScroll_ = std::max(0.0f, std::min(tabMax_, tabS0_ - dx));
+        tabVel_ += ((tabLastX_ - in.uiX) / std::max(dtc, 1e-3f) - tabVel_) * 0.5f;
+      }
+      tabLastX_ = in.uiX;
+      if (!in.uiHeld || in.uiRelease) { tabDrag_ = false; if (!tabMoved_) { tabVel_ = 0; tapAt(tabX0_, tabY0_); } }
+    } else if (std::fabs(tabVel_) > 5.0f * kk) {  // inercia al soltar
+      tabScroll_ += tabVel_ * dtc; tabVel_ *= std::exp(-5.0f * dtc);
+      if (tabScroll_ <= 0 || tabScroll_ >= tabMax_) { tabScroll_ = std::max(0.0f, std::min(tabMax_, tabScroll_)); tabVel_ = 0; }
+    } else tabVel_ = 0;
     }
-    in.uiTap = in.backPress = false;
+    in.uiTap = in.backPress = in.uiRelease = false;
     in.lookDX = in.lookDY = 0;
     in.firePress = in.reloadPress = in.switchPress = in.pickupPress = in.grenadePress = in.meleePress = false;
     return;
@@ -757,7 +780,7 @@ void Game::render(const InputState& in) {
   renderer_.setMapVisible(!shop);
   if (shop) {
     // cámara y luz del taller (armory.js: ArcRotate alpha -90°, beta 0,85, fov 0,55; arma centrada en el hueco entre lista y tarjeta)
-    const float W = (float)renderer_.width(), H = (float)renderer_.height(), a = H / 400.0f, beta = 0.85f;
+    const float W = (float)renderer_.width(), H = (float)renderer_.height(), a = uiDesignH(W, H) / 400.0f, beta = 0.85f;
     cam.fovY = 0.55f;
     const float hf = 2.0f * std::atan(std::tan(cam.fovY * 0.5f) * (W / H));
     const float L = 179 * a, R = 282 * a, free = std::max(160.0f, W - L - R - 20), need = 2.6f;

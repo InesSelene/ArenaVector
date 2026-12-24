@@ -36,6 +36,10 @@ struct Bot {
   WeaponState wpn;
   float nrT = 0, nrD = 1, nAds = 0;      // jugador remoto: recarga en curso (restante/duración, mensaje `reload`) y apuntado (`ads`)
   bool nrSent = false;                   // anfitrión: ya se difundió la recarga de este bot
+  float hitSide = 0;                     // lado del último golpe (-1 izq., +1 der.): el torso se tuerce hacia ahí (soldierHit)
+  int fallDir = -1;                      // caída al morir: -1 atrás, +1 delante, 0 de rodillas (sin sitio) (soldierFall)
+  float fallRoll = 0.15f;                // giro lateral de la caída
+  mutable float wallD = 1.3f, wallT = 0; // metros libres delante (rayo cada 0,1 s): cerca de una pared recoge el arma
   bool crouch = false, remote = false;  // remote: jugador de red (sin IA; su estado llega por la red)
   bool gone = false;             // hueco libre (el jugador de red salió): ni se dibuja ni cuenta
   char nid[12] = "";             // id de red del protocolo LAN ("h", "p1", "bot0"...)

@@ -136,10 +136,14 @@ void animateSoldier(SoldierRig& s, const SoldierModel& M, const WeaponModel* wm,
   s.landK = damp(s.landK, 0, 7, dt);
   s.kick = std::fmax(damp(s.kick, 0, 14, dt), st.kick);
   s.hitK = std::fmax(damp(s.hitK, 0, 7, dt), st.hit);
+  // pared delante: el arma se recoge y se levanta para no atravesarla
+  s.wallK = damp(s.wallK, clampk((1.25f - st.wall) / 0.75f, 0, 1), 10, dt);
+  const float hs = st.hitSide;
+  const int fd = st.fallDir;
   if (dead) s.deadT += dt; else s.deadT = 0;
   const float dT = s.deadT, buckle = sstep(dT, 0, 0.22f), topple = dead ? clampk((dT - 0.12f) / 0.55f, 0, 1) : 0.0f;
   const float dk = dead ? std::fmax(buckle, topple) : 0.0f;
-  const float cr = 0, ak = s.airK * (1 - dk), ld = s.landK;
+  const float cr = s.crouchK * (1 - dk), ak = s.airK * (1 - dk), ld = s.landK;
 
   float ang = spd > 0.4f ? std::atan2(s.vs, s.vf) : 0.0f, back = 1;
   if (std::fabs(ang) > kPi / 2 + 0.25f) { ang = wrap(ang - kPi); back = -1; }
@@ -161,30 +165,36 @@ void animateSoldier(SoldierRig& s, const SoldierModel& M, const WeaponModel* wm,
   float k1 = (0.1f + std::fmax(0.0f, -std::sin(s.phase + 1.3f)) * 1.0f) * amt + stepLift * 0.4f * (sw > 0 ? 0.0f : 1.0f);
   k0 += 0.08f * idle + shift * 0.04f; k1 += 0.08f * idle - shift * 0.04f; h0 -= 0.04f * idle; h1 -= 0.04f * idle;
   h0 = h0 * (1 - ak) - 0.65f * ak; h1 = h1 * (1 - ak) - 0.2f * ak; k0 = k0 * (1 - ak) + 1.0f * ak; k1 = k1 * (1 - ak) + 0.55f * ak;
+  // agachado: muslos adelante, rodillas flexionadas
+  h0 = h0 * (1 - cr) + (-1.0f + h0 * 0.5f) * cr; h1 = h1 * (1 - cr) + (-1.0f + h1 * 0.5f) * cr;
+  k0 = k0 * (1 - cr) + (1.65f + k0 * 0.3f) * cr; k1 = k1 * (1 - cr) + (1.65f + k1 * 0.3f) * cr;
   h0 -= ld * 0.45f; h1 -= ld * 0.45f; k0 += ld * 0.85f; k1 += ld * 0.85f;
   const float bk = buckle * (1 - topple);
   h0 += bk * -0.6f + topple * 0.1f; h1 += bk * 0.1f - topple * 0.15f; k0 += bk * 1.1f + topple * 0.15f; k1 += bk * 0.6f + topple * 0.3f;
+  const float kneel = dead && fd == 0 ? sstep(dT, 0.15f, 0.6f) : 0.0f;  // sin sitio para caer: de rodillas
+  h0 -= kneel * 0.7f; h1 -= kneel * 0.9f; k0 += kneel * 0.6f; k1 += kneel * 1.0f;
   const float hipZ0 = -side * 0.25f * std::fmax(0.0f, -sw) - 0.03f * idle, hipZ1 = -side * 0.25f * std::fmax(0.0f, sw) + 0.03f * idle;
 
-  const float hipsY = 0.98f - std::fabs(cw) * 0.05f * amt - cr * 0.3f - ld * 0.14f + ak * 0.02f + br * 0.004f - bk * 0.32f;
+  const float hipsY = 0.98f - std::fabs(cw) * 0.05f * amt - cr * 0.3f - ld * 0.14f + ak * 0.02f + br * 0.004f - bk * 0.32f - kneel * 0.3f;
   const float hipsX = shift * 0.018f + sw * 0.02f * amt;
   const float hipsRZ = -sw * 0.05f * amt - shift * 0.025f + clampk(-s.as * 0.012f, -0.12f, 0.12f);
   const float hipsRX = clampk(s.af * 0.008f, -0.1f, 0.12f) * (1 - cr);
   const float pitch = dead ? 0.0f : -st.pitchUp;  // la web: + = hacia abajo
   const float hit = s.hitK, kick = s.kick;
-  const float torRY = -hipYaw + sw * 0.07f * amt * (1 - st.ads * 0.7f);
+  const float torRY = -hipYaw + sw * 0.07f * amt * (1 - st.ads * 0.7f) + hit * hs * 0.12f * (1 - dk);
   const float torRX = pitch * 0.45f + 0.14f * amt * (back > 0 ? 1.0f : 0.3f) + 0.3f * cr + st.ads * 0.04f + br * 0.012f + ld * 0.16f + clampk(s.af * 0.012f, -0.12f, 0.18f) - kick * 0.05f - hit * 0.28f + bk * 0.35f;
-  const float torRZ = std::sin(s.phase) * 0.035f * amt + clampk(s.as * 0.01f, -0.12f, 0.12f);
+  const float torRZ = std::sin(s.phase) * 0.035f * amt + clampk(s.as * 0.01f, -0.12f, 0.12f) + hit * hs * 0.14f;
   const float headRX = pitch * 0.35f - 0.06f * amt - 0.1f * cr - cw * 0.03f * amt - hit * 0.2f + bk * 0.3f;
-  const float headRY = clampk(s.yawRate * 0.05f, -0.35f, 0.35f) * (1 - dk), headRZ = -torRZ * 0.6f;
+  const float headRY = clampk(s.yawRate * 0.05f, -0.35f, 0.35f) * (1 - dk), headRZ = -torRZ * 0.6f + hit * hs * 0.15f;
 
   // --- cadena de huesos (Babylon)
-  const float fd = -1.0f, g = topple * topple, bounce = topple >= 1 ? std::sin(std::fmin(1.0f, (dT - 0.67f) / 0.25f) * kPi) * 0.06f * std::exp(-(dT - 0.67f) * 4) : 0.0f;
-  const float rootRX = dead ? fd * (kPi / 2 - 0.08f) * g - fd * bounce : 0.0f, rootRZ = dead ? 0.15f * g : 0.0f;
+  const float g = topple * topple * (fd == 0 ? 0.0f : 1.0f), bounce = topple >= 1 ? std::sin(std::fmin(1.0f, (dT - 0.67f) / 0.25f) * kPi) * 0.06f * std::exp(-(dT - 0.67f) * 4) : 0.0f;
+  const float rootRX = dead ? (float)fd * (kPi / 2 - 0.08f) * g - (float)fd * bounce : 0.0f, rootRZ = dead ? st.fallRoll * g : 0.0f;
   const Vec3 pL{pos.x, pos.y + (dead ? 0.14f * g : 0.0f), -pos.z};
   const Mat4 Wroot = mul(mul(matT(pL), matR(rootRX, ry, rootRZ)), scaleM(0.94f));
   const Mat4 Whips = mul(Wroot, mul(matT(hipsX, hipsY, 0), matR(hipsRX, hipYaw, hipsRZ)));
-  const Mat4 Wtorso = mul(Whips, mul(matT(0, 0.1f, 0), matR(torRX, torRY, torRZ)));
+  Mat4 breathe = Mat4::identity(); breathe.m[5] = 1 + br * 0.012f; breathe.m[10] = 1 + br * 0.008f;  // respiración
+  const Mat4 Wtorso = mul(Whips, mul(mul(matT(0, 0.1f, 0), matR(torRX, torRY, torRZ)), breathe));
   const Mat4 Whead = mul(Wtorso, mul(matT(0, 0.82f, 0), matR(headRX, headRY, headRZ)));
   const Mat4 WhipL = mul(Whips, mul(matT(-0.115f, -0.06f, 0), matR(h0, 0, hipZ0)));
   const Mat4 WkneeL = mul(WhipL, mul(matT(0, -0.44f, 0), matR(k0, 0, 0)));
@@ -197,12 +207,15 @@ void animateSoldier(SoldierRig& s, const SoldierModel& M, const WeaponModel* wm,
   const RPose rp = reloadPose(style, rk);
   s.rBlend = damp(s.rBlend, rk > 0 ? 1.0f : 0.0f, 14, dt);
   const float rb = s.rBlend, flop = dk * 0.3f, bob = cw * 0.012f * amt, sway = sw * 0.015f * amt;
-  const float anY = st.ads * 0.045f + rp.py * rb + br * 0.004f - flop * 0.1f - ld * 0.03f, anZ = st.ads * 0.05f + rp.pz * rb - flop * 0.05f - kick * 0.035f;
-  const float anRX = pitch * 0.55f - st.ads * 0.05f + rp.ax * rb + br * 0.01f + flop * 0.9f - std::fabs(sw) * 0.03f * amt + 0.25f * amt * (1 - st.ads) * (st.speed > 5.5f ? 1.0f : 0.4f) * (1 - rb) - kick * 0.16f + ld * 0.08f + bob * 2;
-  const float anRY = rp.ay * rb + sway * 0.6f, anRZ = rp.az * rb + flop * 0.3f - torRZ * 0.5f;
+  s.anY = damp(s.anY, st.ads * 0.045f + rp.py * rb + br * 0.004f - flop * 0.1f - ld * 0.03f, 16, dt);
+  s.anZ = damp(s.anZ, st.ads * 0.05f + rp.pz * rb - flop * 0.05f, 16, dt);
+  const float wk = s.wallK;
+  const float anY = s.anY + wk * 0.08f, anZ = s.anZ - kick * 0.035f - wk * 0.34f;
+  const float anRX = pitch * 0.55f - st.ads * 0.05f + rp.ax * rb + br * 0.01f + flop * 0.9f - std::fabs(sw) * 0.03f * amt + 0.25f * amt * (1 - st.ads) * (st.speed > 5.5f ? 1.0f : 0.4f) * (1 - rb) - kick * 0.16f + ld * 0.08f + bob * 2 - wk * 1.05f * (1 - flop);
+  const float anRY = rp.ay * rb + sway * 0.6f, anRZ = rp.az * rb + flop * 0.3f - torRZ * 0.5f - hit * hs * 0.1f;
   const Vec3 piv{0, 0.5f, 0};
   const Mat4 AN = mul(mul(matT(sway, anY, anZ), matT(piv)), mul(matR(anRX, anRY, anRZ), matT(piv * -1.0f)));
-  const Vec3 Wp{0.1f, 0.4f, 0.24f};
+  const Vec3 Wp{0.13f, 0.37f, 0.2f};  // porte natural: arma al costado derecho y algo retrasada (la mano izq. llega sin cruzar el pecho)
   const Vec3 grip = wm ? wm->grip : Vec3{0, -0.12f, -0.12f}, fore = wm ? wm->fore : Vec3{0, -0.07f, 0.22f};
   const Vec3 wrist{0, -0.03f, -0.05f};
   const Vec3 laPos{-0.35f, 0.53f, 0};

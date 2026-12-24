@@ -11,7 +11,7 @@ struct SoldierRig {
   float phase = 0, t = 0, vf = 0, vs = 0, af = 0, as = 0, amt = 0;
   float crouchK = 0, airK = 0, landK = 0, airT = 0, kick = 0, hitK = 0, deadT = 0;
   float footYaw = 0, stepT = 0, lastRy = 0, yawRate = 0;
-  float rBlend = 0;
+  float rBlend = 0, wallK = 0, anY = 0, anZ = 0;
   bool wasAir = false, init = false;
 };
 
@@ -24,6 +24,10 @@ struct SoldierPose {
   float ads = 0;
   float kick = 0;          // retroceso reciente 0..1
   float hit = 0;           // golpe recibido 0..1
+  float hitSide = 0;       // lado del golpe (-1/+1)
+  int fallDir = -1;        // -1 cae hacia atrás, +1 hacia delante, 0 se desploma de rodillas
+  float fallRoll = 0.15f;  // giro lateral de la caída
+  float wall = 1.3f;       // metros libres delante (>= 1,25: sin pared)
 };
 
 /// Resultado: huesos del soldado y matriz del arma (modelo del arma en espacio de Babylon -> mundo nativo).

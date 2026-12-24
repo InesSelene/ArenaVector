@@ -34,7 +34,7 @@ using namespace av;
 namespace {
 
 struct Pointer {
-  enum Role { None, Joy, Look, Button } role = None;
+  enum Role { None, Joy, Look, Button, Menu } role = None;
   int id = -1;
   float lastX = 0, lastY = 0;
   int button = -1;  // TouchBtn pulsado (role == Button)
@@ -152,6 +152,7 @@ void resetTouch() {
   g.in.jump = g.in.fire = g.in.ads = g.in.crouch = false;
   g.in.touch.btn[BtnAds].on = g.in.touch.btn[BtnCrouch].on = false;
   g.in.touch.joyActive = false;
+  if (g.in.uiHeld) { g.in.uiHeld = false; g.in.uiRelease = true; }
   for (auto& b : g.in.touch.btn) b.down = false;
 }
 
@@ -326,8 +327,9 @@ void pressButton(int b, bool down) {
 }
 
 void touchDown(int slot, int id, float x, float y) {
-  if (g.game.screen() != Game::Screen::Playing) {  // menús: el toque es un clic; no se reserva el puntero
+  if (g.game.screen() != Game::Screen::Playing) {  // menús: el toque es un clic; el primer dedo se sigue para arrastrar (pestañas)
     g.in.uiX = x; g.in.uiY = y; g.in.uiTap = true;
+    if (!g.in.uiHeld) { Pointer& p = g.ptrs[slot]; p.id = id; p.role = Pointer::Menu; p.lastX = x; p.lastY = y; g.in.uiHeld = true; }
     return;
   }
   Pointer& p = g.ptrs[slot];
@@ -341,6 +343,7 @@ void touchDown(int slot, int id, float x, float y) {
 
 void touchMove(Pointer& p, float x, float y) {
   TouchHud& t = g.in.touch;
+  if (p.role == Pointer::Menu) { g.in.uiX = x; g.in.uiY = y; p.lastX = x; p.lastY = y; return; }
   // Mirar: zona libre derecha y también arrastrando sobre FUEGO (disparar y apuntar a la vez).
   if (p.role == Pointer::Look || (p.role == Pointer::Button && p.button == BtnFire)) {
     g.in.lookDX += (x - p.lastX) * 1.5f;
@@ -357,6 +360,7 @@ void touchMove(Pointer& p, float x, float y) {
 }
 
 void touchUp(Pointer& p) {
+  if (p.role == Pointer::Menu) { g.in.uiHeld = false; g.in.uiRelease = true; }
   if (p.role == Pointer::Joy) { g.in.moveX = g.in.moveY = 0; g.in.touch.joyActive = false; }
   else if (p.role == Pointer::Button && p.button >= 0) pressButton(p.button, false);
   p = Pointer{};

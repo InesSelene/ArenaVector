@@ -234,6 +234,7 @@ void Game::damageActor(int victim, float amt, int attacker, bool head, const Vec
   } else {
     Bot& b = bots_[(size_t)(victim - 1)];
     b.flash = 0.12f;
+    if (!self) botHitSide(b, from); else b.hitSide = 0;
     if (!self && !b.remote) botAlert(b, from);
     if (b.remote && b.conn >= 0 && !self) nhost_.send(b.conn, nlohmann::json{{"t", "dmg"}, {"f", nlohmann::json::array({std::round(from.x * 10.0f) / 10.0f, std::round(-from.z * 10.0f) / 10.0f})}});
   }
@@ -258,9 +259,35 @@ void Game::killActor(int victim, int attacker, bool head, const char* weapon) {
   } else {
     Bot& bt = bots_[(size_t)(victim - 1)];
     bt.st = Bot::Dead; bt.plen = 0; bt.tid = -1;
+    botFall(bt, attacker);
     spawnDropAt(bt.wpn.cur(), bt.ps.pos);
   }
   netOnKill(victim, attacker, head, weapon);
+}
+
+void Game::botHitSide(Bot& b, const Vec3& from) {
+  // adelante del soldado = (-sin, -cos); derecha = (cos, -sin)
+  const float sy = std::sin(b.ps.yaw), cy = std::cos(b.ps.yaw), dx = from.x - b.ps.pos.x, dz = from.z - b.ps.pos.z;
+  const float r = dx * cy - dz * sy;
+  b.hitSide = std::fabs(r) < 0.05f ? ((b.animT * 7.0f - std::floor(b.animT * 7.0f)) < 0.5f ? -1.0f : 1.0f) : (r > 0 ? -1.0f : 1.0f);  // el golpe empuja hacia el lado contrario
+}
+
+void Game::botFall(Bot& b, int attacker) {
+  const float sy = std::sin(b.ps.yaw), cy = std::cos(b.ps.yaw);
+  int dir = -1;
+  float roll = 0.15f;
+  if (attacker >= 0 && attacker < actorCount() && attacker != (int)(&b - bots_.data()) + 1) {
+    const Vec3 kp = actorPos(attacker);
+    const float dx = kp.x - b.ps.pos.x, dz = kp.z - b.ps.pos.z;
+    const float f = -dx * sy - dz * cy, r = dx * cy - dz * sy;
+    dir = f >= 0 ? -1 : 1;  // de frente cae hacia atrás; por la espalda, hacia delante
+    roll = clampf(-r * 0.05f, -0.4f, 0.4f);
+  }
+  // sin atravesar paredes: si el cuerpo no cabe hacia ese lado cae hacia el otro; si tampoco, se desploma de rodillas
+  const Vec3 o{b.ps.pos.x, b.ps.pos.y + 0.6f, b.ps.pos.z};
+  auto room = [&](int d) { return world_.raycast(o, Vec3{-sy * (float)d, 0, -cy * (float)d}, 1.9f) < 0; };
+  if (!room(dir)) dir = room(-dir) ? -dir : 0;
+  b.fallDir = dir; b.fallRoll = roll;
 }
 
 /* ---------- navegación del bot ---------- */
@@ -734,6 +761,13 @@ void Game::fillPal(ModelPal pal[8], const Loadout& lo, int team) const {
   pal[7] = pal[0];
 }
 
+/// Acabado de la armadura (FIN de soldier.js: Mate, Satinado, Metálico) -> especular y potencia del shader de modelos.
+void Game::setSoldierLook(Renderer& r, const Loadout& lo) {
+  static const float kFin[3][2] = {{0.18f, 24.0f}, {0.6f, 80.0f}, {1.0f, 200.0f}};
+  const int f = lo.fin < 0 ? 0 : (lo.fin > 2 ? 2 : lo.fin);
+  r.setModelLook(kFin[f][0], kFin[f][1], true);
+}
+
 void Game::drawBot(const Bot& b, int bi) {
   Renderer& r = renderer_;
   if (soldierOk_ && botGpu_[bi] >= 0) {
@@ -748,6 +782,13 @@ void Game::drawBot(const Bot& b, int bi) {
     sp.pitchUp = b.ps.pitch; sp.air = !b.ps.grounded; sp.dead = b.vit.dead; sp.crouch = b.crouch;
     sp.reload = b.remote ? (b.nrT > 0 ? 1.0f - b.nrT / b.nrD : 0.0f) : b.wpn.reloadProgress(); sp.kick = b.muzzle > 0 ? 1.0f : b.wpn.kick(); sp.hit = clampf(b.flash / 0.12f, 0, 1);
     sp.ads = b.remote ? b.nAds : ((b.st == Bot::Combat) ? 0.5f : 0.0f);
+    sp.hitSide = b.hitSide; sp.fallDir = b.fallDir; sp.fallRoll = b.fallRoll;
+    if ((b.wallT -= dt) <= 0) {  // pared delante (rayo a la altura del pecho cada 0,1 s)
+      b.wallT = 0.1f;
+      const float hd = world_.raycast({b.ps.pos.x, b.ps.pos.y + 1.3f, b.ps.pos.z}, {-std::sin(b.ps.yaw), 0, -std::cos(b.ps.yaw)}, 1.3f);
+      b.wallD = hd < 0 ? 1.3f : hd;
+    }
+    sp.wall = b.vit.dead ? 1.3f : b.wallD;
     animateSoldier(rg, soldier_, wm, wd ? wd->key.c_str() : "rifle", dt, b.ps.pos, b.ps.yaw, sp, sout_);
     const Vec3 c1 = teams_ ? teamColor(b.team) : rgbOf(b.lo.c1);
     ModelPal pal[8];
@@ -758,7 +799,9 @@ void Game::drawBot(const Bot& b, int bi) {
     const Vec3 dc = b.ps.pos - player_.pos;
     const float farD = 25.0f * kBaseFov / std::max(fov_, 0.05f);
     const bool farLod = botLod_ > 0 && botFarGpu_[bi] >= 0 && dot(dc, dc) > farD * farD;
+    setSoldierLook(r, b.lo);
     r.drawModel(farLod ? botFarGpu_[bi] : botGpu_[bi], sout_.bones, SoldierModel::kJoints, pal, 8, {1.0f, 0.25f, 0.2f}, hit * 0.6f);
+    r.resetModelLook();
     r.setEmblem(-1);
     if (wm && !b.vit.dead) {
       float magY, slideZ; bool magHide;

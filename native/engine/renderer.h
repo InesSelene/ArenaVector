@@ -51,6 +51,9 @@ class Renderer {
   float timeSeconds = 0;  // reloj para el pulso de la lava
   /// Brillo especular de los modelos (soldados 0.3, armas 0.55): como el `specularColor` de los StandardMaterial de la web.
   void setModelSpec(float s) { modelSpec_ = s; }
+  /// Aspecto del siguiente drawModel: especular y potencia de la armadura (acabado) y soldado (borde de luz y oclusión). resetModelLook() para armas.
+  void setModelLook(float armorSpec, float armorPow, bool soldier) { modelLook_[0] = armorSpec; modelLook_[1] = armorPow; modelLook_[2] = soldier ? 1.0f : 0.0f; }
+  void resetModelLook() { modelLook_[0] = modelSpec_; modelLook_[1] = 48.0f; modelLook_[2] = 0.0f; }
   /// Muestras de MSAA por calidad: Baja 0 (sin suavizado), Media y Alta 4 (si el equipo lo permite).
   static int msaaOf(Quality q) { return q == Quality::Baja ? 0 : 4; }
   /// Anisotropía de texturas por calidad: Baja 1 (trilineal), Media 4, Alta 8.
@@ -146,6 +149,8 @@ class Renderer {
   std::vector<GpuModel> models_;
   unsigned progMod_ = 0, progBloom_ = 0, progModShadow_ = 0;
   float modelSpec_ = 0.3f;
+  float modelLook_[3] = {0.3f, 48.0f, 0.0f};
+  int umLook_ = -1;
   int msaa_ = 0;                      // muestras reales del búfer multimuestra (0 = sin MSAA)
   bool needTex_ = false;              // hay textura de resolución (escala < 1 o resplandor)
   unsigned resFbo_ = 0, msColorRb_ = 0, bloomTex_[2] = {0, 0}, bloomFbo_[2] = {0, 0};
