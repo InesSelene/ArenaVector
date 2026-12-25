@@ -299,7 +299,7 @@ int main(int argc, char** argv) {
         const int k = frame - (frames - 90);
         for (size_t i = 0; i < bs.size(); ++i) {
           auto& b = bs[i];
-          const float o = ((float)i - (float)(bs.size() - 1) * 0.5f) * 1.05f, d = 5.0f;
+          const float o = ((float)i - (float)(bs.size() - 1) * 0.5f) * 0.95f, d = 3.8f;
           const Vec3 q{P.x - sy * d + cy * o, P.y, P.z - cy * d - sy * o};
           b.remote = true; b.ps.pos = q; b.tp = q; b.ps.vel = {0, 0, 0};
           b.ps.yaw = b.tyaw = yw + 3.14159f + (i % 2 ? 0.35f : -0.35f); b.ps.pitch = b.tpitch = 0;

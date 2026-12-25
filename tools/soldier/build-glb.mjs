@@ -11,13 +11,21 @@ const OUT = path.resolve(here, '../../client/public/models/soldier.glb');
 /* ---------- esqueleto (posiciones de reposo = articulaciones J() de buildSoldier; izquierda = x negativa) ---------- */
 const JOINTS = [
   ['root', null, [0, 0, 0]], ['hips', 'root', [0, 0.98, 0]], ['torso', 'hips', [0, 0.1, 0]], ['head', 'torso', [0, 0.82, 0]],
-  ['hip_L', 'hips', [-0.115, -0.06, 0]], ['knee_L', 'hip_L', [0, -0.44, 0]], ['hip_R', 'hips', [0.115, -0.06, 0]], ['knee_R', 'hip_R', [0, -0.44, 0]],
+  ['hip_L', 'hips', [-0.13, -0.06, 0]], ['knee_L', 'hip_L', [0, -0.44, 0]], ['hip_R', 'hips', [0.13, -0.06, 0]], ['knee_R', 'hip_R', [0, -0.44, 0]],
   ['shoulder_L', 'torso', [-0.35, 0.55, 0]], ['upperarm_L', 'shoulder_L', [0, 0, 0]], ['forearm_L', 'upperarm_L', [0, -0.33, 0]], ['hand_L', 'forearm_L', [0, -0.27, 0]],
   ['shoulder_R', 'torso', [0.35, 0.55, 0]], ['upperarm_R', 'shoulder_R', [0, 0, 0]], ['forearm_R', 'upperarm_R', [0, -0.33, 0]], ['hand_R', 'forearm_R', [0, -0.27, 0]],
 ];
 const JI = Object.fromEntries(JOINTS.map((j, i) => [j[0], i]));
 const WORLD = {};
 for (const [n, p, t] of JOINTS) WORLD[n] = p ? v3.add(WORLD[p], t) : t.slice();
+
+/* ---------- proporciones (v3): volumen por hueso en x/z alrededor de la articulación ----------
+   El soldado v2 tenía cintura, piernas y brazos finos (parecía un robot de piezas sueltas). Se engorda la sección de cada hueso
+   sin tocar las longitudes: cadera y muslos de soldado con armadura, gemelos y botas más robustos, brazos más fuertes. */
+const BULK = {
+  hips: [1.16, 1, 1.12], torso: [1.07, 1, 1.07], hip_L: [1.24, 1, 1.2], hip_R: [1.24, 1, 1.2], knee_L: [1.2, 1, 1.14], knee_R: [1.2, 1, 1.14],
+  upperarm_L: [1.17, 1, 1.17], upperarm_R: [1.17, 1, 1.17], forearm_L: [1.13, 1, 1.13], forearm_R: [1.13, 1, 1.13], shoulder_L: [1.08, 1, 1.08], shoulder_R: [1.08, 1, 1.08],
+};
 
 /* ---------- contexto de construcción ---------- */
 const bufs = new Map(); // "pieza|slot|lod" -> Buf
@@ -32,7 +40,7 @@ function put(bone, slot, mk, pos, rotn, scl, o, minAuto) {
   const bn = bname(bone), min = o.min ?? minAuto;
   for (let lod = 0; lod < 3; lod++) {
     if (lod < min || lod > (o.max ?? 2)) continue;
-    getBuf(slot, lod).add(mk(lod), { s: scl, r: rotn, t: v3.add(pos, off), mir: mirror, base: WORLD[bn], joint: JI[bn], post: o.post });
+    getBuf(slot, lod).add(mk(lod), { s: scl, r: rotn, t: v3.add(pos, off), mir: mirror, base: WORLD[bn], joint: JI[bn], post: o.post, bulk: o.noBulk ? null : BULK[bn] });
   }
 }
 const autoMin = (d) => (d < 0.026 ? 2 : d < 0.05 ? 1 : 0);
@@ -49,7 +57,7 @@ const sp = (bone, slot, pos, d, rotn = [0, 0, 0], o = {}) => put(bone, slot, (lo
 /** Línea de panel / tira de neón plana (2 triángulos): ln(hueso, slot, pos, [ancho, alto], rot) mira a +z antes de rotar */
 const ln = (bone, slot, pos, sz, rotn = [0, 0, 0], o = {}) => put(bone, slot, () => quad(sz[0], sz[1]), pos, rotn, [1, 1, 1], o, slot === 'G' ? 1 : 2);
 const em = (bone, pos, s, rotn) => put(bone, 'E', () => quad(s, s, true), pos, rotn, [1, 1, 1], {}, 0);
-const tube = (bone, slot, path, w, t, up, o = {}) => { const bn = bname(bone), pp = path.map((p) => v3.add(p, off)); for (let lod = 0; lod < 3; lod++) { if (lod < (o.min ?? 0)) continue; getBuf(slot, lod).add(strip(pp, w, t, up), { s: [1, 1, 1], r: [0, 0, 0], t: [0, 0, 0], mir: mirror, base: WORLD[bn], joint: JI[bn] }); } };
+const tube = (bone, slot, path, w, t, up, o = {}) => { const bn = bname(bone), pp = path.map((p) => v3.add(p, off)); for (let lod = 0; lod < 3; lod++) { if (lod < (o.min ?? 0)) continue; getBuf(slot, lod).add(strip(pp, w, t, up), { s: [1, 1, 1], r: [0, 0, 0], t: [0, 0, 0], mir: mirror, base: WORLD[bn], joint: JI[bn], bulk: BULK[bn] }); } };
 const PI = Math.PI;
 
 /* ---------- primitivas curvas (v2) con detalle por LOD ---------- */
@@ -66,7 +74,7 @@ const rb = (bone, slot, pos, sz, c = 0.02, rotn = [0, 0, 0], o = {}) => {
   put(bone, slot, (lod) => (lod === 2 && hi ? rbox(sz[0], sz[1], sz[2], Math.min(c, mn * 0.45), 1) : box(sz[0], sz[1], sz[2], c, o.t ?? 1, lod === 0 || maxDim(sz) < 0.055 ? 0 : lod === 1 || !hi ? 1 : 2)), pos, rotn, [1, 1, 1], o, autoMin(Math.min(maxDim(sz), sz.slice().sort((a, b) => b - a)[1] * 1.6)));
 };
 /** Correa de sección rectangular siguiendo una curva (Catmull-Rom). */
-const tb = (bone, slot, path, w, t, upv, o = {}) => { const bn = bname(bone), pp = path.map((p) => v3.add(p, off)); for (let lod = 0; lod < 3; lod++) { if (lod < (o.min ?? 0)) continue; getBuf(slot, lod).add(tubeRect(curve(pp, [1, 2, 3][lod]), w, t, upv), { s: [1, 1, 1], r: [0, 0, 0], t: [0, 0, 0], mir: mirror, base: WORLD[bn], joint: JI[bn] }); } };
+const tb = (bone, slot, path, w, t, upv, o = {}) => { const bn = bname(bone), pp = path.map((p) => v3.add(p, off)); for (let lod = 0; lod < 3; lod++) { if (lod < (o.min ?? 0)) continue; getBuf(slot, lod).add(tubeRect(curve(pp, [1, 2, 3][lod]), w, t, upv), { s: [1, 1, 1], r: [0, 0, 0], t: [0, 0, 0], mir: mirror, base: WORLD[bn], joint: JI[bn], bulk: BULK[bn] }); } };
 const TAU = PI * 2;
 
 /* =====================================================================================
