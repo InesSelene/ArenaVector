@@ -3,18 +3,22 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "data.h"
 #include "gltf_loader.h"
+#include "lightdata.h"
 #include "model.h"
 #include "vmath.h"
 
 namespace av {
 
-enum class Quality { Baja = 0, Media = 1, Alta = 2 };
-inline float renderScaleOf(Quality q) { return q == Quality::Baja ? 0.6f : (q == Quality::Media ? 0.8f : 1.0f); }
-inline const char* qualityName(Quality q) { return q == Quality::Baja ? "Baja" : (q == Quality::Media ? "Media" : "Alta"); }
+enum class Quality { Baja = 0, Media = 1, Alta = 2, Ultra = 3 };
+constexpr int kQualityMax = 3;
+inline Quality qualityFromInt(int q) { return (Quality)(q < 0 ? 0 : (q > kQualityMax ? kQualityMax : q)); }
+inline float renderScaleOf(Quality q) { return q == Quality::Baja ? 0.65f : (q == Quality::Media ? 0.8f : 1.0f); }
+inline const char* qualityName(Quality q) { return q == Quality::Baja ? "Baja" : (q == Quality::Media ? "Media" : (q == Quality::Alta ? "Alta" : "Ultra")); }
 
 struct CameraView { Vec3 eye; float yaw = 0, pitch = 0, fovY = 72.0f * kDeg; };
 
@@ -40,7 +44,12 @@ class Renderer {
   void resize(int w, int h);  // tamaño de la superficie en píxeles
   void setQuality(Quality q);
   /// Intensidad global de las luces de punto del mapa (el juego la sube de noche; 0 = apagadas, p. ej. en el Armero).
-  void setLightScale(float k) { lightScale_ = k; }
+  void setLightScale(float k) { lampK_ = k; }
+  /// Luz de presentación (0..1) sobre los modelos: soldado y armas de los menús.
+  void setStudioLight(float k) { studio_ = k; }
+  /// Resolución dinámica: se llama una vez por fotograma con lo que tardó y lo que debería tardar (segundos).
+  void adaptResolution(float dt, float targetDt);
+  float dynamicScale() const { return dynK_; }
   Quality quality() const { return quality_; }
 
   /// Sube el mapa (posiciones/normales/UV comprimidos), carga las texturas de `data/textures` y el cielo, y prepara la sombra estática.
@@ -50,7 +59,7 @@ class Renderer {
   /// false: beginFrame no dibuja el mapa ni el cielo (pantalla del Armero: solo taller y objetos).
   void setMapVisible(bool v) { mapVisible_ = v; }
   /// Sombras: Baja = apagadas, Media 1024, Alta 2048 (mapa estático, se dibuja una vez por cambio de calidad).
-  static int shadowSizeOf(Quality q) { return q == Quality::Baja ? 0 : (q == Quality::Media ? 1024 : 2048); }
+  static int shadowSizeOf(Quality q) { return q == Quality::Baja ? 0 : (q == Quality::Media ? 1024 : (q == Quality::Alta ? 2048 : 4096)); }
   float timeSeconds = 0;  // reloj para el pulso de la lava
   /// Brillo especular de los modelos (soldados 0.3, armas 0.55): como el `specularColor` de los StandardMaterial de la web.
   void setModelSpec(float s) { modelSpec_ = s; }
@@ -60,16 +69,18 @@ class Renderer {
   /// Muestras de MSAA por calidad: Baja 0 (sin suavizado), Media y Alta 4 (si el equipo lo permite).
   static int msaaOf(Quality q) { return q == Quality::Baja ? 0 : 4; }
   /// Anisotropía de texturas por calidad: Baja 1 (trilineal), Media 4, Alta 8.
-  static float anisoOf(Quality q) { return q == Quality::Baja ? 1.0f : (q == Quality::Media ? 4.0f : 8.0f); }
+  static float anisoOf(Quality q) { return q == Quality::Baja ? 1.0f : (q == Quality::Media ? 4.0f : (q == Quality::Alta ? 8.0f : 16.0f)); }
   /// Resplandor de emisivos: Media (1/8 de resolución, un desenfoque) y Alta (1/4, dos desenfoques). Baja no lo lleva.
   static bool bloomOf(Quality q) { return q != Quality::Baja; }
-  /// Texturas del mapa: Baja 256 px; Media/Alta 512 px con mapa de relieve (normales generados al cargar, como la web).
-  static int texSizeOf(Quality q) { return q == Quality::Baja ? 256 : 512; }
+  /// Texturas del mapa: Baja 256 px sin relieve, Media 512, Alta y Ultra 1024 (con normal y rugosidad).
+  static int texSizeOf(Quality q) { return q == Quality::Baja ? 256 : (q == Quality::Media ? 512 : 1024); }
+  /// Shaders completos (relieve, GGX, reflejos del cielo): Media o más.
+  static bool hqOf(Quality q) { return q != Quality::Baja; }
   static bool bumpOf(Quality q) { return q != Quality::Baja; }
   /// Media y Alta: los soldados proyectan y reciben sombra dinámica (mapa de profundidad 1024 con los modelos del fotograma anterior).
-  static int dynShadowSizeOf(Quality q) { return q == Quality::Baja ? 0 : 1024; }
+  static int dynShadowSizeOf(Quality q) { return q == Quality::Baja ? 0 : (q == Quality::Ultra ? 2048 : 1024); }
   /// El mapa de sombras dinámico se repinta cada N fotogramas (la web: Alto 2, Medio 3).
-  static int shadowEveryOf(Quality q) { return q == Quality::Alta ? 2 : 3; }
+  static int shadowEveryOf(Quality q) { return q == Quality::Ultra ? 1 : (q == Quality::Alta ? 2 : 3); }
 
   void beginFrame(const CameraView& cam);  // dibuja el mapa en el FBO de escala (o directo) y lo copia a pantalla
 
@@ -129,7 +140,7 @@ class Renderer {
   bool mapVisible_ = true;
   struct Batch { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool idx32 = false; int material = 0; };
   /// Material listo para dibujar (tabla `mats` del JSON o, si falta, el del .glb).
-  struct RMat { Vec3 base, emit; float alpha = 1, u = 1, v = 1; bool unlit = false, blend = false, doubleSided = false; int tex = -1; float spec = 0; float pulse[3] = {0, 0, 0}; };
+  struct RMat { Vec3 base, emit; float alpha = 1, u = 1, v = 1; bool unlit = false, blend = false, doubleSided = false, glow = false, leaves = false; int tex = -1; float rough = 1, metal = 0, bump = 1, tile = 4; float pulse[3] = {0, 0, 0}; };
   unsigned loadTexture(const std::string& rel, bool repeat);
   unsigned loadMapTexture(const std::string& name, unsigned& normalTex);
   void reloadMapTextures();
@@ -169,16 +180,31 @@ class Renderer {
   unsigned resFbo_ = 0, msColorRb_ = 0, bloomTex_[2] = {0, 0}, bloomFbo_[2] = {0, 0};
   int bw_ = 0, bh_ = 0;
   unsigned dynTex_ = 0, dynFbo_ = 0;
-  std::vector<MapLight> mlights_;
-  float lightScale_ = 1.0f, lp_[16] = {}, lc_[12] = {};
-  int lpLoc_[3] = {-1, -1, -1}, lcLoc_[3] = {-1, -1, -1};
-  void selectLights(const Vec3& eye);
-  void applyLights(int prog);
-  int shadowFrame_ = 0, dynSize_ = 0, uBloomTex_ = -1, uBloomDir_ = -1, uBloomMode_ = -1, umSpec_ = -1, uSpec_ = -1, uoSpec_ = -1, uoDyTex_ = -1, uoDynOn_ = -1, uDyTex_ = -1, uDynOn_ = -1, umDyTex_ = -1, umDynOn_ = -1, uSdbVP_ = -1, uSdbBones_ = -1;
+  // luz horneada, luz lineal del ambiente y resolución dinámica
+  struct LitLoc { int vp, shVP, eye, fogCol, sunCol, sunDir, hemiS, hemiG, fog, shTex, dyTex, shCfg, dyXf, dyCfg, sky, skyK, pr, prL, prD; };
+  LitLoc lit_[3]{};
+  bool buildQualityPrograms();
+  void loadLightTextures();
+  void setupLight();
+  void applyLit(int prog, const Mat4& vp, float fogDen, bool shadows, const ProbeSample& pr);
+  ProbeSample probeAt(const Vec3& p) const;
+  Quality builtFor_ = Quality::Alta;
+  LightData light_;
+  std::string mapId_;
+  unsigned lightTex_[2] = {0, 0};
+  int paintTex_ = -1;
+  ProbeSample eyeProbe_;
+  Vec3 sunL_, skyL_, gndL_, fogL_, skyTintL_, skyRefK_;
+  float studio_ = 0, expo_ = 1, glowK_ = 1, lampK_ = 1, camYaw_ = 0, shW_ = 100, shH_ = 100, dynXf_[4] = {1, 1, 0, 0};
+  bool msrtt_ = false;
+  int aw_ = 1, ah_ = 1;               // parte del búfer que se dibuja este fotograma
+  float dynK_ = 1, avgDt_ = 0.016f, slowT_ = 0, fastT_ = 0, sinceUp_ = 100, upWait_ = 6;
+  int shadowFrame_ = 0, dynSize_ = 0, uBloomTex_ = -1, uBloomDir_ = -1, uBloomMode_ = -1, uBloomUvS_ = -1, uSdbVP_ = -1, uSdbBones_ = -1;
+  int uMat_ = -1, uLA_ = -1, uLB_ = -1, uLK_ = -1, umSpec_ = -1, umPaint_ = -1, uSkyFog_ = -1, uSkySunC_ = -1, uSkySunD_ = -1, uBlitBloom_ = -1, uBlitPx_ = -1, uBlitUvS_ = -1;
   float maxAniso_ = 1;
   struct DynCaster { int id; int n; Mat4 bones[16]; };
   std::vector<DynCaster> casters_, castersPrev_;
-  int umVP_ = -1, umShVP_ = -1, umShOn_ = -1, umShTex_ = -1, umEye_ = -1, umHemiS_ = -1, umHemiG_ = -1, umSunDir_ = -1, umSunCol_ = -1, umFogCol_ = -1, umFogDen_ = -1, umBones_ = -1, umPal_ = -1, umTint_ = -1;
+  int umBones_ = -1, umPal_ = -1, umTint_ = -1;
   Mat4 curVP_{};
   float curFog_ = 0;
   bool curShadows_ = true;
@@ -192,11 +218,9 @@ class Renderer {
   std::vector<unsigned> texIds_, nrmIds_;  // texturas del mapa (índice = RMat::tex) y sus mapas de normales (0 = sin relieve)
   std::vector<std::string> texNames_;
   std::vector<RMat> rmats_;
-  int uBump_ = -1, uNrm_ = -1, uTex_ = -1, uUVs_ = -1, uShVP_ = -1, uShOn_ = -1, uShTex_ = -1, uEmitT_ = -1, uSkyTex_ = -1, uSkyR_ = -1, uSkyU_ = -1, uSkyF_ = -1, uSkyTint_ = -1, uSkyRot_ = -1, uSdVP_ = -1;
-  int uoShVP_ = -1, uoShOn_ = -1, uoShTex_ = -1;
-  int uVP_ = -1, uEye_ = -1, uHemiS_ = -1, uHemiG_ = -1, uSunDir_ = -1, uSunCol_ = -1, uFogCol_ = -1, uFogDen_ = -1, uBase_ = -1, uEmit_ = -1, uAlpha_ = -1;
+  int uNrm_ = -1, uTex_ = -1, uSkyTex_ = -1, uSkyR_ = -1, uSkyU_ = -1, uSkyF_ = -1, uSkyTint_ = -1, uSkyRot_ = -1, uSdVP_ = -1, uBase_ = -1, uEmit_ = -1;
   int uHudScr_ = -1, uHudTex_ = -1, uHudFont_ = -1, uBlitTex_ = -1;
-  int uoVP_ = -1, uoEye_ = -1, uoHemiS_ = -1, uoHemiG_ = -1, uoSunDir_ = -1, uoSunCol_ = -1, uoFogCol_ = -1, uoFogDen_ = -1, ufVP_ = -1;
+  int ufVP_ = -1;
   unsigned objVao_ = 0, objVbo_ = 0, fxVao_ = 0, fxVbo_ = 0;
   unsigned fbo_ = 0, colorTex_ = 0, depthRb_ = 0;
   unsigned embTex_ = 0;

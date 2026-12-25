@@ -16,7 +16,7 @@ float hash01(uint32_t x) {
   x = (x ^ (x >> 16)) * 0x45d9f3bu;
   return (float)((x ^ (x >> 16)) & 0xffffffffu) / 4294967296.0f;
 }
-const Vec3 kNVC{0.45f, 1, 0.55f}, kDusk{1, 0.72f, 0.52f}, kNight{0.5f, 0.62f, 1}, kSkyDusk{1, 0.6f, 0.46f}, kSkyNight{0.16f, 0.2f, 0.36f};
+const Vec3 kNVC{0.62f, 0.86f, 0.9f}, kDusk{1, 0.72f, 0.52f}, kNight{0.5f, 0.62f, 1}, kSkyDusk{1, 0.6f, 0.46f}, kSkyNight{0.16f, 0.2f, 0.36f};
 }  // namespace
 
 void Ambience::init(const MapData& map, float phase, uint32_t seed) {
@@ -79,9 +79,9 @@ void Ambience::apply(float step) {
   const float g = W->gray * wi;
   const Vec3 wt = mixv(one, W->tint, wi);
   MapEnv& o = look_.env;
-  const float hi = b.hemiInt * k + nv_ * 0.9f;
-  o.hemiSky = mixv(mulv(b.hemiDiff, tint), kNVC, nv_ * 0.8f) * hi;
-  o.hemiGround = mixv(mulv(b.hemiGnd, tint), kNVC * 0.5f, nv_ * 0.8f) * hi;
+  const float hi = b.hemiInt * k + nv_ * 0.22f;
+  o.hemiSky = mixv(mulv(b.hemiDiff, tint), kNVC, nv_ * 0.35f) * hi;
+  o.hemiGround = mixv(mulv(b.hemiGnd, tint), kNVC * 0.5f, nv_ * 0.35f) * hi;
   const float si = b.sunInt * k * lerpf(1, W->key == "snow" ? 1.0f : 0.6f, wi) * (1 - s.night * 0.7f);
   o.sunColor = mulv(b.sunDiff, tint) * si;
   o.sunDir = b.sunDir;
@@ -90,15 +90,15 @@ void Ambience::apply(float step) {
     const float l = (x.x + x.y + x.z) / 3.0f;
     return Vec3{lerpf(x.x, l, g) * wt.x, lerpf(x.y, l, g) * wt.y, lerpf(x.z, l, g) * wt.z};
   };
-  o.fog = mixv(fogT(b.fog), {0.05f, 0.16f, 0.07f}, nv_ * 0.85f);
+  o.fog = fogT(b.fog);
   o.density = b.density * lerpf(1, W->fog, wi) * (1 - nv_ * 0.35f);
-  o.clear = mixv(fogT(b.clear), {0.04f, 0.12f, 0.05f}, nv_ * 0.85f);
+  o.clear = fogT(b.clear);
   look_.emitTint = mulv(tint, one, std::max(k, 0.3f));
   {  // cielo
     const Vec3 st = mixv(mixv(one, kSkyDusk, s.dusk * (1 - s.night)), kSkyNight, s.night);
     const float f = 1 - g * 0.8f, l = (st.x + st.y + st.z) / 3.0f;
     const Vec3 c{lerpf(l * 0.8f, st.x, f) * wt.x, lerpf(l * 0.8f, st.y, f) * wt.y, lerpf(l * 0.8f, st.z, f) * wt.z};
-    look_.skyTint = mixv(c, {0.3f, 0.75f, 0.35f}, nv_ * 0.6f);
+    look_.skyTint = c;
   }
   look_.nv = nv_;
   fx_ = wi > 0 ? W->fx : std::string();

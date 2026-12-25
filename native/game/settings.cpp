@@ -8,7 +8,7 @@ namespace av {
 
 void clampSettings(Settings& s) {
   if (s.quality < 0) s.quality = 0;
-  if (s.quality > 2) s.quality = 2;
+  if (s.quality > 3) s.quality = 3;  // Ultra
   if (!(s.sens >= 0.4f)) s.sens = 0.4f;
   if (s.sens > 2.5f) s.sens = 2.5f;
   if (s.vol < 0) s.vol = 0;

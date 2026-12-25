@@ -792,7 +792,8 @@ void Game::render(const InputState& in) {
   const bool shop = screen_ == Screen::Armory && armView_ == 2 && shop_.gpu >= 0;
   renderer_.setMapVisible(!shop);
   // luces de punto del mapa: tenues de día, fuertes de noche; apagadas en el taller del Armero
-  renderer_.setLightScale(shop ? 0.0f : 0.5f + 1.2f * amb_.night());
+  renderer_.setLightScale(shop ? 1.0f : 0.5f + 1.2f * amb_.night());
+  renderer_.setStudioLight(shop ? 0.6f : (showcase ? 1.0f : 0.0f));
   if (shop) {
     // cámara y luz del taller (armory.js: ArcRotate alpha -90°, beta 0,85, fov 0,55; arma centrada en el hueco entre lista y tarjeta)
     const float W = (float)renderer_.width(), H = (float)renderer_.height(), a = uiDesignH(W, H) / 400.0f, beta = 0.85f;

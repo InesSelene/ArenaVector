@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
     else if (a == "--diag") diagDir = next();                          // carpeta donde escribir diagnostico.txt
     else if (a == "--play") playArg = true;                              // sin menú: directo a la partida
     else if (a == "--size") std::sscanf(next(), "%dx%d", &W, &H);
-    else if (a == "--quality") { std::string v = next(); q = v == "baja" ? Quality::Baja : (v == "media" ? Quality::Media : Quality::Alta); }
+    else if (a == "--quality") { std::string v = next(); q = v == "baja" ? Quality::Baja : (v == "media" ? Quality::Media : (v == "ultra" ? Quality::Ultra : Quality::Alta)); }
     else { usage(); return a == "--help" ? 0 : 2; }
   }
   const bool shot = !shotPath.empty();
@@ -333,6 +333,7 @@ int main(int argc, char** argv) {
     last = now;
     if (autoBegin && game.netRole() == Game::NetRole::Host && !game.netStarted() && game.netPlayers() > 1) game.netBegin();
     if (netWait > 0) SDL_Delay((Uint32)netWait);
+    if (!shot) game.renderer().adaptResolution(dt, game.settings().fpsCap == 30 ? 1.0f / 30.0f : 1.0f / 60.0f);
     game.update(shot ? 1.0f / 60.0f : dt, in);  // en captura el tiempo es simulado: resultado determinista
     game.render(in);
     if (shot && !wavPath.empty()) {

@@ -444,13 +444,13 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
   const Vec3 wc = d.rgb();
   const float ads = w.ads();
 
-  // visión nocturna: velo verde con viñeta oscura (la luz amplificada ya viene del ambiente)
+  // visión nocturna: velo muy leve con viñeta (la luz amplificada ya viene del ambiente; no debe teñir la imagen)
   if (h.nv > 0.02f) {
     const float a = clampf(h.nv, 0, 1), far = std::sqrt(W * W + H * H) * 0.5f + 4;
-    r.hudRect(0, 0, W, H, 0.24f, 1.0f, 0.43f, 0.07f * a);
+    r.hudRect(0, 0, W, H, 0.35f, 1.0f, 0.7f, 0.015f * a);
     for (int i = 0; i < 6; ++i) {  // viñeta en anillos
       const float r0 = H * (0.42f + 0.09f * (float)i);
-      r.hudRing(cx, cy, r0, far, 40, 0, 6.2832f, 0, 0.12f, 0.03f, 0.1f * a);
+      r.hudRing(cx, cy, r0, far, 40, 0, 6.2832f, 0, 0.03f, 0.03f, 0.06f * a);
     }
     textIn(Bold, 9.4f * s, cx - 200 * s, 400 * s, m.st + 4.2f * m.em + 6 * s, "VISI\xC3\x93N NOCTURNA", hex(0x96ffaa, 0.75f * a), Center, 2.8f * s);
   }
