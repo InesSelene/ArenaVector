@@ -127,7 +127,7 @@ Menú MULTIJUGADOR > **POR INTERNET**: **CREAR SALA** (muestra un código de 6 d
 
 - **Señalización**: cliente MQTT 3.1.1 mínimo (QoS 0) por TCP 1883 contra `broker.emqx.io` y, si falla, `broker.hivemq.com` (reserva por orden, 4-5 s por broker). Temas `arenavector/v1/room/<código>/in` (el anfitrión escucha; el cliente publica `{"t":"join","cid","ep"}`) y `.../out/<cid>` (el anfitrión responde `{"t":"ok","ep"}`).
 - **NAT**: cada par abre su socket UDP, pregunta su dirección pública a STUN (`stun.l.google.com:19302`, Binding con XOR-MAPPED-ADDRESS) y ambos se envían sondas a la dirección del otro (hole punching).
-- **Transporte**: flujo fiable y ordenado sobre el UDP (paquetes `P/D/A/F`, segmentos de 1000 B, ventana de 24, reenvío a 0,25 s, `F` al cerrar). Un puente por 127.0.0.1 enlaza ese flujo con el `LanHost` del anfitrión (una conexión por par) y con un puerto local al que se conecta el `LanClient` del cliente: el juego usa el mismo protocolo JSON de siempre sin cambios.
+- **Transporte**: flujo fiable y ordenado sobre el UDP (paquetes `P/D/A/F`, segmentos de 1000 B, ventana de 64, confirmación con mapa de recibidos y reenvío de lo que falta en cuanto se nota; el plazo se ajusta a la ida y vuelta medida, `F` al cerrar). Un puente por 127.0.0.1 enlaza ese flujo con el `LanHost` del anfitrión (una conexión por par) y con un puerto local al que se conecta el `LanClient` del cliente: el juego usa el mismo protocolo JSON de siempre sin cambios.
 - **Pruebas**: `AV_MQTT="host:puerto,..."` y `AV_STUN="host:puerto"` sustituyen a los servidores públicos. El test levanta un broker MQTT falso y un STUN falso en 127.0.0.1 (el primer broker de la lista está cerrado para probar la reserva), crea sala, une un cliente, intercambia hello/welcome y 20 mensajes de 30 KB en orden por el puente y comprueba la baja. El contenedor bloquea el STUN/MQTT públicos, así que **no se ha probado contra los servidores reales ni con NAT reales**.
 - **Fuera de alcance**: relé (TURN o servidor propio). Si el NAT es simétrico en alguno de los lados (muchas redes móviles 4G/5G con CGNAT) no hay conexión y se muestra el error. Otros límites: DNS bloqueante al empezar, dos salas con el mismo código aleatorio en el mismo broker se mezclarían (1 entre un millón), el broker público ve el código y las direcciones IP:puerto, y el tráfico del juego va sin cifrar.
 
@@ -168,6 +168,14 @@ Todas las partidas son de dos equipos de 6 (azul y rojo); los bots ocupan los pu
 - **Rendimiento**: en Media y Alta los soldados a más de 25 m (más lejos al apuntar) usan el modelo de pocos triángulos.
 - **Pruebas** (`tests/test_teams.cpp`): `equipos_reglas`, `equipos_red` (sala llena de 12 por 127.0.0.1, relevo de bots y rechazo de la persona 13) y `equipos_partida_<mapa>` (partida entera de bots en cada mapa). `red_internet` conecta 11 pares a la vez con broker y STUN falsos.
 - Sin probar: teléfonos reales, NAT reales con 12 personas y mezcla con el APK web.
+
+## Hecho (N12: calidad del multijugador)
+- **Movimiento** (`game/interp.h`): `sn` y `st` llevan `ms` (hora del emisor). `NetClock` mide el retraso y su variación y `SnapBuf` dibuja a cada combatiente entre dos estados reales, 0,1 a 0,3 s en el pasado. El anfitrión reenvía a los demás la posición ya suavizada.
+- **Conexión**: `ping`/`pong` cada segundo (`hello.nv=3`); ping en el HUD del cliente y en el marcador. Tras 1,5 s sin noticias avisa y a los 10 s cierra (`kSilenceLimit`), en los dos lados; el puesto lo ocupa un bot. El tiempo que esta máquina estuvo parada no cuenta.
+- **Reaparición**: `spawn.n` numera las apariciones y `st.sq` la repite; el anfitrión descarta los estados anteriores.
+- **Internet** (`Rudp`): los paquetes que llegan desordenados se guardan y `A` lleva un mapa de 64 bits con los recibidos.
+- **Ritmo** (`game/game_match.cpp`): cuenta atrás de 3 s (`begin.cd`/`reset.cd`), 1,5 s de protección al reaparecer (se pierde al disparar), asistencias (≥ 40 de daño en 8 s; `kill.as` y columna 7 de `ps`), medallas, quién te eliminó y avisos del marcador.
+- **Pruebas**: `red_calidad_suave|perdida|juego|reglas`. Capturas: `arena_pc --play --moment cuenta|baja|muerte|protegido`.
 
 ## Siguientes pasos
 

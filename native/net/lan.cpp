@@ -229,7 +229,7 @@ bool LanClient::connect(const std::string& ip, int port, std::string& err) {
 
 void LanClient::close() {
   l_.close();
-  st_ = Idle;
+  st_ = Idle; dropped_ = false;
   in_.clear();
 }
 

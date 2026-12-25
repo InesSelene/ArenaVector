@@ -13,6 +13,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <random>
 
@@ -401,9 +402,9 @@ bool Stun::feed(const uint8_t* d, size_t n) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Flujo fiable sobre UDP (ventana deslizante con reenvío de toda la ventana)
+// Flujo fiable sobre UDP (ventana deslizante: el receptor guarda lo que llega adelantado y solo se reenvía lo perdido)
 // ---------------------------------------------------------------------------------------------------------------------
-namespace { constexpr size_t kSeg = 1000, kWin = 24; }
+namespace { constexpr size_t kSeg = 1000, kWin = 64; constexpr uint32_t kAhead = 256; }
 
 void Rudp::open(int fd, const std::string& ip, int port, double now) {
   fd_ = fd;
@@ -426,6 +427,7 @@ void Rudp::close() {
   dead_ = true;
   win_.clear();
   out_.clear();
+  ooo_.clear();
 }
 
 void Rudp::sendPkt(char type, uint32_t seq, const std::string& payload) {
@@ -448,15 +450,47 @@ void Rudp::feed(const uint8_t* d, size_t n, uint32_t ip, uint16_t port, double n
     conn_ = true;
     sendPkt('P', 0, "");
   }
-  uint32_t seq = rd32(d + 1), ack = rd32(d + 5);
-  while (!win_.empty() && win_.front().seq < ack) win_.pop_front();
+  const uint32_t seq = rd32(d + 1), ack = rd32(d + 5);
+  const auto gotIt = [&](Seg& g) {
+    if (g.acked) return;
+    g.acked = true;
+    if (g.tries) return;  // lo reenviado no sirve para medir: no se sabe a qué copia contesta
+    const double rtt = now - g.sent;
+    if (srtt_ <= 0) { srtt_ = rtt; rttvar_ = rtt * 0.5; }
+    else { rttvar_ += (std::fabs(rtt - srtt_) - rttvar_) * 0.25; srtt_ += (rtt - srtt_) * 0.125; }
+  };
+  if (t == 'A' && n >= 17) {  // además de «hasta aquí», los 64 siguientes que ya tiene: se sabe cuáles faltan sin esperar al plazo
+    const uint64_t bits = static_cast<uint64_t>(rd32(d + 9)) << 32 | rd32(d + 13);
+    for (Seg& g : win_) if (g.seq > ack && g.seq - ack <= 64 && bits >> (g.seq - ack - 1) & 1u) gotIt(g);
+  }
+  while (!win_.empty() && win_.front().seq < ack) { gotIt(win_.front()); win_.pop_front(); }
+  int later = 0;
+  for (auto it = win_.rbegin(); it != win_.rend(); ++it) {  // faltan y han llegado dos posteriores: perdido (se reenvía una vez; si se pierde otra, el plazo)
+    if (it->acked) ++later;
+    else if (later >= 2 && it->tries == 0) resend(*it, now);
+  }
   if (t == 'D') {
     if (seq == expect_) {
       in_.append(reinterpret_cast<const char*>(d + 9), n - 9);
       ++expect_;
+      for (auto it = ooo_.begin(); it != ooo_.end() && it->first <= expect_; it = ooo_.erase(it))
+        if (it->first == expect_) { in_ += it->second; ++expect_; }
+    } else if (seq > expect_ && seq - expect_ < kAhead) {
+      ooo_.emplace(seq, std::string(reinterpret_cast<const char*>(d + 9), n - 9));
     }
-    sendPkt('A', 0, "");
+    uint64_t bits = 0;
+    for (const auto& [q, data] : ooo_) if (q > expect_ && q - expect_ <= 64) bits |= uint64_t{1} << (q - expect_ - 1);
+    std::string sack;
+    be32(sack, static_cast<uint32_t>(bits >> 32));
+    be32(sack, static_cast<uint32_t>(bits));
+    sendPkt('A', 0, sack);
   }
+}
+
+void Rudp::resend(Seg& s, double now) {
+  sendPkt('D', s.seq, s.data);
+  s.sent = lastTx_ = now;
+  ++s.tries;
 }
 
 void Rudp::poll(double now) {
@@ -473,10 +507,8 @@ void Rudp::poll(double now) {
     win_.push_back(std::move(s));
     lastTx_ = now;
   }
-  if (!win_.empty() && now - win_.front().sent > 0.25) {
-    for (Seg& s : win_) { sendPkt('D', s.seq, s.data); s.sent = now; }
-    lastTx_ = now;
-  }
+  const double rto = srtt_ > 0 ? std::min(0.6, std::max(0.08, srtt_ + 4 * rttvar_)) : 0.25;
+  for (Seg& g : win_) if (!g.acked && now - g.sent > std::min(1.0, rto * (1.0 + 0.5 * std::max(0, g.tries - 1)))) resend(g, now);
   if (now - lastTx_ > 1.5) { sendPkt('P', 0, ""); lastTx_ = now; }
   if (now - lastRx_ > 12) dead_ = true;
 }

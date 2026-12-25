@@ -73,8 +73,12 @@ class LanClient {
   bool next(nlohmann::json& j);
   void send(const nlohmann::json& j);
   State state() const { return st_; }
+  /// Da la conexión por perdida (el otro lado dejó de contestar).
+  void drop() { l_.close(); st_ = Closed; dropped_ = true; }
+  bool dropped() const { return dropped_; }
 
  private:
+  bool dropped_ = false;
   Line l_;
   State st_ = Idle;
   double t0_ = 0;
