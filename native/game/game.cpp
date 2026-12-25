@@ -25,6 +25,7 @@ static constexpr float kViewmodelFov = 66.0f * kDeg;
 /// El sitio del mapa donde posa el soldado de los menús: el del mapa si está libre; si alguna pieza lo atraviesa o tapa la cámara (los mapas
 /// cambian con las capas nativas), el nodo de navegación más despejado.
 static void clearShowcase(MapData& map, const GltfScene& scene, const CollisionWorld& world) {
+  auto ray = [&](const Vec3& o, const Vec3& d, float m) { const float t = world.raycast(o, d, m); return t < 0 ? m : t; };
   auto blocked = [&](const Vec3& p) {
     const Vec3 lo{p.x - 0.8f, p.y + 0.2f, p.z - 0.8f}, hi{p.x + 0.8f, p.y + 2.3f, p.z + 0.8f};
     for (const GltfPrim& g : scene.prims) {
@@ -42,14 +43,14 @@ static void clearShowcase(MapData& map, const GltfScene& scene, const CollisionW
     for (int i = 0; i < 16; ++i) {
       const float a = (float)i * kPi / 8.0f;
       const Vec3 d{std::cos(a), 0, std::sin(a)};
-      s += std::min(5.5f, std::min(world.raycast(p + Vec3{0, 1.3f, 0}, d, 5.5f), world.raycast(p + Vec3{0, 0.6f, 0}, d, 5.5f))) / 88.0f;  // también las coberturas bajas
+      s += std::min(5.5f, std::min(ray(p + Vec3{0, 1.3f, 0}, d, 5.5f), ray(p + Vec3{0, 0.6f, 0}, d, 5.5f))) / 88.0f;  // también las coberturas bajas
     }
-    return s + (world.raycast(p + Vec3{0, 1.3f, 0}, {0, 1, 0}, 30.0f) > 29.0f ? 0.08f : 0.0f);
+    return s + (ray(p + Vec3{0, 1.3f, 0}, {0, 1, 0}, 30.0f) > 29.0f ? 0.08f : 0.0f);
   };
   if (!blocked(map.showcase) && room(map.showcase) > 0.95f) return;
   std::vector<std::pair<float, Vec3>> c;
   for (const Vec3& n : map.navNodes) {
-    const float down = world.raycast(n + Vec3{0, 1.0f, 0}, {0, -1, 0}, 4.0f);
+    const float down = ray(n + Vec3{0, 1.0f, 0}, {0, -1, 0}, 4.0f);
     if (down >= 4.0f) continue;
     const Vec3 p{n.x, n.y + 1.0f - down, n.z};
     c.push_back({room(p) - 0.0008f * length(Vec3{p.x, 0, p.z}), p});
@@ -820,7 +821,7 @@ void Game::menuCamera(CameraView& cam) {
   {  // si una caja o pared queda entre la cámara y el soldado, la cámara se acerca con suavidad
     const Vec3 d{std::cos(alpha) * std::sin(beta), std::cos(beta), -std::sin(alpha) * std::sin(beta)}, side = normalize(cross(d, Vec3{0, 1, 0})) * 0.3f;
     float free = 1e9f;
-    for (const Vec3& o : {t, t + side, t - side, Vec3{t.x, sc.y + 0.35f, t.z}}) free = std::min(free, world_.raycast(o, d, camR_ + 0.4f) - 0.35f);
+    for (const Vec3& o : {t, t + side, t - side, Vec3{t.x, sc.y + 0.35f, t.z}}) { const float h = world_.raycast(o, d, camR_ + 0.4f); if (h >= 0) free = std::min(free, h - 0.35f); }
     free = clampf(free, 1.6f, camR_);
     camFree_ += (free - camFree_) * (camFree_ > camR_ * 2 ? 1.0f : 1.0f - std::exp(-dt * 6.0f));
   }
