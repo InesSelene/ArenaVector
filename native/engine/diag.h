@@ -32,7 +32,7 @@ void diagLog(const char* fmt, ...)
 /// Bloque de texto sin hora (informes largos: lista de extensiones...). Solo archivo.
 void diagRaw(const std::string& text);
 /// Fotograma: tiempo del cuadro en segundos. Cada 30 s escribe FPS medio, 1 % más lento y peor cuadro.
-void diagFrame(float dt);
+void diagFrame(float dt, float resScale = 1.0f);  // resScale: resolución dinámica en uso
 /// Descriptor del archivo para el manejador de señales (escritura segura con write()). -1 si no hay.
 int diagFd();
 /// Mensaje si la sesión anterior terminó por un error (señal), o "".

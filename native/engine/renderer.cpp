@@ -894,14 +894,16 @@ void Renderer::applyLit(int i, const Mat4& vp, float fogDen, bool shadows, const
 }
 
 ProbeSample Renderer::probeAt(const Vec3& p) const {
-  if (!mapVisible_ || !light_.ok()) { ProbeSample s; if (!mapVisible_) s.bounce = 0.05f; return s; }
-  ProbeSample s = light_.sample(p);
-  // de dónde viene la luz de las lámparas: gradiente entre sondas vecinas (da volumen a los soldados junto a los neones)
-  auto L = [&](float x, float y, float z) { return std::sqrt(lum(light_.sample(p + Vec3{x, y, z}).lamp)); };
-  const Vec3 g{L(1.6f, 0, 0) - L(-1.6f, 0, 0), L(0, 1.6f, 0) - L(0, -1.6f, 0), L(0, 0, 1.6f) - L(0, 0, -1.6f)};
-  const float l = lum(s.lamp), gl = length(g);
-  if (gl > 1e-4f) s.dir = g * (std::min(0.85f, gl / (2.0f * std::sqrt(l) + 1e-3f)) / gl);
-  s.lamp = s.lamp * (1.0f / (1.0f + l * lampK_ * expo_ * 1.3f));  // pegado a un neón la sonda se dispara: se comprime
+  ProbeSample s;
+  if (mapVisible_ && light_.ok()) s = light_.sample(p);
+  if (mapVisible_ && light_.ok()) {
+    // de dónde viene la luz de las lámparas: gradiente entre sondas vecinas (da volumen a los soldados junto a los neones)
+    auto L = [&](float x, float y, float z) { return std::sqrt(lum(light_.sample(p + Vec3{x, y, z}).lamp)); };
+    const Vec3 g{L(1.6f, 0, 0) - L(-1.6f, 0, 0), L(0, 1.6f, 0) - L(0, -1.6f, 0), L(0, 0, 1.6f) - L(0, 0, -1.6f)};
+    const float l = lum(s.lamp), gl = length(g);
+    if (gl > 1e-4f) s.dir = g * (std::min(0.85f, gl / (2.0f * std::sqrt(l) + 1e-3f)) / gl);
+    s.lamp = s.lamp * (1.0f / (1.0f + l * lampK_ * expo_ * 1.3f));  // pegado a un neón la sonda se dispara: se comprime
+  }
   if (studio_ > 0) {  // luz de presentación del menú: arriba a la izquierda de la cámara
     const float k = studio_ * 0.55f / (expo_ * std::max(0.1f, lampK_)), o = k / (k + lum(s.lamp) + 1e-4f);
     const Vec3 f = forwardFromAngles(camYaw_, 0), key = normalize(f * -0.7f + Vec3{0, 0.8f, 0} + cross(Vec3{0, 1, 0}, f) * 0.6f);

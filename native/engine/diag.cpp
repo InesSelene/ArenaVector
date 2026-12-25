@@ -115,7 +115,7 @@ void diagRaw(const std::string& text) {
   if (text.empty() || text.back() != '\n') writeAll("\n", 1);
 }
 
-void diagFrame(float dt) {
+void diagFrame(float dt, float resScale) {
   if (!(dt > 0) || dt > 2.0f) return;  // pausas y cargas no cuentan
   g_acc += dt; ++g_frames;
   g_worst = std::max(g_worst, dt);
@@ -124,8 +124,8 @@ void diagFrame(float dt) {
   // 1 % más lento: el umbral por encima del cual queda el 1 % de los cuadros
   int need = std::max(1, g_frames / 100), ms = 100;
   for (int i = 100, c = 0; i >= 0; --i) { c += g_hist[i]; if (c >= need) { ms = i; break; } }
-  diagLog("rendimiento: %.1f FPS de media, 1%% más lento %d ms (%.0f FPS), peor cuadro %.0f ms", (double)g_frames / (double)g_acc, ms,
-          ms > 0 ? 1000.0 / ms : 999.0, (double)g_worst * 1000.0);
+  diagLog("rendimiento: %.1f FPS de media, 1%% más lento %d ms (%.0f FPS), peor cuadro %.0f ms, resolución %.0f %%", (double)g_frames / (double)g_acc, ms,
+          ms > 0 ? 1000.0 / ms : 999.0, (double)g_worst * 1000.0, (double)resScale * 100.0);
   g_acc = 0; g_frames = 0; g_worst = 0;
   std::memset(g_hist, 0, sizeof g_hist);
 }

@@ -1,6 +1,8 @@
 #include "game.h"
+
 #include "mapkit.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <chrono>
@@ -20,6 +22,42 @@ static constexpr float kDropTtl = 30.0f;         // s que dura un arma soltada
 static constexpr float kDummyRespawn = 4.0f;
 static constexpr float kViewmodelFov = 66.0f * kDeg;
 
+/// El sitio del mapa donde posa el soldado de los menús: el del mapa si está libre; si alguna pieza lo atraviesa o tapa la cámara (los mapas
+/// cambian con las capas nativas), el nodo de navegación más despejado.
+static void clearShowcase(MapData& map, const GltfScene& scene, const CollisionWorld& world) {
+  auto blocked = [&](const Vec3& p) {
+    const Vec3 lo{p.x - 0.8f, p.y + 0.2f, p.z - 0.8f}, hi{p.x + 0.8f, p.y + 2.3f, p.z + 0.8f};
+    for (const GltfPrim& g : scene.prims) {
+      if (g.hidden) continue;
+      for (size_t i = 0; i + 2 < g.idx.size(); i += 3) {
+        const float *a = &g.pos[g.idx[i] * 3], *b = &g.pos[g.idx[i + 1] * 3], *c = &g.pos[g.idx[i + 2] * 3];
+        if (std::min(a[0], std::min(b[0], c[0])) < hi.x && std::max(a[0], std::max(b[0], c[0])) > lo.x && std::min(a[1], std::min(b[1], c[1])) < hi.y &&
+            std::max(a[1], std::max(b[1], c[1])) > lo.y && std::min(a[2], std::min(b[2], c[2])) < hi.z && std::max(a[2], std::max(b[2], c[2])) > lo.z) return true;
+      }
+    }
+    return false;
+  };
+  auto room = [&](const Vec3& p) {  // espacio para la órbita de la cámara (4,2 m) y vista por detrás del soldado; al aire libre se ve mejor
+    float s = 0;
+    for (int i = 0; i < 16; ++i) {
+      const float a = (float)i * kPi / 8.0f;
+      const Vec3 d{std::cos(a), 0, std::sin(a)};
+      s += std::min(5.5f, std::min(world.raycast(p + Vec3{0, 1.3f, 0}, d, 5.5f), world.raycast(p + Vec3{0, 0.6f, 0}, d, 5.5f))) / 88.0f;  // también las coberturas bajas
+    }
+    return s + (world.raycast(p + Vec3{0, 1.3f, 0}, {0, 1, 0}, 30.0f) > 29.0f ? 0.08f : 0.0f);
+  };
+  if (!blocked(map.showcase) && room(map.showcase) > 0.95f) return;
+  std::vector<std::pair<float, Vec3>> c;
+  for (const Vec3& n : map.navNodes) {
+    const float down = world.raycast(n + Vec3{0, 1.0f, 0}, {0, -1, 0}, 4.0f);
+    if (down >= 4.0f) continue;
+    const Vec3 p{n.x, n.y + 1.0f - down, n.z};
+    c.push_back({room(p) - 0.0008f * length(Vec3{p.x, 0, p.z}), p});
+  }
+  std::sort(c.begin(), c.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  for (const auto& k : c) if (!blocked(k.second)) { map.showcase = k.second; return; }
+}
+
 bool Game::loadData(const std::string& mapId, std::string& err) {
   if (!loadWeapons(weapons_, err)) return false;
   if (!loadMapData(mapId, map_, err)) return false;
@@ -29,6 +67,7 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
   if (scene_.prims.empty()) { err = "el mapa " + mapId + " no tiene geometría"; return false; }
   if (map_.spawns.empty()) { err = "el mapa no tiene puntos de aparición"; return false; }
   world_.build(scene_);
+  clearShowcase(map_, scene_, world_);
   if (!cdata_.loaded) { std::string e2; if (!loadCustomizeData(cdata_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str()); }
   if (!adata_.loaded) { std::string e2; if (!loadAttachData(adata_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str()); }
   loadPersonalization();
@@ -812,8 +851,9 @@ void Game::render(const InputState& in) {
     cam.yaw = 0; cam.pitch = -(1.5708f - beta);
     Look lk = amb_.look();
     lk.env.clear = {0.03f, 0.05f, 0.075f};
-    lk.env.hemiSky = {0.5f, 0.55f, 0.7f}; lk.env.hemiGround = {0.28f, 0.28f, 0.34f};
-    lk.env.sunDir = normalize(Vec3{-0.3f, -1.0f, -0.35f}); lk.env.sunColor = {0.75f, 0.7f, 0.6f};
+    lk.env.hemiSky = {0.95f, 0.88f, 0.8f}; lk.env.hemiGround = {0.55f, 0.48f, 0.42f};
+    lk.env.sunDir = normalize(Vec3{-0.3f, -1.0f, -0.35f}); lk.env.sunColor = {1.25f, 1.1f, 0.9f};
+    lk.skyTint = {0.45f, 0.42f, 0.4f};
     lk.env.density = 0; lk.emitTint = {1, 1, 1};
     renderer_.setLook(lk);
   }

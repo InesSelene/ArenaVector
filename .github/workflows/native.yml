@@ -42,6 +42,8 @@ jobs:
       - name: Compatibilidad GLES 3 y GLES 2
         run: |
           xvfb-run -a -s "-screen 0 1280x720x24" ./build-native/arena_pc --shot kepler_gles3.png --frames 20 --gles 3 --quality alta
+          xvfb-run -a -s "-screen 0 1280x720x24" ./build-native/arena_pc --shot zenith_ultra.png --frames 6 --gles 3 --quality ultra --map zenith --play --time 0.05
+          xvfb-run -a -s "-screen 0 1280x720x24" ./build-native/arena_pc --shot garden_baja.png --frames 10 --gles 3 --quality baja --map garden --play --time 0.05
           xvfb-run -a -s "-screen 0 1280x720x24" ./build-native/arena_pc --shot kepler_gles2.png --frames 20 --gles 2 --gpu-strict --lineup
           xvfb-run -a -s "-screen 0 1280x720x24" ./build-native/arena_pc --shot ajustes_gles2.png --frames 40 --gles 2 --gpu-strict --settings --auto
 
@@ -52,6 +54,8 @@ jobs:
           path: |
             kepler_pc.png
             kepler_gles3.png
+            zenith_ultra.png
+            garden_baja.png
             kepler_gles2.png
             ajustes_gles2.png
           if-no-files-found: ignore

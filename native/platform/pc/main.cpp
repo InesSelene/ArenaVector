@@ -340,6 +340,7 @@ int main(int argc, char** argv) {
     last = now;
     if (autoBegin && game.netRole() == Game::NetRole::Host && !game.netStarted() && game.netPlayers() > 1) game.netBegin();
     if (netWait > 0) SDL_Delay((Uint32)netWait);
+    if (!shot) diagFrame(dt, game.renderer().dynamicScale());
     if (!shot) game.renderer().adaptResolution(dt, game.settings().fpsCap == 30 ? 1.0f / 30.0f : 1.0f / 60.0f);
     game.update(shot ? 1.0f / 60.0f : dt, in);  // en captura el tiempo es simulado: resultado determinista
     game.render(in);
