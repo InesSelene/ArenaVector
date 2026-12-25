@@ -209,8 +209,10 @@ int gpuRecommendQuality(const GpuCaps& c, const DeviceInfo& d) {
   const int s = c.series;
   switch (c.family) {
     case GpuFamily::Adreno:
-      if (s >= 730 && s < 800) q = 2;          // 8 Gen 1 en adelante
-      else if (s >= 700) q = 1;                // 710/720/722 (gama media nueva)
+      if (s >= 825) q = 2;                     // 825/830/840: 8s Gen 4, 8 Elite y siguientes
+      else if (s >= 800) q = 1;                // 810: 7s Gen 3 (gama media)
+      else if (s >= 730) q = 2;                // 730/732/735/740/750: 8 Gen 1-3, 7+ Gen 3
+      else if (s >= 700) q = 1;                // 710/720/722/725 (gama media nueva)
       else if (s >= 650) q = 2;                // 865/870/888
       else if (s >= 618) q = 1;                // 720G/730G/750G/765G/778G/845/855
       else q = 0;                              // 3xx, 4xx, 5xx, 605-616
@@ -222,7 +224,7 @@ int gpuRecommendQuality(const GpuCaps& c, const DeviceInfo& d) {
       else q = 0;                                                          // G31/G51/G52/G57/G71/G72
       break;
     case GpuFamily::Xclipse: q = s >= 900 ? 2 : 1; break;
-    case GpuFamily::PowerVR: q = (c.gen == 'B' || c.gen == 'D') ? 1 : 0; break;  // GE8xxx/GM9xxx/SGX: Baja
+    case GpuFamily::PowerVR: q = c.gen == 'D' ? 2 : (c.gen == 'B' ? 1 : 0); break;  // DXT (Tensor G5) = Alta; BXM = Media;  // GE8xxx/GM9xxx/SGX: Baja
     case GpuFamily::Desktop: q = 2; break;
     default: q = 0; break;
   }
