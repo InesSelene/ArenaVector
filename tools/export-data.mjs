@@ -10,7 +10,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildNativeSoldier } from './export/soldier-native.mjs';
 import { buildUiAssets } from './export/ui-assets.mjs';
-import { buildAttachments } from './export/att-native.mjs';
+import { spawnSync } from 'node:child_process';
+
+const walkFiles = (dir) => readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
+  .flatMap((e) => (e.isDirectory() ? walkFiles(path.join(dir, e.name)) : [path.join(dir, e.name)]));
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'data');
@@ -52,18 +55,11 @@ try {
   const texs = await page.evaluate(() => window.AVEXPORT.textures());
   for (const k of Object.keys(texs).sort()) put(`textures/${k}.png`, Buffer.from(texs[k], 'base64'));
   await page.close();
-  // armas en primera persona (.glb con accesorios de fábrica; una página por arma: la caché de materiales del juego es global)
-  rmSync(path.join(out, 'weapons'), { recursive: true, force: true });
-  mkdirSync(path.join(out, 'weapons'), { recursive: true });
-  for (const k of Object.keys(wjson.WEAPONS)) {
-    const wp = await open();
-    put(`weapons/${k}.glb`, Buffer.from(await wp.evaluate((key) => window.AVEXPORT.weaponGlb(key), k), 'base64'));
-    await wp.close();
-  }
-  // piezas de accesorios por arma y opción (diferencia triángulo a triángulo contra el arma de fábrica) + data/weapons/attachments.json
-  const attData = JSON.parse(readFileSync(path.join(out, 'attachments.json'), 'utf8'));
-  const attLog = await buildAttachments({ open, put, out, weapons: wjson.WEAPONS, att: attData });
-  if (process.env.ATT_VERBOSE) console.log(attLog.join('\n'));
+  // armas: las genera el motor nativo con su propio generador (tools/weapongen, Python + numpy), ya no salen de la web.
+  // Se regeneran aquí para que data/weapons quede al día con weapons.json/attachments.json (colores emisivos, opciones permitidas).
+  const gen = spawnSync('python3', [path.join(root, 'tools/weapongen/gen.py')], { stdio: 'inherit' });
+  if (gen.status !== 0) throw new Error('tools/weapongen/gen.py ha fallado');
+  for (const f of walkFiles(path.join(out, 'weapons'))) files.push({ path: path.relative(out, f).split(path.sep).join('/'), bytes: statSync(f).size });
   // atlas de iconos (SVG táctiles de client/public/icons + siluetas de armas) y mesa de trabajo del armero
   for (const rel of await buildUiAssets(browser, open, out)) files.push({ path: rel, bytes: statSync(path.join(out, rel)).size });
   // sonidos: los MP3 reales de la web (client/public/sfx) se copian tal cual; el motor de audio nativo los decodifica al cargar

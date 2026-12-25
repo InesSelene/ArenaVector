@@ -852,11 +852,11 @@ void Game::drawBot(const Bot& b, int bi) {
     r.resetModelLook();
     r.setEmblem(-1);
     if (wm && !b.vit.dead) {
-      float magY, slideZ; bool magHide;
-      weaponAnim(sp.reload, b.muzzle > 0 ? 1.0f : 0.0f, magY, magHide, slideZ);
+      WeaponPose pose;
+      weaponPose(wd ? wd->key : std::string(), sp.reload, b.muzzle > 0 ? 1.0f : 0.0f, false, pose);
       // la matriz del arma ya incluye el espejo en z: se le quita para reutilizar drawWeaponGlb
       Mat4 Z = Mat4::identity(); Z.m[10] = -1;
-      drawWeaponGlb(r, *wm, mul(sout_.weapon, Z), c1, magY, magHide, slideZ, 0, {1.0f, 0.25f, 0.2f}, hit * 0.6f);
+      drawWeaponGlb(r, *wmodelLod(wd, wm), mul(sout_.weapon, Z), c1, pose, 0, {1.0f, 0.25f, 0.2f}, hit * 0.6f);
     }
     return;
   }

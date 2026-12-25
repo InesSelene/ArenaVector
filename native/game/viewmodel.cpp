@@ -198,20 +198,91 @@ void weaponAnim(float t, float kick, float& magY, bool& magHide, float& slideZ) 
 }
 
 void drawWeaponGlb(Renderer& r, const WeaponModel& w, const Mat4& base, const Vec3& team, float magY, bool magHide, float slideZ, float emitBoost, const Vec3& tint, float tintAmt) {
+  WeaponPose p;
+  p.mag.y = magY; p.magHide = magHide; p.boltZ = p.slideZ = slideZ;
+  drawWeaponGlb(r, w, base, team, p, emitBoost, tint, tintAmt);
+}
+
+void drawWeaponGlb(Renderer& r, const WeaponModel& w, const Mat4& base, const Vec3& team, const WeaponPose& ps, float emitBoost, const Vec3& tint, float tintAmt) {
   if (w.gpu < 0) return;
   Mat4 Z = Mat4::identity(); Z.m[10] = -1;
   const Mat4 B = mul(base, Z);
   Mat4 bones[4] = {B, B, B, B};
-  bones[1] = magHide ? mul(B, makeTRS({0, 0, 0}, 0, 0, 0, 0.0001f)) : mul(B, makeTRS({0, magY, 0}, 0, 0, 0, 1));
-  bones[2] = mul(B, makeTRS({0, 0, slideZ}, 0, 0, 0, 1));
-  bones[3] = bones[2];
+  if (ps.magHide) bones[1] = mul(B, makeTRS({0, 0, 0}, 0, 0, 0, 0.0001f));
+  else {  // gira alrededor del punto del nodo «mag» y luego se desplaza
+    const Vec3 c = w.magRest;
+    bones[1] = mul(B, mul(makeTRS(c + ps.mag, ps.magTilt, 0, ps.magSpin, 1), makeTRS({-c.x, -c.y, -c.z}, 0, 0, 0, 1)));
+  }
+  Mat4 bolt = makeTRS({0, 0, ps.boltZ}, 0, 0, 0, 1);
+  if (ps.finSpread != 1) bolt.m[0] = ps.finSpread;  // las dos aletas se separan del eje
+  bones[2] = mul(B, bolt);
+  bones[3] = mul(B, makeTRS({0, 0, ps.slideZ}, 0, 0, 0, 1));
   ModelPal pal[8];
   for (int i = 0; i < 8; ++i) pal[i] = w.pal[i];
   if (w.teamSlot >= 0) { pal[w.teamSlot].r = team.x; pal[w.teamSlot].g = team.y; pal[w.teamSlot].b = team.z; }
-  if (emitBoost > 0) pal[0].emit = std::fmax(pal[0].emit, 0.0f);
+  (void)emitBoost;
   r.setModelSpec(0.55f);  // armas: metal con brillo
   r.drawModel(w.gpu, bones, 4, pal, 8, tint, tintAmt);
   r.setModelSpec(0.3f);
+}
+
+namespace {
+// Etapas de la recarga por arma (fracción de la recarga): el cargador sale en `out`, entra y queda asentado en `in`, se monta en `rack`.
+// Mismos valores que kRl de game_sound.cpp (los sonidos caen justo en el gesto).
+struct RlAnim { const char* key; float out, in, rack; };
+const RlAnim kRlAnim[] = {{"pistol", 0.12f, 0.7f, 0.9f}, {"rifle", 0.3f, 0.77f, 0.93f}, {"smg", 0.3f, 0.75f, 0.9f}, {"carbine", 0.24f, 0.62f, 0.78f},
+                          {"rail", 0.3f, 0.75f, 0.88f}, {"launcher", 0.4f, 0.84f, 0.92f}};
+float seg01(float v, float a, float b) { return clampf((v - a) / (b - a), 0, 1); }
+float bump(float v, float a, float b) { const float u = seg01(v, a, b); return std::sin(u * kPi); }
+}  // namespace
+
+void weaponPose(const std::string& key, float t, float kick, bool empty, WeaponPose& o) {
+  o = WeaponPose{};
+  const bool reloading = t > 0;
+  // disparo: corredera/cerrojo atrás con el retroceso
+  if (key == "pistol") o.slideZ = -0.045f * kick;
+  else if (key == "shotgun") o.boltZ = -0.075f * bump(1 - kick, 0.25f, 1.0f);  // bombea tras cada disparo
+  else o.boltZ = -0.035f * kick;
+  if (key == "pistol" && empty && !reloading) o.slideZ = -0.045f;  // corredera bloqueada atrás con el cargador vacío
+  if (!reloading) return;
+  if (key == "shotgun") {  // cartucho a cartucho por la ventana y bombeo al final (sonidos: Shell cada 0,172, Pump a 0,9)
+    if (t < 0.86f) {
+      const float c = std::fmod(t / 0.86f * 5.0f, 1.0f);
+      o.mag = {0, -0.07f * (1 - smooth(seg01(c, 0.0f, 0.55f))), 0.035f * (1 - smooth(seg01(c, 0.0f, 0.55f)))};
+      o.magTilt = -0.5f * (1 - smooth(seg01(c, 0.1f, 0.6f)));
+      o.magHide = c > 0.7f;
+    } else o.magHide = true;
+    o.boltZ = -0.08f * bump(t, 0.88f, 1.0f);
+    return;
+  }
+  if (key == "arc") {  // ventila: las aletas se abren, el depósito de calor sale y vuelve
+    const float open = smooth(seg01(t, 0.04f, 0.2f)) * (1 - smooth(seg01(t, 0.8f, 0.96f)));
+    o.finSpread = 1 + 0.55f * open;
+    o.mag.y = 0.03f * open;
+    o.magSpin = 1.2f * open;
+    return;
+  }
+  RlAnim a{"", 0.3f, 0.77f, 0.93f};
+  for (const RlAnim& q : kRlAnim) if (key == q.key) a = q;
+  if (key == "launcher") {  // el tambor sale de lado, gira un tercio de vuelta por cohete y vuelve a su sitio
+    const float outk = smooth(seg01(t, a.out - 0.12f, a.out)) * (1 - smooth(seg01(t, a.in - 0.08f, a.in)));
+    o.mag.x = 0.05f * outk;
+    o.magSpin = 2.0944f * smooth(seg01(t, a.out, a.in - 0.1f));
+    o.mag.y = 0.004f * bump(t, a.in, a.in + 0.04f);
+    return;
+  }
+  const bool pistol = key == "pistol";
+  const float drop = pistol ? 0.22f : 0.3f, tilt = pistol ? 0.0f : 0.45f;
+  // sale: cae inclinado
+  const float out = smooth(seg01(t, a.out, a.out + 0.14f));
+  // entra: sube desde abajo, inclinado, y se asienta en `in` con un golpe de palma
+  const float inn = smooth(seg01(t, a.in - 0.2f, a.in));
+  if (t < a.in - 0.2f) { o.mag.y = -drop * out; o.mag.z = -0.03f * out; o.magTilt = tilt * out; o.magHide = out > 0.98f; }
+  else { o.mag.y = -drop * 0.5f * (1 - inn) + 0.006f * bump(t, a.in, a.in + 0.05f); o.magTilt = tilt * 0.6f * (1 - inn); }
+  // montar: corredera/cerrojo atrás y suelta
+  const float rk = bump(t, a.rack - 0.05f, a.rack + 0.05f);
+  if (pistol) o.slideZ = empty ? -0.045f * (t < a.rack ? 1.0f : 1 - smooth(seg01(t, a.rack, a.rack + 0.05f))) : 0.0f;  // suelta la corredera
+  else o.boltZ = -0.06f * rk;
 }
 
 static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p) {
@@ -232,18 +303,18 @@ static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p)
   pos.y -= sw * 0.3f; rx -= sw * 0.7f;
   float ry = 0;
   if (p.melee > 0) { const float m = std::sin((1 - p.melee / 1.0f) * 3.14159f); pos.z -= m * 0.2f; ry += m * 0.7f; rz += m * 0.35f; }  // golpe: el arma se lanza y gira
-  if (p.reloadP > 0) {
+  if (p.reloadP > 0) {  // recarga: el arma se acerca y se gira para enseñar el pozo del cargador (o la ventana de carga)
     const float t = p.reloadP, tilt = smooth(t / 0.15f) * (1 - smooth((t - 0.85f) / 0.15f));
-    rx += 0.25f * tilt; rz += 0.45f * tilt; pos.y -= 0.07f * tilt; pos.x -= 0.03f * tilt;
+    rx -= 0.06f * tilt; rz += 0.5f * tilt; ry += 0.3f * tilt; pos.y += 0.02f * tilt; pos.x -= 0.05f * tilt; pos.z += 0.03f * tilt;
   }
   const Mat4 base = mul(c2w, makeTRS(pos, rx, ry, rz, SC));
   Mat4 Z = Mat4::identity(); Z.m[10] = -1;
   const Mat4 BZ = mul(base, Z);
   const Vec3 mzWorld = xform(BZ, wm.muzzle);
-  if (!hidesWhenScoped(def, p.ads)) {
-    float magY, slideZ; bool magHide;
-    weaponAnim(p.reloadP, p.kick, magY, magHide, slideZ);
-    drawWeaponGlb(r, wm, base, def.rgb(), magY, magHide, slideZ, def.hasHeat ? p.heat * 0.5f : 0.0f);
+  if (!hidesWhenScoped(def, p.ads) && !(p.ocular && p.ads > 0.9f)) {
+    WeaponPose pose;
+    weaponPose(def.key, p.reloadP, p.kick, p.empty, pose);
+    drawWeaponGlb(r, wm, base, def.rgb(), pose, def.hasHeat ? p.heat * 0.5f : 0.0f);
     if (p.ads < 0.5f) {  // manos (guantes) en la empuñadura y el guardamanos
       const Vec3 glove{0.10f, 0.11f, 0.13f};
       Mat4 hm = mul(c2w, makeTRS(pos, rx, ry, rz, 1.0f));

@@ -463,6 +463,16 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
       r.hudRect(cx - R, cy - 0.5f * k, R * 2, 1.0f * k, 0.03f, 0.03f, 0.04f, 0.85f * a);
       r.hudRect(cx - 0.5f * k, cy - R, 1.0f * k, R * 2, 0.03f, 0.03f, 0.04f, 0.85f * a);
       r.hudRing(cx, cy, 0, 2.0f * k, 8, 0, 6.2832f, 1, 0.29f, 0.23f, a);
+      for (int i = 1; i <= 5; ++i) {  // puntos mil en los cuatro brazos
+        const float o = R * 0.13f * (float)i, rr = 1.3f * k;
+        r.hudRing(cx + o, cy, 0, rr, 8, 0, 6.2832f, 0.03f, 0.03f, 0.04f, 0.9f * a);
+        r.hudRing(cx - o, cy, 0, rr, 8, 0, 6.2832f, 0.03f, 0.03f, 0.04f, 0.9f * a);
+        r.hudRing(cx, cy + o, 0, rr, 8, 0, 6.2832f, 0.03f, 0.03f, 0.04f, 0.9f * a);
+        r.hudRing(cx, cy - o, 0, rr, 8, 0, 6.2832f, 0.03f, 0.03f, 0.04f, 0.9f * a);
+      }
+      r.hudRect(cx - R, cy - 1.6f * k, R * 0.35f, 3.2f * k, 0.03f, 0.03f, 0.04f, 0.9f * a);  // postes gruesos en los bordes
+      r.hudRect(cx + R * 0.65f, cy - 1.6f * k, R * 0.35f, 3.2f * k, 0.03f, 0.03f, 0.04f, 0.9f * a);
+      r.hudRect(cx - 1.6f * k, cy + R * 0.65f, 3.2f * k, R * 0.35f, 0.03f, 0.03f, 0.04f, 0.9f * a);
     } else {
       r.hudRect(cx - R, cy - 0.3f * k, R - 10 * k, 0.6f * k, 0.04f, 0.06f, 0.08f, 0.8f * a);
       r.hudRect(cx + 10 * k, cy - 0.3f * k, R - 10 * k, 0.6f * k, 0.04f, 0.06f, 0.08f, 0.8f * a);
@@ -473,13 +483,36 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
         r.hudRect(cx + (9 - 9 * t) * k - 0.9f * k, cy + (12 - 13 * t) * k, 1.6f * k, 1.6f * k, 1.0f, 0.29f, 0.23f, a);
       }
       r.hudRing(cx, cy, 0, 1.2f * k, 8, 0, 6.2832f, 1, 0.29f, 0.23f, a);
+      for (int i = 1; i <= 4; ++i) {  // marcas de caída de bala (cada vez más estrechas)
+        const float y = cy + (12.0f + 9.0f * (float)i) * k, wdt = (7.0f - 1.2f * (float)i) * k;
+        r.hudRect(cx - wdt, y - 0.4f * k, wdt * 2, 0.8f * k, 0.04f, 0.06f, 0.08f, 0.85f * a);
+      }
     }
   } else {
     // mira de cadera (se atenúa al apuntar)
     const float a = (1 - clampf(ads * 1.6f, 0, 1)) * 0.95f;
     const bool hot = h.enemyAimed;
     if (a > 0.02f) reticle(r, d.reticle, h.spreadPx, k, cx, cy, hot ? 1.0f : 1.0f, hot ? 0.25f : 1.0f, hot ? 0.25f : 1.0f, a);
-    if (ads > 0.3f && !d.scope) r.hudRing(cx, cy, 0, 1.8f * k, 8, 0, 6.2832f, hot ? 1.0f : wc.x, hot ? 0.25f : wc.y, hot ? 0.25f : wc.z, clampf(ads, 0, 1) * 0.8f);
+    // retícula de la óptica (se proyecta en el cristal: aparece con la transición de apuntado y se balancea con el arma)
+    const float oa = clampf((ads - 0.45f) / 0.4f, 0, 1);
+    if (oa > 0.01f && !d.scope) {
+      const float ox = cx + h.sway[0] * ads, oy = cy + h.sway[1] * ads;
+      if (h.optic == 1) {  // réflex: punto rojo con halo
+        r.hudRing(ox, oy, 0, 4.0f * k, 12, 0, 6.2832f, 1.0f, 0.15f, 0.1f, 0.25f * oa);
+        r.hudRing(ox, oy, 0, 1.7f * k, 10, 0, 6.2832f, 1.0f, 0.3f, 0.22f, oa);
+      } else if (h.optic == 2) {  // holográfica: aro de 65 MOA con punto central y marcas, en el color del arma
+        const float R = 15.0f * k, t = 1.3f * k;
+        r.hudRing(ox, oy, R - t * 0.5f, R + t * 0.5f, 40, 0, 6.2832f, wc.x, wc.y, wc.z, 0.9f * oa);
+        r.hudRing(ox, oy, R - t * 2.0f, R + t * 2.0f, 40, 0, 6.2832f, wc.x, wc.y, wc.z, 0.12f * oa);
+        for (int i = 0; i < 4; ++i) {  // marcas cardinales
+          const float an = 1.5708f * (float)i, sx = std::cos(an), sy = std::sin(an);
+          r.hudLine(ox + sx * (R + 1.5f * k), oy + sy * (R + 1.5f * k), ox + sx * (R + 5.5f * k), oy + sy * (R + 5.5f * k), t, wc.x, wc.y, wc.z, 0.9f * oa);
+        }
+        r.hudRing(ox, oy, 0, 1.6f * k, 10, 0, 6.2832f, wc.x, wc.y, wc.z, oa);
+      } else if (h.optic == 0) {  // alza y punto: solo un punto discreto (en el móvil ayuda a apuntar)
+        r.hudRing(ox, oy, 0, 1.2f * k, 8, 0, 6.2832f, hot ? 1.0f : wc.x, hot ? 0.25f : wc.y, hot ? 0.25f : wc.z, 0.55f * oa);
+      }
+    }
   }
 
   // marcador de impacto (X)

@@ -32,31 +32,33 @@ Levanta Vite con `root` en la raíz del repo y un Chromium sin cabeza (Playwrigh
 - Un mapa nuevo debe exportar los mismos nombres que los actuales (`id, name, desc, size, ENV, SPAWNS, PICKS, PADS, WAYPOINTS, PREVIEW, navNodes(), build()`) y registrarse en `MAPS` de `maps/index.js`: el exportador lo recoge solo.
 - Tras cambiar armas o mapas, ejecutar `npm run export:data` y confirmar `data/`. Si cambia el formato (no solo los valores), subir `dataVersion` en `tools/export-data.mjs`.
 
-## Armas en primera persona (`data/weapons/<arma>.glb`)
+## Armas (`data/weapons/`): generadas por el motor nativo
 
-Un `.glb` por arma (`rifle, pistol, smg, carbine, shotgun, rail, launcher, arc`), configuración de fábrica, generado desde `buildWeapon()` de `client/src/game/weapons.js`:
+Desde N9 las armas **no salen de la web**: las genera `tools/weapongen/` (Python 3 + numpy, sin navegador) con un diseño propio del nativo (estilo realista y común a las 8 armas: receptor anodizado, rail con dientes en todas, miras y accesorios montados sobre el rail con abrazaderas, polímero en empuñaduras y culatas, acentos emisivos pequeños y una franja del color del equipo).
 
 ```
-node tools/weapons/build-glb.mjs [arma ...]
+python3 tools/weapongen/gen.py [arma ...]          # data/weapons/*.glb, */att_*.glb, lod/*.glb y attachments.json
+python3 tools/weapongen/preview.py out.png [arma ...] [--att optic=acog,muzzle=supp,...]   # lámina lateral y 3/4 sin GPU
 ```
 
-(Vite + Chrome sin cabeza vía `puppeteer-core`; `CHROME=/ruta` si no está en `/usr/bin/google-chrome`.) `npm run export:data` los regenera tambien (`tools/export-data.mjs`, `dataVersion` 3).
+`npm run export:data` llama al generador (ya no exporta armas desde Babylon). Lo que el generador lee de `data/`: `weapons.json` (color `col` de los emisivos) y `attachments.json` (`allowed`/`defaults`: qué opciones tiene cada arma). Diseño de cada arma y de cada pieza: `tools/weapongen/weapons.py`; primitivas (cajas achaflanadas, perfiles laterales extruidos con bisel, cilindros, tubos, toros, raíles): `geom.py`.
 
-- Origen en el arma, `z` hacia el cañón, `y` arriba (como el modelo web); el exportador de Babylon lo pasa a sistema derecho igual que los mapas.
-- Mallas `mesh_<material>`: una por material (metal oscuro `wSteel`, anodizado `wAnod`, acero claro `wLite`, polímero `wPoly`, vacío `wVoid`, color de equipo `tcPrev`, emisivo `gEm<arma>`); solo color base/emisivo, sin texturas. El color de equipo (`tcPrev`) se debe sustituir en el motor por el del jugador.
-- Nodos con nombre (posiciones locales al arma): `muzzle` (boca), `grip` (mano derecha), `fore` (mano izquierda), `charge` (cerrojo/carga), `optic_eye` (ojo de la mira en ADS). Piezas animables como nodos hijos con su propia malla: `mag` (cargador; en `shotgun`/`launcher`/`rail`/`arc` es el elemento de munición), `bolt` (palanca de carga), `slide` (corredera de la pistola), `fin` ×2 (aletas del arma de arco).
-- Sin cristales ni retículas (solo primera persona dentro del juego web).
+- Un `.glb` por arma (`rifle, pistol, smg, carbine, shotgun, rail, launcher, arc`), configuración de fábrica. Origen en el arma, `z` hacia el cañón, `y` arriba, `x` a la derecha; triángulos en sentido antihorario con la normal hacia fuera (el motor invierte el sentido al cargar, como siempre).
+- Materiales (máx. 8 por arma, solo color base/emisivo, sin texturas): `wAnod` (anodizado), `wSteel` (acero), `wPoly` (polímero), `wLite` (acero claro), `wVoid` (huecos), `tcPrev` (color de equipo: lo sustituye el motor), `gEm<arma>` (emisivo con el `col` del arma), `wGlass` (cristal de las miras), `gShell` (cartuchos de la escopeta).
+- Nodos con nombre: `muzzle`, `grip`, `fore`, `charge`, `optic_eye` (ojo de la mira en ADS). Piezas animables como hijos de `mag` (cargador / cartucho / celda / tambor / depósito de calor), `bolt` (palanca de carga; en la escopeta el guardamanos de bombeo; en el arco las dos aletas, que el motor separa escalando x) y `slide` (corredera de la pistola, con sus miras). El nodo `mag` está en el punto de giro del cargador.
+- Cristales de las miras: una sola cara mirando hacia delante, para que desde el ojo no tapen la vista (el motor dibuja las armas con descarte de caras traseras). El ocular del ACOG mide 0,0285 m de radio a 0,15 m del ojo (el HUD dibuja su aro con esa proporción).
+- `weapons/lod/<arma>.glb`: versión ligera (≤ 1.200 triángulos, mismos nodos y materiales) para bots, jugadores remotos y armas del suelo.
 
 ## Accesorios de armas (`data/weapons/attachments.json` y `data/weapons/<arma>/att_*.glb`)
 
-La web reconstruye el arma entera por configuración (`buildWeapon(key, ..., {cfg})`) y la fusiona por material, así que no existen mallas sueltas por accesorio. El exportador (`tools/export/att-native.mjs`, llamado desde `tools/export-data.mjs`) compara, triángulo a triángulo, el arma de fábrica (`optic` = mira por defecto, resto `none`/`std`) con la misma arma con UNA opción cambiada (cada opción de `ALLOWED`) y guarda la diferencia:
+El generador construye cada arma por grupos (cuerpo, cañón, culata, mira, empuñadura, cargador, cerrojo, corredera), cada uno en su propio nodo, así que sabe exactamente qué triángulos ocupa cada pieza de fábrica:
 
 - `weapons/<arma>/att_<ranura>_<id>.glb`: triángulos **añadidos**, ya colocados en el espacio del arma (mismo origen, ejes y materiales por nombre que `weapons/<arma>.glb`; nodos `part`, `mag`, `bolt`, `slide` según a qué pieza animable pertenezcan; sin texturas). Solo se escriben opciones que añaden geometría.
 - `weapons/attachments.json` (`version: 1`): por arma `weapons.<arma> = { factoryTris, defaults, slots, pairs }`.
   - `factoryTris`: nº de triángulos de `weapons/<arma>.glb` (el motor comprueba que coincide con el .glb cargado).
-  - `slots.<ranura>.<id>` (`optic, muzzle, barrel, mag, grip, stock`): `{ file?, hide, d, tris, followBarrel? }`. `file` = pieza añadida (relativa a `data/weapons/`); `hide` = lista de rangos `[inicio, cuenta]` de **triángulos de fábrica** que la opción oculta o sustituye (mira de fábrica, cargador de serie, cañón...), numerados en el orden en que el cargador recorre el .glb de fábrica (nodos por índice, primitivas en orden, triángulos de 3 en 3); `d` = desplazamiento de los nodos con nombre (`muzzle, grip, fore, charge, optic_eye, mag`) respecto a fábrica; `tris` = triángulos del arma completa con solo esa opción (la web lo da, la prueba `modelos_glb` lo comprueba); `followBarrel` (dispositivos de boca) = la pieza se desplaza con el `d.muzzle` del cañón elegido. La opción por defecto de cada ranura es `{hide: [], d: {}}`.
-  - `pairs`: `{a: "ranura:id", b: "ranura:id", file?, hide, d, tris}`. Algunas parejas de opciones tocan las mismas piezas (pistola/escopeta: mira réflex + cañón largo/corto reconstruyen la corredera) y no se reducen a la suma de sus diferencias; para ellas se guarda la diferencia de la pareja entera, que sustituye a las dos opciones sueltas.
-- Composición (el nativo, `composeWeapon` en `native/engine/model.cpp`): fábrica menos la unión de los `hide`, más las piezas de cada opción activa (de pareja si hay, si no sueltas), sumando los `d`. Antes de escribir los ficheros el exportador valida (en Node) que esa composición reproduce el arma real de la web para cada opción suelta, cada pareja y ~8 configuraciones aleatorias por arma (triángulos con tolerancia de 0,6 mm y nodos con 0,1 mm).
+  - `slots.<ranura>.<id>` (`optic, muzzle, barrel, mag, grip, stock`): `{ file?, hide, d, tris, followBarrel? }`. `file` = pieza añadida (relativa a `data/weapons/`); `hide` = lista de rangos `[inicio, cuenta]` de **triángulos de fábrica** que la opción oculta o sustituye (mira de fábrica, cargador de serie, cañón...), numerados en el orden en que el cargador recorre el .glb de fábrica (nodos por índice, primitivas en orden, triángulos de 3 en 3); `d` = desplazamiento de los nodos con nombre (`muzzle, grip, fore, charge, optic_eye, mag`) respecto a fábrica; `tris` = triángulos del arma completa con solo esa opción (lo da el generador, la prueba `modelos_glb` lo comprueba); `followBarrel` (dispositivos de boca) = la pieza se desplaza con el `d.muzzle` del cañón elegido. La opción por defecto de cada ranura es `{hide: [], d: {}}`.
+  - `pairs`: `{a: "ranura:id", b: "ranura:id", file?, hide, d, tris}`. Parejas de opciones que tocan las mismas piezas (la diferencia de la pareja entera sustituye a las dos sueltas). El diseño nativo evita que dos opciones compartan pieza, así que hoy la lista está vacía; el motor lo sigue admitiendo.
+- Composición (el nativo, `composeWeapon` en `native/engine/model.cpp`): fábrica menos la unión de los `hide`, más las piezas de cada opción activa (de pareja si hay, si no sueltas), sumando los `d`. La prueba `modelos_glb` compone todas las combinaciones y comprueba los triángulos de cada opción contra `tris`.
 - Los materiales nuevos (p. ej. `wRingM` en la mira réflex de pistola/escopeta) se añaden a la paleta de 8 del arma; si ya está llena se usa el color más parecido.
 
 ## Emblemas (`data/ui/emblems.png`, `emblems.json` e iconos `emb_<i>`)

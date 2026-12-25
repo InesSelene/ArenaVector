@@ -24,6 +24,8 @@ struct HudState {
   bool dead = false;
   float ringPx = 0;  // radio en pantalla del aro de la mira (ACOG/telescopio); 0 = sin ocular
   int ringKind = 0;   // 1 = ACOG, 2 = telescopio
+  int optic = 0;      // mira montada: 0 = alza y punto, 1 = reflex (punto rojo), 2 = holografica, 3 = ACOG, 4 = telescopio
+  float sway[2] = {0, 0};  // balanceo de la reticula de la optica (px)
   int grenades = 0;         // granadas que le quedan al jugador
   float respawnIn = 0;      // s hasta reaparecer (si dead)
   float hurt = 0;           // destello rojo 0..1
