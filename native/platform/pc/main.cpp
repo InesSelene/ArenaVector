@@ -18,7 +18,9 @@
 
 #include "assets.h"
 #include "audio.h"
+#include "diag.h"
 #include "game.h"
+#include "gpu.h"
 #include "gl_api.h"
 #include "touch_layout.h"
 
@@ -54,6 +56,9 @@ int main(int argc, char** argv) {
   std::string joinArg, ipArg;
   bool lineup = false, poses = false, boardArg = false;
   float drag[4] = {0, 0, 0, 0}; bool dragArg = false;
+  int glesArg = 0;         // --gles 3|2: contexto OpenGL ES de Mesa (prueba los shaders de Android); 0 = GL 3.3 core
+  bool gpuStrict = false, autoQ = false;  // --gpu-strict (con --gles 2): ES2 mínimo sin extensiones, como un Mali-400
+  std::string diagDir;
   float yawArg = 0, pitchArg = 0;
   bool haveYaw = false, havePitch = false;
   Quality q = Quality::Alta;
@@ -103,6 +108,10 @@ int main(int argc, char** argv) {
     else if (a == "--board") boardArg = true;                            // marcador completo abierto (capturas)
     else if (a == "--poses") poses = true;                             // fila de soldados quietos con poses: reposo, agachado, recarga, golpe, caída atrás, de rodillas
     else if (a == "--drag" && i + 1 < argc) { dragArg = std::sscanf(argv[++i], "%f,%f,%f,%f", &drag[0], &drag[1], &drag[2], &drag[3]) == 4; }  // arrastre en menús: pulsa en x0,y0, mueve a x1,y1 y suelta (fotogramas -60..-30)
+    else if (a == "--gles") glesArg = std::atoi(next());
+    else if (a == "--gpu-strict") gpuStrict = true;
+    else if (a == "--auto") autoQ = true;                               // aplica la calidad recomendada para la GPU (como Android)
+    else if (a == "--diag") diagDir = next();                          // carpeta donde escribir diagnostico.txt
     else if (a == "--play") playArg = true;                              // sin menú: directo a la partida
     else if (a == "--size") std::sscanf(next(), "%dx%d", &W, &H);
     else if (a == "--quality") { std::string v = next(); q = v == "baja" ? Quality::Baja : (v == "media" ? Quality::Media : Quality::Alta); }
@@ -135,9 +144,16 @@ int main(int argc, char** argv) {
   }
 
   if (SDL_Init(SDL_INIT_VIDEO) != 0) { std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-  SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+  if (glesArg == 2 || glesArg == 3) {
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, glesArg);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+  } else {
+    glesArg = 0;
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+  }
   SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
   SDL_Window* win = SDL_CreateWindow("Arena Vector (nativo)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, W, H, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
   if (!win) { std::fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
@@ -146,10 +162,22 @@ int main(int argc, char** argv) {
   if (!av::glLoadFunctions([](const char* n) -> void* { return (void*)SDL_GL_GetProcAddress(n); })) return 1;
   SDL_GL_SetSwapInterval(shot ? 0 : 1);
   std::printf("[arena] GL %s | %s\n", (const char*)glGetString(GL_VERSION), (const char*)glGetString(GL_RENDERER));
+  if (!diagDir.empty()) diagOpen(diagDir);
+  {
+    DeviceInfo d;
+    d.manufacturer = "PC"; d.model = SDL_GetPlatform(); d.ramMB = SDL_GetSystemRAM(); d.cores = SDL_GetCPUCount();
+    d.abiApp = sizeof(void*) == 8 ? "64 bits" : "32 bits";
+    diagSetDevice(d);
+  }
+  gpuDetect(glesArg, [](const char* n) -> void* { return (void*)SDL_GL_GetProcAddress(n); }, gpuStrict && glesArg == 2);
+  diagSetGpuLine(gpuLine());
+  diagRaw(gpuReport());
+  std::printf("[arena] %s | calidad recomendada %d\n", gpuLine().c_str(), gpuRecommendQuality(gpu(), diagDevice()));
 
   int dw = W, dh = H;
   SDL_GL_GetDrawableSize(win, &dw, &dh);
   if (!game.initGL(dw, dh)) { std::fprintf(stderr, "No se pudo iniciar el render\n"); return 1; }
+  if (autoQ) game.setRecommendedQuality(gpuRecommendQuality(gpu(), diagDevice()));
   if (!shot && !playArg) game.setScreen(Game::Screen::Menu);
 
   if (spawnArg >= 0) game.respawn(spawnArg);

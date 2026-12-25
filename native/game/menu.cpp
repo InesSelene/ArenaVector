@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "audio.h"
+#include "diag.h"
 #include "game.h"
 #include "hud.h"
 #include "ui.h"
@@ -16,7 +17,7 @@ namespace {
 enum Id {
   Play = 1, PickMap, OpenSettings, Back,
   MapBase = 10, MapRandom = 19,
-  QLow = 20, QMid, QHigh, SensDown = 30, SensUp, VolDown, VolUp, Fps30 = 40, Fps60, FpsMax,
+  QLow = 20, QMid, QHigh, QAuto, SensDown = 30, SensUp, VolDown, VolUp, Fps30 = 40, Fps60, FpsMax,
   Resume = 50, ToMenu, Again,
   OpenCustom = 60, OpenArmory, OpenMulti
 };
@@ -37,6 +38,14 @@ void Game::initSettings(const std::string& prefFile, const Settings& defaults) {
     if (!prefFile.empty()) saveSettings(prefFile, set_);
   }
   applySettings(false);
+}
+
+void Game::setRecommendedQuality(int q) {
+  recQuality_ = q < 0 ? 0 : (q > 2 ? 2 : q);
+  if (set_.qAuto && set_.quality != recQuality_) { set_.quality = recQuality_; applySettings(!prefFile_.empty()); }
+  else applySettings(false);
+  // el render puede haber limitado la calidad (GLES2: solo Baja)
+  set_.quality = (int)renderer_.quality();
 }
 
 void Game::applySettings(bool save) {
@@ -190,6 +199,7 @@ void Game::layoutUi() {
       break;
     case Screen::Settings: {
       row(0, "CALIDAD", 0); row(1, "SENSIBILIDAD", 0); row(2, "VOLUMEN", 0); row(3, "LÍMITE DE FPS", 0); row(4, "VOLVER", Back);
+      box(rx + 59 * k, ry + 5.0f * rp + 25 * k, 118 * k, 50 * k, "AUTO", QAuto, set_.qAuto, KChip);  // calidad según el equipo
       ui_[0].kind = ui_[1].kind = ui_[2].kind = ui_[3].kind = KText; ui_[0].sub = ui_[1].sub = ui_[2].sub = ui_[3].sub = "l";
       const float cw = 118 * k, ch = 50 * k, g = 8 * k, x0 = rx + rw - 3 * cw - 2 * g - 12 * k;
       for (int r = 0; r < 4; ++r) {
@@ -223,7 +233,8 @@ void Game::uiAction(int id) {
     case PickMap: screen_ = Screen::Maps; break;
     case OpenSettings: settingsBack_ = screen_ == Screen::Paused ? Screen::Paused : Screen::Menu; screen_ = Screen::Settings; break;
     case Back: handleBack(); break;
-    case QLow: case QMid: case QHigh: set_.quality = id - QLow; applySettings(true); break;
+    case QLow: case QMid: case QHigh: set_.quality = id - QLow; set_.qAuto = false; applySettings(true); break;
+    case QAuto: set_.qAuto = true; if (recQuality_ >= 0) set_.quality = recQuality_; applySettings(true); break;
     case SensDown: set_.sens = std::max(0.4f, std::round((set_.sens - 0.1f) * 10.0f) / 10.0f); applySettings(true); break;
     case SensUp: set_.sens = std::min(2.5f, std::round((set_.sens + 0.1f) * 10.0f) / 10.0f); applySettings(true); break;
     case VolDown: set_.vol = std::max(0, (set_.vol - 1) / 10 * 10); applySettings(true); break;
@@ -405,7 +416,7 @@ void Game::drawUi() {
     const float nw = ui::textWidth(ui::Semi, 30 * k, set_.name.c_str(), 1 * k);
     ui::textIn(ui::Semi, 30 * k, px + 92 * k, 300 * k, py + 28 * k, set_.name.c_str(), ui::col::ink, ui::Left, 1 * k, true);
     ui::textIn(ui::Reg, 22 * k, px + 92 * k + std::min(nw, 300 * k) + 12 * k, 120 * k, py + 28 * k, "- SOLD", ui::col::dim, ui::Left, 2.5f * k, true);
-    ui::textIn(ui::Reg, 20 * k, px + 92 * k, 300 * k, py + 62 * k, "SOLDADO · NIVEL 1", ui::col::dim, ui::Left, 3 * k, true);
+    ui::textIn(ui::Reg, 20 * k, px + 92 * k, 300 * k, py + 62 * k, "SOLDADO  |  NIVEL 1", ui::col::dim, ui::Left, 3 * k, true);
     ui::textIn(ui::Semi, 28 * k, px + pw - 190 * k, 150 * k, py + 28 * k, "0", ui::col::ink, ui::Right, 0, false);
     ui::textIn(ui::Reg, 17 * k, px + pw - 36 * k, 30 * k, py + 33 * k, "cR", ui::col::dim, ui::Left, 0, false);
     ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 632 * k, "6 contra 6 con bots en el mapa elegido.", ui::col::dim, ui::Left, 0, true);
@@ -449,8 +460,16 @@ void Game::drawUi() {
     }
   }
   if (screen_ == Screen::Settings) {
-    const float cw = 118 * k, g = 8 * k, x0 = 115 * k + 665 * k - 3 * cw - 2 * g - 12 * k;
-    (void)x0;
+    // datos del equipo bajo la lista (para que los testers puedan mandar una captura): teléfono, chip, RAM, Android, GPU y API
+    const float tx = 115 * k + 130 * k, ty = 137 * k + 5.0f * 79 * k + 12 * k;
+    static char ql[96];
+    std::snprintf(ql, sizeof ql, "CALIDAD %s%s", set_.qAuto ? "AUTOMÁTICA" : "MANUAL",
+                  recQuality_ >= 0 ? (recQuality_ == 0 ? "  |  RECOMENDADA BAJA" : (recQuality_ == 1 ? "  |  RECOMENDADA MEDIA" : "  |  RECOMENDADA ALTA")) : "");
+    ui::textIn(ui::Semi, 15 * k, tx, 560 * k, ty, ql, ui::col::acc, ui::Left, 1 * k, true);
+    const std::string info = diagSummary();
+    const size_t nl = info.find('\n');
+    ui::textIn(ui::Reg, 13 * k, tx, 560 * k, ty + 19 * k, info.substr(0, nl).c_str(), ui::col::dim, ui::Left, 0, true);
+    if (nl != std::string::npos) ui::textIn(ui::Reg, 13 * k, tx, 560 * k, ty + 36 * k, info.substr(nl + 1).c_str(), ui::col::dim, ui::Left, 0, true);
   }
   if (showcase) drawCustom();
   int ri = 0;

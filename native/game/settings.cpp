@@ -35,6 +35,7 @@ bool loadSettings(const std::string& path, Settings& s) {
     char* v = eq + 1;
     for (char* p = v; *p; ++p) if (*p == '\n' || *p == '\r') *p = 0;
     if (!std::strcmp(line, "quality")) s.quality = std::atoi(v);
+    else if (!std::strcmp(line, "qa")) s.qAuto = std::atoi(v) != 0;
     else if (!std::strcmp(line, "sens")) s.sens = (float)std::atof(v);
     else if (!std::strcmp(line, "vol")) s.vol = std::atoi(v);
     else if (!std::strcmp(line, "fps")) s.fpsCap = std::atoi(v);
@@ -54,7 +55,7 @@ bool loadSettings(const std::string& path, Settings& s) {
 bool saveSettings(const std::string& path, const Settings& s) {
   std::FILE* f = std::fopen(path.c_str(), "wb");
   if (!f) return false;
-  std::fprintf(f, "quality=%d\nsens=%.2f\nvol=%d\nfps=%d\nmap=%s\nname=%s\n", s.quality, (double)s.sens, s.vol, s.fpsCap, s.map.c_str(), s.name.c_str());
+  std::fprintf(f, "quality=%d\nqa=%d\nsens=%.2f\nvol=%d\nfps=%d\nmap=%s\nname=%s\n", s.quality, s.qAuto ? 1 : 0, (double)s.sens, s.vol, s.fpsCap, s.map.c_str(), s.name.c_str());
   if (!s.loJson.empty()) std::fprintf(f, "lo=%s\n", s.loJson.c_str());
   if (!s.lastIp.empty()) std::fprintf(f, "ip=%s\n", s.lastIp.c_str());
   if (!s.armJson.empty()) std::fprintf(f, "arm=%s\n", s.armJson.c_str());

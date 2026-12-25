@@ -3,10 +3,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "gl_api.h"
 #include "assets.h"
+#include "diag.h"
+#include "gpu.h"
 
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
@@ -37,14 +41,12 @@ bool glLoadFunctions(void* (*getProc)(const char*)) {
 
 namespace av {
 
-#ifdef ARENA_ANDROID
-#define SHADER_HEAD "#version 300 es\nprecision highp float;\nprecision highp int;\n"
-#else
-#define SHADER_HEAD "#version 330 core\n"
-#endif
+// La cabecera (#version, precisión, AV_SHADOW/AV_DERIV/AV_FRAG_OUT) la pone shaderPrelude() en tiempo de ejecución según el contexto
+// (ES 3, ES 2 o escritorio) y shaderTranslate() pasa el texto a GLSL ES 1.00 en ES 2. Los shaders se escriben en GLSL ES 3.00.
+#define SHADER_HEAD ""
 
 // Sombra del sol (mapa estático): común a la escena y a los objetos. 0 = apagada, 1 = una muestra con filtrado bilineal del hardware, 2 = 4 muestras (Alta).
-#define SHADOW_FN "uniform sampler2DShadow uShTex;\nuniform sampler2DShadow uDyTex;\nuniform vec2 uShCfg;\nuniform float uDynOn;\n" \
+#define SHADOW_FN "#ifdef AV_SHADOW\nuniform sampler2DShadow uShTex;\nuniform sampler2DShadow uDyTex;\nuniform vec2 uShCfg;\nuniform float uDynOn;\n" \
   "float dynShadowAt(vec3 s) {\n" \
   "  if (uDynOn < 0.5 || s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z > 1.0) return 1.0;\n" \
   "  return texture(uDyTex, vec3(s.xy, s.z - 0.0015));\n" \
@@ -56,7 +58,11 @@ namespace av {
   "  vec2 o = vec2(0.75 * uShCfg.y);\n" \
   "  return 0.25 * (texture(uShTex, vec3(s.xy + vec2(-o.x, -o.y), z)) + texture(uShTex, vec3(s.xy + vec2(o.x, -o.y), z)) +\n" \
   "                 texture(uShTex, vec3(s.xy + vec2(-o.x, o.y), z)) + texture(uShTex, vec3(s.xy + vec2(o.x, o.y), z)));\n" \
-  "}\n"
+  "}\n" \
+  "#else\n" \
+  "uniform vec2 uShCfg;\nuniform float uDynOn;\n" \
+  "float dynShadowAt(vec3 s) { return 1.0; }\nfloat shadowAt(vec3 s) { return 1.0; }\n" \
+  "#endif\n"
 
 static const char* kSceneVS = SHADER_HEAD R"(
 layout(location=0) in vec3 aPos;
@@ -94,7 +100,7 @@ uniform sampler2D uTex;
 uniform sampler2D uNrm;
 uniform vec3 uEye, uFogCol, uBase, uEmit, uSunCol, uSunDir, uHemiS, uHemiG;
 uniform float uFogDen, uAlpha, uSpec, uBump;
-out vec4 oCol;
+AV_FRAG_OUT
 uniform vec4 uLP[4];
 uniform vec3 uLC[4];
 // luces de punto del mapa (kit nativo): 4 huecos fijos (los vacíos con color 0), caída cuadrática y Lambert
@@ -115,6 +121,7 @@ void main() {
   vec3 N = normalize(vN);
   vec3 hemi = vHemi;
   float ndl = vNdl;
+#ifdef AV_DERIV
   if (uBump > 0.0) {  // mapa de relieve (Media/Alta): marco tangente por derivadas, como el bump de Babylon (nivel 0,7)
     vec3 dp1 = dFdx(vPos), dp2 = dFdy(vPos);
     vec2 du1 = dFdx(vUV), du2 = dFdy(vUV);
@@ -127,6 +134,7 @@ void main() {
     hemi = mix(uHemiG, uHemiS, N.y * 0.5 + 0.5);
     ndl = max(dot(N, -uSunDir), 0.0);
   }
+#endif
   float sh = vNdl > 0.0 ? min(shadowAt(vSh), dynShadowAt(vSh)) : 1.0;
   vec3 lit = hemi + uSunCol * (ndl * sh) + pointLights(vPos, N);
   vec3 c = (uBase * lit + uEmit) * texture(uTex, vUV).rgb;
@@ -142,7 +150,7 @@ uniform mat4 uSdVP;
 void main() { gl_Position = uSdVP * vec4(aPos, 1.0); }
 )";
 static const char* kShadowFS = SHADER_HEAD R"(
-out vec4 oCol;
+AV_FRAG_OUT
 void main() { oCol = vec4(1.0); }
 )";
 
@@ -155,10 +163,10 @@ void main() { gl_Position = uSdVP * (uBones[int(aJS.x + 0.5)] * vec4(aPos, 1.0))
 )";
 
 static const char* kSkyVS = SHADER_HEAD R"(
+layout(location=0) in vec2 aCorner;
 out vec2 vP;
 void main() {
-  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-  vP = p * 2.0 - 1.0;
+  vP = aCorner * 2.0 - 1.0;
   gl_Position = vec4(vP, 1.0, 1.0);  // profundidad 1: solo donde no hay geometría
 }
 )";
@@ -167,7 +175,7 @@ in vec2 vP;
 uniform sampler2D uTex;
 uniform vec3 uR, uU, uF, uTint;
 uniform float uRot;
-out vec4 oCol;
+AV_FRAG_OUT
 void main() {
   vec3 d = normalize(uF + uR * vP.x + uU * vP.y);
   float t = acos(clamp(d.y, -1.0, 1.0)) * 0.31830989;
@@ -217,7 +225,7 @@ in vec3 vEU;
 uniform sampler2D uEmb;
 uniform vec3 uEye, uFogCol, uSunCol, uSunDir;
 uniform float uFogDen, uSpec;
-out vec4 oCol;
+AV_FRAG_OUT
 uniform vec4 uLP[4];
 uniform vec3 uLC[4];
 // luces de punto del mapa (kit nativo): 4 huecos fijos (los vacíos con color 0), caída cuadrática y Lambert
@@ -262,7 +270,7 @@ uniform sampler2D uEmb;
 uniform vec3 uEye, uFogCol, uSunCol, uSunDir, uHemiS, uHemiG;
 uniform float uFogDen, uSpec;
 uniform vec4 uLook;
-out vec4 oCol;
+AV_FRAG_OUT
 void main() {
   vec3 ev = uEye - vPos;
   float d = length(ev);
@@ -314,7 +322,7 @@ void main() {
   vEU = vec3(uEmbRect.x + aJS.z / 255.0 * uEmbRect.z, uEmbRect.y + (1.0 - aJS.w / 255.0) * uEmbRect.w, isE);
   vec4 pal = uPal[int(aJS.y + 0.5)];
   vec3 wp = (B * vec4(aPos, 1.0)).xyz;
-  vec3 n = normalize(mat3(B) * aNrm.xyz);
+  vec3 n = normalize(mat3(B[0].xyz, B[1].xyz, B[2].xyz) * aNrm.xyz);
   wp += n * (0.008 * isE);  // la calcomanía del emblema queda 8 mm por delante de la placa del pecho (coplanares: z-fighting)
   vN = n;
   vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
@@ -342,7 +350,7 @@ void main() {
 
 static const char* kFxFS = SHADER_HEAD R"(
 in vec4 vCol;
-out vec4 oCol;
+AV_FRAG_OUT
 void main() { oCol = vCol; }
 )";
 
@@ -364,20 +372,26 @@ in vec4 vCol;
 in vec2 vUV;
 uniform sampler2D uTex;
 uniform sampler2D uFont;
-out vec4 oCol;
+AV_FRAG_OUT
 void main() {
   if (vUV.x < 0.0) { oCol = vCol; return; }
   if (vUV.y >= 4.0) {  // texto: campo de distancia (borde en 0,5); el suavizado sale de la derivada, así sirve a cualquier tamaño
     vec2 uv = vec2(vUV.x, vUV.y - 4.0);
     float d = texture(uFont, uv).r;
+#ifdef AV_DERIV
     float w = clamp(fwidth(d) * 0.65, 0.015, 0.3);
+#else
+    float w = 0.08;  // sin derivadas (GLES2 sin OES_standard_derivatives): borde fijo
+#endif
     float a = smoothstep(0.5 - w, 0.5 + w, d);
+#ifdef AV_DERIV
     if (w > 0.11) {  // texto pequeño (una letra ocupa pocos píxeles): 4 muestras desplazadas medio píxel y promedio, sin bordes dentados
       vec2 dx = dFdx(uv) * 0.25, dy = dFdy(uv) * 0.25;
       float w2 = w * 0.6;
       a = 0.25 * (smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv - dx - dy).r) + smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv + dx - dy).r) +
                   smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv - dx + dy).r) + smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv + dx + dy).r));
     }
+#endif
     oCol = vec4(vCol.rgb, vCol.a * a);
     return;
   }
@@ -386,18 +400,18 @@ void main() {
 )";
 
 static const char* kBlitVS = SHADER_HEAD R"(
+layout(location=0) in vec2 aCorner;  // triángulo que cubre la pantalla: (0,0) (2,0) (0,2)
 out vec2 vUV;
 void main() {
-  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-  vUV = p;
-  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+  vUV = aCorner;
+  gl_Position = vec4(aCorner * 2.0 - 1.0, 0.0, 1.0);
 }
 )";
 
 static const char* kBlitFS = SHADER_HEAD R"(
 in vec2 vUV;
 uniform sampler2D uTex;
-out vec4 oCol;
+AV_FRAG_OUT
 void main() { oCol = texture(uTex, vUV); }
 )";
 
@@ -407,7 +421,7 @@ in vec2 vUV;
 uniform sampler2D uTex;
 uniform vec2 uDir;      // desplazamiento de un texel (desenfoque) en UV
 uniform float uMode;    // 0 = paso de brillo, 1 = desenfoque
-out vec4 oCol;
+AV_FRAG_OUT
 void main() {
   if (uMode < 0.5) {
     vec4 t4 = texture(uTex, vUV);
@@ -425,37 +439,77 @@ void main() {
 }
 )";
 
-static unsigned compile(unsigned type, const char* src) {
+static unsigned compile(unsigned type, const char* body, bool fast, const char* fragBody = nullptr) {
+  const bool frag = type == GL_FRAGMENT_SHADER;
+  const std::string head = shaderPrelude(frag, fast), text = shaderTranslate(body, frag, fragBody, shaderFragMediump(fast));
+  const char* srcs[2] = {head.c_str(), text.c_str()};
   unsigned s = glCreateShader(type);
-  glShaderSource(s, 1, &src, nullptr);
+  glShaderSource(s, 2, srcs, nullptr);
   glCompileShader(s);
   int ok = 0;
   glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-  if (!ok) { char log[1024]; glGetShaderInfoLog(s, sizeof log, nullptr, log); LOGE("Error de shader: %s", log); glDeleteShader(s); return 0; }
+  if (!ok) {
+    char log[1024] = {0};
+    glGetShaderInfoLog(s, sizeof log, nullptr, log);
+    LOGE("Error de shader (%s): %s", frag ? "fragmento" : "vértice", log);
+    diagLog("ERROR de shader (%s): %s", frag ? "fragmento" : "vértice", log);
+    glDeleteShader(s);
+    return 0;
+  }
   return s;
 }
 
-static unsigned program(const char* vs, const char* fs) {
-  unsigned v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, fs);
-  if (!v || !f) return 0;
+/// Enlaza por nombre los atributos de las líneas «layout(location=N) in tipo nombre;» (GLSL ES 1.00 no tiene layout).
+static void bindAttribs(unsigned p, const char* vs) {
+  for (const char* q = std::strstr(vs, "layout(location="); q; q = std::strstr(q + 1, "layout(location=")) {
+    const int loc = std::atoi(q + 16);
+    const char* in = std::strstr(q, ") in ");
+    const char* semi = in ? std::strchr(in, ';') : nullptr;
+    if (!in || !semi) continue;
+    const char* e = semi;
+    while (e > in && (e[-1] == ' ')) --e;
+    const char* b = e;
+    while (b > in && b[-1] != ' ') --b;
+    glBindAttribLocation(p, (unsigned)loc, std::string(b, e).c_str());
+  }
+}
+
+static unsigned program(const char* vs, const char* fs, bool fast = false) {
+  unsigned v = compile(GL_VERTEX_SHADER, vs, fast, fs), f = compile(GL_FRAGMENT_SHADER, fs, fast);
+  if (!v || !f) { if (v) glDeleteShader(v); if (f) glDeleteShader(f); return 0; }
   unsigned p = glCreateProgram();
   glAttachShader(p, v); glAttachShader(p, f);
+  bindAttribs(p, vs);
   glLinkProgram(p);
   glDeleteShader(v); glDeleteShader(f);
   int ok = 0;
   glGetProgramiv(p, GL_LINK_STATUS, &ok);
-  if (!ok) { char log[1024]; glGetProgramInfoLog(p, sizeof log, nullptr, log); LOGE("Error al enlazar: %s", log); glDeleteProgram(p); return 0; }
+  if (!ok) {
+    char log[1024] = {0};
+    glGetProgramInfoLog(p, sizeof log, nullptr, log);
+    LOGE("Error al enlazar: %s", log);
+    diagLog("ERROR al enlazar un programa: %s", log);
+    glDeleteProgram(p);
+    return 0;
+  }
   return p;
 }
 
+/// Formatos según el contexto: GLES2 solo admite formatos sin tamaño (GL_RGBA, GL_LUMINANCE) y profundidad de 16 bits sin OES_depth24.
+static GLint texRGBA() { return gpu().es == 2 ? GL_RGBA : GL_RGBA8; }
+static GLenum depthRbFmt() { return gpu().es == 2 && !gpu().depth24 ? GL_DEPTH_COMPONENT16 : GL_DEPTH_COMPONENT24; }
+static bool isPot(int v) { return v > 0 && (v & (v - 1)) == 0; }
+
 bool Renderer::init() {
+  if (gpu().es == 2) quality_ = Quality::Baja;
+  maxAniso_ = 1;
   progScene_ = program(kSceneVS, kSceneFS);
   progHud_ = program(kHudVS, kHudFS);
   progBlit_ = program(kBlitVS, kBlitFS);
-  progBloom_ = program(kBlitVS, kBloomFS);
+  progBloom_ = program(kBlitVS, kBloomFS, true);
   progModShadow_ = program(kModShadowVS, kShadowFS);
   progObj_ = program(kObjVS, kObjFS);
-  progFx_ = program(kFxVS, kFxFS);
+  progFx_ = program(kFxVS, kFxFS, true);
   progSky_ = program(kSkyVS, kSkyFS);
   progShadow_ = program(kShadowVS, kShadowFS);
   progMod_ = program(kModVS, kModFS);
@@ -487,36 +541,45 @@ bool Renderer::init() {
   uSdbVP_ = U(progModShadow_, "uSdVP"); uSdbBones_ = U(progModShadow_, "uBones[0]");
   casters_.reserve(24); castersPrev_.reserve(24);
 
-  glGenVertexArrays(1, &objVao_);
+  objVao_ = vaoNew();
   glGenBuffers(1, &objVbo_);
-  glBindVertexArray(objVao_);
+  vaoBind(objVao_);
   glBindBuffer(GL_ARRAY_BUFFER, objVbo_);
   glBufferData(GL_ARRAY_BUFFER, sizeof obj_, nullptr, GL_STREAM_DRAW);
-  glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(ObjVert), (void*)0);
-  glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, sizeof(ObjVert), (void*)12);
-  glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(ObjVert), (void*)16);
-  glGenVertexArrays(1, &fxVao_);
+  vaoAttrib(0, 3, GL_FLOAT, false, sizeof(ObjVert), 0);
+  vaoAttrib(1, 4, GL_BYTE, true, sizeof(ObjVert), 12);
+  vaoAttrib(2, 4, GL_UNSIGNED_BYTE, true, sizeof(ObjVert), 16);
+  fxVao_ = vaoNew();
   glGenBuffers(1, &fxVbo_);
-  glBindVertexArray(fxVao_);
+  vaoBind(fxVao_);
   glBindBuffer(GL_ARRAY_BUFFER, fxVbo_);
   glBufferData(GL_ARRAY_BUFFER, sizeof fxA_, nullptr, GL_STREAM_DRAW);
-  glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(FxVert), (void*)0);
-  glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(FxVert), (void*)12);
+  vaoAttrib(0, 3, GL_FLOAT, false, sizeof(FxVert), 0);
+  vaoAttrib(1, 4, GL_UNSIGNED_BYTE, true, sizeof(FxVert), 12);
 
-  glGenVertexArrays(1, &hudVao_);
+  hudVao_ = vaoNew();
   glGenBuffers(1, &hudVbo_);
-  glBindVertexArray(hudVao_);
+  vaoBind(hudVao_);
   glBindBuffer(GL_ARRAY_BUFFER, hudVbo_);
   glBufferData(GL_ARRAY_BUFFER, sizeof hudVerts_, nullptr, GL_STREAM_DRAW);
-  glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)0);
-  glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(2 * sizeof(float)));
-  glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), (void*)(4 * sizeof(float)));
-  glGenVertexArrays(1, &blitVao_);
+  vaoAttrib(0, 2, GL_FLOAT, false, 8 * sizeof(float), 0);
+  vaoAttrib(1, 2, GL_FLOAT, false, 8 * sizeof(float), 2 * sizeof(float));
+  vaoAttrib(2, 4, GL_FLOAT, false, 8 * sizeof(float), 4 * sizeof(float));
+  blitVao_ = vaoNew();
+  {  // triángulo de pantalla completa (cielo, copia, resplandor): en GLES2 no hay gl_VertexID
+    const float corners[6] = {0, 0, 2, 0, 0, 2};
+    glGenBuffers(1, &blitVbo_);
+    vaoBind(blitVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, blitVbo_);
+    glBufferData(GL_ARRAY_BUFFER, sizeof corners, corners, GL_STATIC_DRAW);
+    vaoAttrib(0, 2, GL_FLOAT, false, 2 * sizeof(float), 0);
+    vaoBind(0);
+  }
   {  // textura blanca de 1x1 para los materiales sin textura
     const uint8_t white[4] = {255, 255, 255, 255};
     glGenTextures(1, &whiteTex_);
     glBindTexture(GL_TEXTURE_2D, whiteTex_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
+    glTexImage2D(GL_TEXTURE_2D, 0, texRGBA(), 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, white);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   }
@@ -554,7 +617,7 @@ void Renderer::createTargets() {
   rw_ = std::max(1, (int)(w_ * sc)); rh_ = std::max(1, (int)(h_ * sc));
   if (sc >= 0.999f) { rw_ = w_; rh_ = h_; }
   needTex_ = sc < 0.999f || bloomOf(quality_);
-  int samples = msaaOf(quality_);
+  int samples = gpu().msaa ? msaaOf(quality_) : 0;
   if (samples > 0) {
     GLint maxS = 0;
     glGetIntegerv(GL_MAX_SAMPLES, &maxS);
@@ -566,7 +629,7 @@ void Renderer::createTargets() {
   if (needTex_) {
     glGenTextures(1, &colorTex_);
     glBindTexture(GL_TEXTURE_2D, colorTex_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rw_, rh_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, texRGBA(), rw_, rh_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     texFilter(colorTex_, GL_LINEAR);
   }
   glGenFramebuffers(1, &fbo_);
@@ -581,7 +644,7 @@ void Renderer::createTargets() {
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, rw_, rh_);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, msColorRb_);
   } else {
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, rw_, rh_);
+    glRenderbufferStorage(GL_RENDERBUFFER, depthRbFmt(), rw_, rh_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex_, 0);
   }
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthRb_);
@@ -595,13 +658,13 @@ void Renderer::createTargets() {
       needTex_ = true;  // sin multimuestra hay que pasar por textura
       glGenTextures(1, &colorTex_);
       glBindTexture(GL_TEXTURE_2D, colorTex_);
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rw_, rh_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+      glTexImage2D(GL_TEXTURE_2D, 0, texRGBA(), rw_, rh_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
       texFilter(colorTex_, GL_LINEAR);
       glGenFramebuffers(1, &fbo_);
       glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
       glGenRenderbuffers(1, &depthRb_);
       glBindRenderbuffer(GL_RENDERBUFFER, depthRb_);
-      glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, rw_, rh_);
+      glRenderbufferStorage(GL_RENDERBUFFER, depthRbFmt(), rw_, rh_);
       glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex_, 0);
       glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthRb_);
       if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { fail(); return; }
@@ -621,7 +684,7 @@ void Renderer::createTargets() {
     for (int i = 0; i < 2; ++i) {
       glGenTextures(1, &bloomTex_[i]);
       glBindTexture(GL_TEXTURE_2D, bloomTex_[i]);
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bw_, bh_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+      glTexImage2D(GL_TEXTURE_2D, 0, texRGBA(), bw_, bh_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
       texFilter(bloomTex_[i], GL_LINEAR);
       glGenFramebuffers(1, &bloomFbo_[i]);
       glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[i]);
@@ -648,6 +711,7 @@ void Renderer::reloadMapTextures() {
 }
 
 void Renderer::setQuality(Quality q) {
+  if (gpu().es == 2) q = Quality::Baja;  // GLES2: sin sombras, MSAA, resplandor ni relieve; solo la escala de Baja
   const bool shadowChange = shadowSizeOf(q) != shadowSizeOf(quality_);
   const bool texChange = texSizeOf(q) != texSizeOf(quality_) || bumpOf(q) != bumpOf(quality_);
   quality_ = q;
@@ -659,6 +723,7 @@ void Renderer::setQuality(Quality q) {
 /// Filtrado anisotrópico de las texturas del mapa según la calidad (si el equipo lo ofrece: EXT_texture_filter_anisotropic).
 void Renderer::applyAniso() {
   if (maxAniso_ <= 0) return;
+  if (!gpu().aniso && gpu().es != 0) { maxAniso_ = 0; return; }
   if (maxAniso_ == 1) {  // primera vez: preguntar el máximo (si la extensión no existe se limpia el error y se queda en 0)
     GLfloat mx = 0;
     while (glGetError() != GL_NO_ERROR) {}
@@ -681,13 +746,15 @@ unsigned Renderer::loadTexture(const std::string& rel, bool repeat) {
   glGenTextures(1, &t);
   glBindTexture(GL_TEXTURE_2D, t);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  glTexImage2D(GL_TEXTURE_2D, 0, texRGBA(), w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
   stbi_image_free(px);
-  if (repeat) glGenerateMipmap(GL_TEXTURE_2D);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, repeat ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+  // GLES2 sin OES_texture_npot: una textura NPOT con repetición o mipmaps queda «incompleta» (negra). Se usa sujeción y sin mipmaps.
+  const bool npotLimit = !gpu().npot && (!isPot(w) || !isPot(h));
+  if (repeat && !npotLimit) glGenerateMipmap(GL_TEXTURE_2D);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, repeat && !npotLimit ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, npotLimit ? GL_CLAMP_TO_EDGE : GL_REPEAT);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeat && !npotLimit ? GL_REPEAT : GL_CLAMP_TO_EDGE);
   return t;
 }
 
@@ -728,7 +795,7 @@ unsigned Renderer::loadMapTexture(const std::string& name, unsigned& normalTex) 
     glGenTextures(1, &t);
     glBindTexture(GL_TEXTURE_2D, t);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+    glTexImage2D(GL_TEXTURE_2D, 0, texRGBA(), w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
     glGenerateMipmap(GL_TEXTURE_2D);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -754,7 +821,7 @@ unsigned Renderer::loadMapTexture(const std::string& name, unsigned& normalTex) 
 }
 
 void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
-  for (auto& b : batches_) { glDeleteBuffers(1, &b.vbo); glDeleteBuffers(1, &b.ibo); glDeleteVertexArrays(1, &b.vao); }
+  for (auto& b : batches_) { glDeleteBuffers(1, &b.vbo); glDeleteBuffers(1, &b.ibo); vaoFree(b.vao); }
   batches_.clear();
   for (unsigned t : texIds_) glDeleteTextures(1, &t);
   for (unsigned t : nrmIds_) if (t) glDeleteTextures(1, &t);
@@ -795,49 +862,62 @@ void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
   }
   // --- geometría por material: 24 bytes por vértice (pos 3f, normal 3b + 1, uv 2f) ---
   bmin_ = {1e9f, 1e9f, 1e9f}; bmax_ = {-1e9f, -1e9f, -1e9f};
+  // Sin índices de 32 bits (GLES2 sin OES_element_index_uint) cada lote se parte en trozos de 65 535 vértices como máximo.
+  const size_t maxVerts = gpu().uint32Idx ? SIZE_MAX : 65535;
+  std::vector<const GltfPrim*> group;
   for (int m = 0; m < (int)rmats_.size(); ++m) {
-    size_t nv = 0, ni = 0;
-    for (auto& p : scene.prims) if (p.material == m && !p.hidden) { nv += p.pos.size() / 3; ni += p.idx.size(); }
-    if (!ni) continue;
-    const bool idx32 = nv > 65535;
-    std::vector<uint8_t> vb(nv * 24);
-    std::vector<uint8_t> ib(ni * (idx32 ? 4 : 2));
-    size_t vo = 0, io = 0, base = 0;
-    for (auto& p : scene.prims) {
-      if (p.hidden) continue;  // hid_: solo colisión
-      if (p.material != m) continue;
-      const size_t n = p.pos.size() / 3;
-      for (size_t v = 0; v < n; ++v) {
-        uint8_t* d = &vb[(vo + v) * 24];
-        std::memcpy(d, &p.pos[v * 3], 12);
-        for (int c = 0; c < 3; ++c) d[12 + c] = (uint8_t)(int8_t)std::lround(clampf(p.nrm[v * 3 + c], -1, 1) * 127.0f);
-        d[15] = 0;
-        const float uv[2] = {p.uv.empty() ? 0.0f : p.uv[v * 2], p.uv.empty() ? 0.0f : p.uv[v * 2 + 1]};
-        std::memcpy(d + 16, uv, 8);
-        bmin_ = {std::min(bmin_.x, p.pos[v * 3]), std::min(bmin_.y, p.pos[v * 3 + 1]), std::min(bmin_.z, p.pos[v * 3 + 2])};
-        bmax_ = {std::max(bmax_.x, p.pos[v * 3]), std::max(bmax_.y, p.pos[v * 3 + 1]), std::max(bmax_.z, p.pos[v * 3 + 2])};
+    size_t pi = 0;
+    std::vector<const GltfPrim*> prims;
+    for (auto& p : scene.prims) if (p.material == m && !p.hidden && !p.idx.empty()) prims.push_back(&p);  // hid_: solo colisión
+    while (pi < prims.size()) {
+      group.clear();
+      size_t nv = 0, ni = 0;
+      while (pi < prims.size()) {
+        const size_t n = prims[pi]->pos.size() / 3;
+        if (!group.empty() && nv + n > maxVerts) break;
+        if (n > maxVerts) { diagLog("aviso: pieza del mapa de %zu vértices sin índices de 32 bits: se omite", n); ++pi; continue; }
+        group.push_back(prims[pi++]); nv += n; ni += group.back()->idx.size();
       }
-      for (uint32_t k : p.idx) {
-        uint32_t id = (uint32_t)base + k;
-        if (idx32) std::memcpy(&ib[io * 4], &id, 4); else { uint16_t s = (uint16_t)id; std::memcpy(&ib[io * 2], &s, 2); }
-        ++io;
+      if (!ni) continue;
+      const bool idx32 = nv > 65535;
+      std::vector<uint8_t> vb(nv * 24);
+      std::vector<uint8_t> ib(ni * (idx32 ? 4 : 2));
+      size_t vo = 0, io = 0, base = 0;
+      for (const GltfPrim* pp : group) {
+        const GltfPrim& p = *pp;
+        const size_t n = p.pos.size() / 3;
+        for (size_t v = 0; v < n; ++v) {
+          uint8_t* d = &vb[(vo + v) * 24];
+          std::memcpy(d, &p.pos[v * 3], 12);
+          for (int c = 0; c < 3; ++c) d[12 + c] = (uint8_t)(int8_t)std::lround(clampf(p.nrm[v * 3 + c], -1, 1) * 127.0f);
+          d[15] = 0;
+          const float uv[2] = {p.uv.empty() ? 0.0f : p.uv[v * 2], p.uv.empty() ? 0.0f : p.uv[v * 2 + 1]};
+          std::memcpy(d + 16, uv, 8);
+          bmin_ = {std::min(bmin_.x, p.pos[v * 3]), std::min(bmin_.y, p.pos[v * 3 + 1]), std::min(bmin_.z, p.pos[v * 3 + 2])};
+          bmax_ = {std::max(bmax_.x, p.pos[v * 3]), std::max(bmax_.y, p.pos[v * 3 + 1]), std::max(bmax_.z, p.pos[v * 3 + 2])};
+        }
+        for (uint32_t k : p.idx) {
+          uint32_t id = (uint32_t)base + k;
+          if (idx32) std::memcpy(&ib[io * 4], &id, 4); else { uint16_t s16 = (uint16_t)id; std::memcpy(&ib[io * 2], &s16, 2); }
+          ++io;
+        }
+        vo += n; base += n;
       }
-      vo += n; base += n;
+      Batch b;
+      b.material = m; b.count = (int)ni; b.idx32 = idx32;
+      b.vao = vaoNew(); glGenBuffers(1, &b.vbo); glGenBuffers(1, &b.ibo);
+      vaoBind(b.vao);
+      glBindBuffer(GL_ARRAY_BUFFER, b.vbo);
+      glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)vb.size(), vb.data(), GL_STATIC_DRAW);
+      vaoElements(b.ibo);
+      glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)ib.size(), ib.data(), GL_STATIC_DRAW);
+      vaoAttrib(0, 3, GL_FLOAT, false, 24, 0);
+      vaoAttrib(1, 4, GL_BYTE, true, 24, 12);
+      vaoAttrib(2, 2, GL_FLOAT, false, 24, 16);
+      batches_.push_back(b);
     }
-    Batch b;
-    b.material = m; b.count = (int)ni; b.idx32 = idx32;
-    glGenVertexArrays(1, &b.vao); glGenBuffers(1, &b.vbo); glGenBuffers(1, &b.ibo);
-    glBindVertexArray(b.vao);
-    glBindBuffer(GL_ARRAY_BUFFER, b.vbo);
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)vb.size(), vb.data(), GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b.ibo);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)ib.size(), ib.data(), GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 24, (void*)0);
-    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, 24, (void*)12);
-    glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 24, (void*)16);
-    batches_.push_back(b);
   }
-  glBindVertexArray(0);
+  vaoBind(0);
   mapReady_ = true;
   shadowDirty_ = true;
   applyAniso();
@@ -851,7 +931,7 @@ void Renderer::buildShadow() {
   if (dynTex_) { glDeleteTextures(1, &dynTex_); dynTex_ = 0; }
   if (dynFbo_) { glDeleteFramebuffers(1, &dynFbo_); dynFbo_ = 0; }
   dynSize_ = 0;
-  shadowSize_ = shadowSizeOf(quality_);
+  shadowSize_ = gpu().shadow ? shadowSizeOf(quality_) : 0;  // GLES2: sin texturas de profundidad con comparación
   if (!shadowSize_ || !mapReady_ || batches_.empty()) { shadowSize_ = 0; return; }
   const Vec3 f = normalize(look_.env.sunDir);
   const Vec3 up = std::fabs(f.y) > 0.99f ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
@@ -905,7 +985,7 @@ void Renderer::buildShadow() {
   glUniformMatrix4fv(uSdVP_, 1, GL_FALSE, shadowVP_.m);
   for (const Batch& b : batches_) {
     if (rmats_[b.material].blend) continue;  // el cristal no proyecta sombra
-    glBindVertexArray(b.vao);
+    vaoBind(b.vao);
     glDrawElements(GL_TRIANGLES, b.count, b.idx32 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, nullptr);
   }
   glDisable(GL_POLYGON_OFFSET_FILL);
@@ -959,10 +1039,10 @@ void Renderer::renderDynShadows() {
   for (const DynCaster& c : castersPrev_) {
     if (c.id < 0 || c.id >= (int)models_.size() || !models_[(size_t)c.id].count) continue;
     glUniformMatrix4fv(uSdbBones_, c.n, GL_FALSE, c.bones[0].m);
-    glBindVertexArray(models_[(size_t)c.id].vao);
-    glDrawElements(GL_TRIANGLES, models_[(size_t)c.id].count, GL_UNSIGNED_INT, nullptr);
+    vaoBind(models_[(size_t)c.id].vao);
+    glDrawElements(GL_TRIANGLES, models_[(size_t)c.id].count, models_[(size_t)c.id].idx16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, nullptr);
   }
-  glBindVertexArray(0);
+  vaoBind(0);
   glDisable(GL_POLYGON_OFFSET_FILL);
   glEnable(GL_CULL_FACE);
 }
@@ -991,7 +1071,7 @@ void Renderer::drawBatches(bool blendPass) {
       lastTex = m.tex;
     } else glUniform2f(uUVs_, m.tex >= 0 ? m.u : 1.0f, m.tex >= 0 ? m.v : 1.0f);
     if (m.doubleSided) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
-    glBindVertexArray(b.vao);
+    vaoBind(b.vao);
     glDrawElements(GL_TRIANGLES, b.count, b.idx32 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, nullptr);
   }
 }
@@ -1041,7 +1121,7 @@ void Renderer::drawSky(const CameraView& cam, float aspect) {
   glDepthMask(GL_FALSE);
   glDepthFunc(GL_LEQUAL);
   glDisable(GL_CULL_FACE);
-  glBindVertexArray(blitVao_);
+  vaoBind(blitVao_);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   glDepthFunc(GL_LESS);
   glDepthMask(GL_TRUE);
@@ -1149,7 +1229,8 @@ bool Renderer::loadHudFont(const std::string& rel) {
   glGenTextures(1, &fontTex_);
   glBindTexture(GL_TEXTURE_2D, fontTex_);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, px);
+  if (gpu().es == 2) glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, w, h, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, px);  // .r = luminancia
+  else glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, px);
   stbi_image_free(px);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -1274,7 +1355,7 @@ void Renderer::drawDyn(const Mat4& vp, float fogDen, bool shadows) {
   glEnable(GL_CULL_FACE);
   if (objN_) {
     setObjUniforms(vp, fogDen, shadows);
-    glBindVertexArray(objVao_);
+    vaoBind(objVao_);
     glBindBuffer(GL_ARRAY_BUFFER, objVbo_);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(objN_ * sizeof(ObjVert)), obj_, GL_STREAM_DRAW);
     glDrawArrays(GL_TRIANGLES, 0, objN_);
@@ -1285,7 +1366,7 @@ void Renderer::drawDyn(const Mat4& vp, float fogDen, bool shadows) {
     glEnable(GL_BLEND);
     glUseProgram(progFx_);
     glUniformMatrix4fv(ufVP_, 1, GL_FALSE, vp.m);
-    glBindVertexArray(fxVao_);
+    vaoBind(fxVao_);
     glBindBuffer(GL_ARRAY_BUFFER, fxVbo_);
     if (fxAN_) {
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1321,24 +1402,54 @@ void Renderer::flushViewmodel() {
   drawDyn(vp_, 0.0f, false);
 }
 
+
 static void modelAttribs(unsigned vbo) {
   glBindBuffer(GL_ARRAY_BUFFER, vbo);
-  glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(ModelVert), (void*)0);
-  glEnableVertexAttribArray(1); glVertexAttribPointer(1, 4, GL_BYTE, GL_TRUE, sizeof(ModelVert), (void*)12);       // nx,ny,nz,joint (el cuarto no se usa como normal)
-  glEnableVertexAttribArray(2); glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_FALSE, sizeof(ModelVert), (void*)15);  // joint, slot, 0, 0
+  vaoAttrib(0, 3, GL_FLOAT, false, sizeof(ModelVert), 0);
+  vaoAttrib(1, 4, GL_BYTE, true, sizeof(ModelVert), 12);       // nx,ny,nz,joint (el cuarto no se usa como normal)
+  vaoAttrib(2, 4, GL_UNSIGNED_BYTE, false, sizeof(ModelVert), 15);  // joint, slot, 0, 0
+}
+
+/// Sube los índices de un modelo: uint32 si el equipo lo admite; si no (GLES2 sin OES_element_index_uint, p. ej. Mali-400) se pasan a uint16.
+void Renderer::uploadModelIndices(GpuModel& m, const uint32_t* idx, int ni) {
+  vaoElements(m.ibo);
+  m.idx16 = !gpu().uint32Idx;
+  m.count = ni;
+  if (!m.idx16) { glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)((size_t)ni * sizeof(uint32_t)), idx, GL_STATIC_DRAW); return; }
+  idx16_.resize((size_t)ni);
+  if (m.nv > 65536) {  // renumera: VBO propio con los vértices usados
+    if (!m.cpu) { diagLog("aviso: modelo de %d vértices sin copia en CPU: no se dibuja", m.nv); m.count = 0; return; }
+    remap_.assign((size_t)m.nv, -1);
+    remapVerts_.clear();
+    for (int i = 0; i < ni; ++i) {
+      const uint32_t k = idx[i];
+      if (k >= (uint32_t)m.nv) { m.count = 0; return; }
+      if (remap_[k] < 0) { remap_[k] = (int32_t)remapVerts_.size(); remapVerts_.push_back((*m.cpu)[k]); }
+      idx16_[(size_t)i] = (uint16_t)remap_[k];
+    }
+    if (remapVerts_.size() > 65536) { diagLog("aviso: atuendo de %zu vértices sin índices de 32 bits: no se dibuja", remapVerts_.size()); m.count = 0; return; }
+    if (!m.privVbo) glGenBuffers(1, &m.privVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, m.privVbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(remapVerts_.size() * sizeof(ModelVert)), remapVerts_.data(), GL_STATIC_DRAW);
+    modelAttribs(m.privVbo);
+    vaoElements(m.ibo);
+  } else {
+    for (int i = 0; i < ni; ++i) idx16_[(size_t)i] = (uint16_t)idx[i];
+  }
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)((size_t)ni * sizeof(uint16_t)), idx16_.data(), GL_STATIC_DRAW);
 }
 
 int Renderer::createModel(const ModelVert* v, int nv, const uint32_t* idx, int ni) {
   GpuModel m;
-  m.owner = true; m.used = true; m.count = ni;
-  glGenVertexArrays(1, &m.vao); glGenBuffers(1, &m.vbo); glGenBuffers(1, &m.ibo);
-  glBindVertexArray(m.vao);
+  m.owner = true; m.used = true; m.count = ni; m.nv = nv;
+  if (!gpu().uint32Idx && nv > 65536) m.cpu = std::make_shared<std::vector<ModelVert>>(v, v + nv);
+  m.vao = vaoNew(); glGenBuffers(1, &m.vbo); glGenBuffers(1, &m.ibo);
+  vaoBind(m.vao);
   glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
   glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)((size_t)nv * sizeof(ModelVert)), v, GL_STATIC_DRAW);
   modelAttribs(m.vbo);
-  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ibo);
-  glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)((size_t)ni * sizeof(uint32_t)), idx, GL_STATIC_DRAW);
-  glBindVertexArray(0);
+  uploadModelIndices(m, idx, ni);
+  vaoBind(0);
   for (size_t i = 0; i < models_.size(); ++i) if (!models_[i].used) { models_[i] = m; return (int)i; }
   models_.push_back(m);
   return (int)models_.size() - 1;
@@ -1347,12 +1458,12 @@ int Renderer::createModel(const ModelVert* v, int nv, const uint32_t* idx, int n
 int Renderer::cloneModel(int base) {
   if (base < 0 || base >= (int)models_.size() || !models_[(size_t)base].used) return -1;
   GpuModel m;
-  m.owner = false; m.used = true; m.vbo = models_[(size_t)base].vbo; m.count = 0;
-  glGenVertexArrays(1, &m.vao); glGenBuffers(1, &m.ibo);
-  glBindVertexArray(m.vao);
+  m.owner = false; m.used = true; m.vbo = models_[(size_t)base].vbo; m.count = 0; m.nv = models_[(size_t)base].nv; m.idx16 = !gpu().uint32Idx; m.cpu = models_[(size_t)base].cpu;
+  m.vao = vaoNew(); glGenBuffers(1, &m.ibo);
+  vaoBind(m.vao);
   modelAttribs(m.vbo);
-  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ibo);
-  glBindVertexArray(0);
+  vaoElements(m.ibo);
+  vaoBind(0);
   models_.push_back(m);
   return (int)models_.size() - 1;
 }
@@ -1375,18 +1486,17 @@ void Renderer::destroyModel(int id) {
   if (id < 0 || id >= (int)models_.size() || !models_[(size_t)id].used) return;
   GpuModel& m = models_[(size_t)id];
   if (m.owner) glDeleteBuffers(1, &m.vbo);
-  glDeleteBuffers(1, &m.ibo); glDeleteVertexArrays(1, &m.vao);
+  if (m.privVbo) glDeleteBuffers(1, &m.privVbo);
+  glDeleteBuffers(1, &m.ibo); vaoFree(m.vao);
   m = GpuModel{};
 }
 
 void Renderer::setModelIndices(int id, const uint32_t* idx, int ni) {
   if (id < 0 || id >= (int)models_.size()) return;
   GpuModel& m = models_[(size_t)id];
-  glBindVertexArray(m.vao);
-  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ibo);
-  glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)((size_t)ni * sizeof(uint32_t)), idx, GL_STATIC_DRAW);
-  m.count = ni;
-  glBindVertexArray(0);
+  vaoBind(m.vao);
+  uploadModelIndices(m, idx, ni);
+  vaoBind(0);
 }
 
 void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* pal, int nPal, const Vec3& tint, float tintAmt) {
@@ -1430,9 +1540,9 @@ void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* 
     p4[i * 4] = q.r; p4[i * 4 + 1] = q.g; p4[i * 4 + 2] = q.b; p4[i * 4 + 3] = q.emit;
   }
   glUniform4fv(umPal_, 8, p4);
-  glBindVertexArray(m.vao);
-  glDrawElements(GL_TRIANGLES, m.count, GL_UNSIGNED_INT, nullptr);
-  glBindVertexArray(0);
+  vaoBind(m.vao);
+  glDrawElements(GL_TRIANGLES, m.count, m.idx16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, nullptr);
+  vaoBind(0);
   if (dynFbo_ && curShadows_ && casters_.size() < 24 && tintAmt < 1.0f) {  // proyecta sombra al fotograma siguiente
     casters_.emplace_back();
     DynCaster& c = casters_.back();
@@ -1457,7 +1567,7 @@ void Renderer::bloomPass() {
   glUseProgram(progBloom_);
   glUniform1i(uBloomTex_, 0);
   glActiveTexture(GL_TEXTURE0);
-  glBindVertexArray(blitVao_);
+  vaoBind(blitVao_);
   glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[0]);
   glBindTexture(GL_TEXTURE_2D, colorTex_);
   glUniform1f(uBloomMode_, 0.0f); glUniform2f(uBloomDir_, 0, 0);
@@ -1495,7 +1605,7 @@ void Renderer::endFrame() {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, colorTex_);
     glUniform1i(uBlitTex_, 0);
-    glBindVertexArray(blitVao_);
+    vaoBind(blitVao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     if (bloomFbo_[0]) {
       glEnable(GL_BLEND);
@@ -1510,7 +1620,7 @@ void Renderer::endFrame() {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(progHud_);
     glUniform2f(uHudScr_, (float)w_, (float)h_);
-    glBindVertexArray(hudVao_);
+    vaoBind(hudVao_);
     glBindBuffer(GL_ARRAY_BUFFER, hudVbo_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, hudTex_ ? hudTex_ : whiteTex_);
@@ -1533,18 +1643,18 @@ void Renderer::readPixels(std::vector<uint8_t>& rgba) const {
 }
 
 void Renderer::destroy() {
-  for (auto& b : batches_) { glDeleteBuffers(1, &b.vbo); glDeleteBuffers(1, &b.ibo); glDeleteVertexArrays(1, &b.vao); }
+  for (auto& b : batches_) { glDeleteBuffers(1, &b.vbo); glDeleteBuffers(1, &b.ibo); vaoFree(b.vao); }
   batches_.clear();
   destroyTargets();
-  for (auto& m : models_) if (m.used) { if (m.owner) glDeleteBuffers(1, &m.vbo); glDeleteBuffers(1, &m.ibo); glDeleteVertexArrays(1, &m.vao); }
+  for (auto& m : models_) if (m.used) { if (m.owner) glDeleteBuffers(1, &m.vbo); if (m.privVbo) glDeleteBuffers(1, &m.privVbo); glDeleteBuffers(1, &m.ibo); vaoFree(m.vao); }
   models_.clear();
   if (embTex_) { glDeleteTextures(1, &embTex_); embTex_ = 0; }
   if (progMod_) glDeleteProgram(progMod_);
   progMod_ = 0;
   if (objVbo_) glDeleteBuffers(1, &objVbo_);
-  if (objVao_) glDeleteVertexArrays(1, &objVao_);
+  if (objVao_) vaoFree(objVao_);
   if (fxVbo_) glDeleteBuffers(1, &fxVbo_);
-  if (fxVao_) glDeleteVertexArrays(1, &fxVao_);
+  if (fxVao_) vaoFree(fxVao_);
   for (unsigned t : texIds_) glDeleteTextures(1, &t);
   for (unsigned t : nrmIds_) if (t) glDeleteTextures(1, &t);
   texIds_.clear(); nrmIds_.clear(); texNames_.clear();
@@ -1566,8 +1676,10 @@ void Renderer::destroy() {
   if (progFx_) glDeleteProgram(progFx_);
   objVbo_ = objVao_ = fxVbo_ = fxVao_ = progObj_ = progFx_ = 0;
   if (hudVbo_) glDeleteBuffers(1, &hudVbo_);
-  if (hudVao_) glDeleteVertexArrays(1, &hudVao_);
-  if (blitVao_) glDeleteVertexArrays(1, &blitVao_);
+  if (hudVao_) vaoFree(hudVao_);
+  if (blitVao_) vaoFree(blitVao_);
+  if (blitVbo_) glDeleteBuffers(1, &blitVbo_);
+  blitVbo_ = 0;
   if (progScene_) glDeleteProgram(progScene_);
   if (progHud_) glDeleteProgram(progHud_);
   if (progBlit_) glDeleteProgram(progBlit_);

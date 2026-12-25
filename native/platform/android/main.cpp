@@ -1,4 +1,7 @@
-// Plataforma Android: NativeActivity + android_native_app_glue, contexto EGL/GLES 3.0, control táctil.
+// Plataforma Android: NativeActivity + android_native_app_glue, contexto EGL (GLES 3 con respaldo GLES 2), control táctil.
+//   - Compatibilidad: detecta la GPU (Adreno, Mali, PowerVR, Xclipse) y el SoC (Snapdragon, MediaTek, Exynos, Unisoc), elige la calidad
+//     automática, y si GLES 3 no existe o sus shaders fallan (drivers viejos) repite con GLES 2. Todo queda en diagnostico.txt.
+//   - Los datos se cargan en otro hilo para no congelar la actividad (ANR) en teléfonos lentos.
 //   - Mitad izquierda: joystick flotante de movimiento. Mitad derecha: arrastrar para mirar. Botón de salto abajo a la derecha.
 //   - Los datos (data/...) se leen del APK con AAssetManager.
 //   - Ciclo de vida: al destruirse la ventana se liberan EGL y los recursos GL; al volver se recrean desde los datos en CPU.
@@ -9,17 +12,24 @@
 #include <android/native_activity.h>
 #include <android_native_app_glue.h>
 #include <jni.h>
+#include <signal.h>
+#include <sys/system_properties.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <android/keycodes.h>
+#include <atomic>
 #include <cmath>
+#include <thread>
 #include <cstring>
 #include <string>
 #include <vector>
 
 #include "assets.h"
 #include "audio.h"
+#include "diag.h"
 #include "game.h"
+#include "gpu.h"
 #include "touch_layout.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "arenavector", __VA_ARGS__)
@@ -27,6 +37,9 @@
 
 #ifndef EGL_OPENGL_ES3_BIT
 #define EGL_OPENGL_ES3_BIT 0x00000040
+#endif
+#ifndef EGL_CONTEXT_LOST
+#define EGL_CONTEXT_LOST 0x300E
 #endif
 
 using namespace av;
@@ -56,6 +69,13 @@ struct App {
   Pointer ptrs[10];
   double lastTime = 0;
   int swapInterval = 1;
+  int api = 3;              // GLES del contexto actual (3 o 2)
+  bool gles3Broken = false; // GLES 3 falló en esta sesión: se usa GLES 2 hasta cerrar
+  bool reported = false;    // informe de la GPU ya escrito en diagnostico.txt
+  std::atomic<bool> loadDone{false};
+  std::thread loader;
+  std::string loadErr;
+  int audioSamples = 0;
   bool active() const { return hasWindow && resumed && focused && dataOk; }
 };
 
@@ -97,25 +117,28 @@ void setImmersive(android_app* app) {
   if (attached) vm->DetachCurrentThread();
 }
 
-bool eglStart() {
+bool eglStart(int api) {
   g.dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-  if (g.dpy == EGL_NO_DISPLAY || !eglInitialize(g.dpy, nullptr, nullptr)) { LOGE("eglInitialize falló"); return false; }
-  for (int depth : {24, 16}) {
-    const EGLint attrs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
-                            EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, depth, EGL_NONE};
+  if (g.dpy == EGL_NO_DISPLAY || !eglInitialize(g.dpy, nullptr, nullptr)) { diagLog("ERROR: eglInitialize falló (0x%x)", eglGetError()); return false; }
+  // 8888 con profundidad 24 y, si no hay, 16; por último 565 (algunos PowerVR/Mali viejos solo ofrecen eso en ES2)
+  struct Try { int r, gr, b, depth; } tries[] = {{8, 8, 8, 24}, {8, 8, 8, 16}, {5, 6, 5, 16}};
+  for (const Try& t : tries) {
+    const EGLint attrs[] = {EGL_RENDERABLE_TYPE, api == 3 ? EGL_OPENGL_ES3_BIT : EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RED_SIZE, t.r,
+                            EGL_GREEN_SIZE, t.gr, EGL_BLUE_SIZE, t.b, EGL_DEPTH_SIZE, t.depth, EGL_NONE};
     EGLint n = 0;
-    if (eglChooseConfig(g.dpy, attrs, &g.cfg, 1, &n) && n > 0) break;
+    if (eglChooseConfig(g.dpy, attrs, &g.cfg, 1, &n) && n > 0) { diagLog("EGL: GLES %d, color %d%d%d, profundidad %d", api, t.r, t.gr, t.b, t.depth); break; }
     g.cfg = nullptr;
   }
-  if (!g.cfg) { LOGE("Sin EGLConfig GLES3"); return false; }
+  if (!g.cfg) { diagLog("EGL: sin configuración para GLES %d", api); return false; }
   EGLint format = 0;
   eglGetConfigAttrib(g.dpy, g.cfg, EGL_NATIVE_VISUAL_ID, &format);
   ANativeWindow_setBuffersGeometry(g.app->window, 0, 0, format);
   g.surf = eglCreateWindowSurface(g.dpy, g.cfg, g.app->window, nullptr);
-  const EGLint cattr[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+  const EGLint cattr[] = {EGL_CONTEXT_CLIENT_VERSION, api, EGL_NONE};
   g.ctx = eglCreateContext(g.dpy, g.cfg, EGL_NO_CONTEXT, cattr);
-  if (g.surf == EGL_NO_SURFACE || g.ctx == EGL_NO_CONTEXT) { LOGE("No se pudo crear superficie/contexto EGL"); return false; }
-  if (!eglMakeCurrent(g.dpy, g.surf, g.surf, g.ctx)) { LOGE("eglMakeCurrent falló"); return false; }
+  if (g.surf == EGL_NO_SURFACE || g.ctx == EGL_NO_CONTEXT) { diagLog("EGL: no se pudo crear superficie/contexto GLES %d (0x%x)", api, eglGetError()); return false; }
+  if (!eglMakeCurrent(g.dpy, g.surf, g.surf, g.ctx)) { diagLog("EGL: eglMakeCurrent falló (0x%x)", eglGetError()); return false; }
+  g.api = api;
   eglSwapInterval(g.dpy, 1); g.swapInterval = 1;
   eglQuerySurface(g.dpy, g.surf, EGL_WIDTH, &g.w);
   eglQuerySurface(g.dpy, g.surf, EGL_HEIGHT, &g.h);
@@ -132,12 +155,29 @@ void eglStop() {
   g.dpy = EGL_NO_DISPLAY; g.surf = EGL_NO_SURFACE; g.ctx = EGL_NO_CONTEXT; g.cfg = nullptr;
 }
 
+void* eglProc(const char* n) { return (void*)eglGetProcAddress(n); }
+
+/// Crea el contexto e inicia el render: GLES 3 y, si no existe o su driver no compila los shaders, GLES 2.
 void startGL() {
   if (!g.app->window || !g.dataOk) return;
-  if (!eglStart()) { eglStop(); return; }
-  if (!g.game.initGL(g.w, g.h)) { LOGE("initGL falló"); g.game.shutdownGL(); eglStop(); return; }
-  g.hasWindow = true;
-  LOGI("GL listo %dx%d calidad %s", g.w, g.h, qualityName(g.game.quality()));
+  for (int api : {3, 2}) {
+    if (api == 3 && g.gles3Broken) continue;
+    if (!eglStart(api)) { eglStop(); if (api == 3) g.gles3Broken = true; continue; }
+    gpuDetect(api, eglProc);
+    diagSetGpuLine(gpuLine());
+    if (!g.reported || api != 3) { diagRaw(gpuReport()); g.reported = true; }
+    if (g.game.initGL(g.w, g.h)) {
+      g.hasWindow = true;
+      g.game.setRecommendedQuality(gpuRecommendQuality(gpu(), diagDevice()));
+      diagLog("GL listo: GLES %d, %dx%d, calidad %s (recomendada para %s %d)", api, g.w, g.h, qualityName(g.game.quality()), gpuFamilyName(gpu().family), gpu().series);
+      return;
+    }
+    diagLog("ERROR: el render no arrancó con GLES %d%s", api, api == 3 ? "; se prueba GLES 2" : "");
+    g.game.shutdownGL();
+    eglStop();
+    if (api == 3) g.gles3Broken = true;
+  }
+  diagLog("ERROR: sin gráficos (ni GLES 3 ni GLES 2)");
 }
 
 void stopGL() {
@@ -418,6 +458,9 @@ void onCmd(android_app* app, int32_t cmd) {
     case APP_CMD_INIT_WINDOW:
       if (app->window) { allowCutout(app); startGL(); setImmersive(app); layoutTouch(); g.lastTime = nowSec(); }
       break;
+    case APP_CMD_LOW_MEMORY:
+      diagLog("aviso: el sistema pide memoria (onLowMemory)");
+      break;
     case APP_CMD_TERM_WINDOW:  // la superficie desaparece: se libera todo lo de GL
       stopGL();
       resetTouch();
@@ -456,6 +499,7 @@ void frame() {
   double t = nowSec();
   float dt = (float)(t - g.lastTime);
   g.lastTime = t;
+  diagFrame(dt);
   const bool wasPlaying = g.game.screen() == Game::Screen::Playing;
   g.game.update(dt, g.in);
   if (wasPlaying != (g.game.screen() == Game::Screen::Playing)) resetTouch();  // cambio juego <-> menú: se sueltan joystick y botones
@@ -467,12 +511,89 @@ void frame() {
   if (!eglSwapBuffers(g.dpy, g.surf)) {
     EGLint e = eglGetError();
     if (e == EGL_CONTEXT_LOST || e == EGL_BAD_CONTEXT || e == EGL_BAD_SURFACE) {  // contexto perdido: se recrea todo
-      LOGE("EGL perdido (0x%x), recreando", e);
+      diagLog("EGL perdido (0x%x): se recrea el contexto", e);
       stopGL();
       startGL();
       layoutTouch();
     }
   }
+}
+
+std::string prop(const char* name) {
+  char v[PROP_VALUE_MAX] = {0};
+  __system_property_get(name, v);
+  return v;
+}
+
+/// Teléfono: fabricante, modelo, SoC, RAM, Android y ABI (para la calidad automática y los reportes de los testers).
+DeviceInfo readDevice() {
+  DeviceInfo d;
+  d.manufacturer = prop("ro.product.manufacturer");
+  d.model = prop("ro.product.model");
+  d.board = prop("ro.board.platform");
+  d.hardware = prop("ro.hardware");
+  d.soc = prop("ro.soc.model");  // Android 12+
+  if (d.soc.empty()) d.soc = prop("ro.hardware.chipname");
+  if (d.soc.empty()) d.soc = prop("ro.chipname");
+  d.socVendor = socVendorOf(d.board, d.hardware, prop("ro.soc.manufacturer"));
+  d.android = prop("ro.build.version.release");
+  d.sdk = std::atoi(prop("ro.build.version.sdk").c_str());
+  d.abiList = prop("ro.product.cpu.abilist");
+  d.lowRam = prop("ro.config.low_ram") == "true";
+#if defined(__aarch64__)
+  d.abiApp = "arm64-v8a";
+#elif defined(__arm__)
+  d.abiApp = "armeabi-v7a";
+#elif defined(__x86_64__)
+  d.abiApp = "x86_64";
+#else
+  d.abiApp = "x86";
+#endif
+  d.cores = (int)sysconf(_SC_NPROCESSORS_CONF);
+  d.ramMB = (int)((double)sysconf(_SC_PHYS_PAGES) * (double)sysconf(_SC_PAGESIZE) / (1024.0 * 1024.0));
+  return d;
+}
+
+// --- cierre por error: deja una marca en diagnostico.txt (solo write(), seguro dentro de un manejador de señales) y sigue al manejador del sistema ---
+struct sigaction g_oldSig[32];
+void writeStr(int fd, const char* s) { if (fd >= 0) { const ssize_t r = write(fd, s, std::strlen(s)); (void)r; } }
+void onCrash(int sig, siginfo_t*, void*) {
+  const int fd = diagFd();
+  const char* name = sig == SIGSEGV ? "SIGSEGV (acceso a memoria no válido)" : sig == SIGABRT ? "SIGABRT (abortado)" : sig == SIGBUS ? "SIGBUS (memoria desalineada)"
+                   : sig == SIGFPE ? "SIGFPE (operación aritmética)" : sig == SIGILL ? "SIGILL (instrucción no válida)" : "señal";
+  writeStr(fd, "\n!!! CERRADO POR ");
+  writeStr(fd, name);
+  writeStr(fd, "\n");
+  sigaction(sig, &g_oldSig[sig], nullptr);  // el sistema genera su informe (tombstone) como siempre
+  if (sig == SIGABRT) raise(sig);           // las demás se repiten solas al volver a la instrucción
+}
+void installCrashHandler() {
+  for (int sig : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL}) {
+    struct sigaction sa;
+    std::memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = onCrash;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(sig, &sa, &g_oldSig[sig]);
+  }
+}
+
+/// Fin de la carga en segundo plano (hilo principal): ajustes, audio y, si ya hay ventana, el contexto GL.
+void finishLoading() {
+  if (g.loader.joinable()) g.loader.join();
+  g.dataOk = g.loadErr.empty();
+  if (!g.dataOk) diagLog("ERROR al cargar datos: %s", g.loadErr.c_str());
+  if (audioDeviceStart()) audio().setEnabled(true);
+  diagLog("audio: %d muestras, dispositivo %s", g.audioSamples, audio().enabled() ? "OK" : "no disponible (mudo)");
+  {  // ajustes guardados en el almacenamiento interno; la calidad es automática (según GPU y RAM) hasta que se elige a mano
+    Settings def; def.quality = 0; def.fpsCap = 60;
+    std::string pref;
+    if (g.app->activity->internalDataPath) pref = std::string(g.app->activity->internalDataPath) + "/ajustes.txt";
+    g.game.initSettings(pref, def);
+    g.game.setMulticastHook(multicastLock);
+    g.game.setScreen(Game::Screen::Menu);
+  }
+  if (g.app->window && !g.hasWindow) { allowCutout(g.app); startGL(); setImmersive(g.app); layoutTouch(); g.lastTime = nowSec(); }
 }
 
 }  // namespace
@@ -493,39 +614,47 @@ void android_main(android_app* app) {
     return got == (int)n;
   });
 
-  std::string err;
-  g.dataOk = g.game.loadData("kepler", err);
-  if (!g.dataOk) LOGE("Error al cargar datos: %s", err.c_str());
-  {  // audio: muestras MP3 de data/sfx + OpenSL ES; si falla el dispositivo el juego sigue mudo
-    const int n = audio().loadSamples();
-    if (audioDeviceStart()) audio().setEnabled(true);
-    LOGI("audio: %d muestras, dispositivo %s", n, audio().enabled() ? "OK" : "no disponible (mudo)");
+  // diagnóstico: archivo en el almacenamiento interno y copia en la carpeta externa de la app (Android/data/<paquete>/files, visible con un cable o un gestor de archivos)
+  const char* extDir = app->activity->externalDataPath;
+  diagOpen(extDir && *extDir ? extDir : (app->activity->internalDataPath ? app->activity->internalDataPath : ""));
+  installCrashHandler();
+  {
+    const DeviceInfo d = readDevice();
+    diagSetDevice(d);
+    diagLog("Arena Vector nativo | %s %s | SoC %s %s (placa %s, hw %s) | %d MB RAM%s | %d núcleos | Android %s (API %d) | app %s, equipo %s",
+            d.manufacturer.c_str(), d.model.c_str(), d.socVendor.c_str(), d.soc.c_str(), d.board.c_str(), d.hardware.c_str(), d.ramMB, d.lowRam ? " (Android Go)" : "",
+            d.cores, d.android.c_str(), d.sdk, d.abiApp.c_str(), d.abiList.c_str());
   }
-  {  // ajustes guardados en el almacenamiento interno de la aplicación; por defecto calidad Baja (móviles de gama baja) y 30 FPS
-    Settings def; def.quality = 0; def.fpsCap = 60;
-    std::string pref;
-    if (app->activity->internalDataPath) pref = std::string(app->activity->internalDataPath) + "/ajustes.txt";
-    g.game.initSettings(pref, def);
-    g.game.setMulticastHook(multicastLock);
-    g.game.setScreen(Game::Screen::Menu);
-  }
+
+  // carga en otro hilo: el hilo principal sigue atendiendo a Android (si no, en un teléfono lento salta «la aplicación no responde»)
+  g.loader = std::thread([]() {
+    const double t0 = nowSec();
+    std::string err;
+    if (!g.game.loadData("kepler", err) && err.empty()) err = "error desconocido";
+    g.loadErr = err;
+    g.audioSamples = audio().loadSamples();
+    diagLog("carga de datos: %.2f s", nowSec() - t0);
+    g.loadDone = true;
+    ALooper_wake(g.app->looper);
+  });
 
   while (true) {
     int events;
     android_poll_source* src;
     int timeout = g.active() ? 0 : -1;  // en pausa se duerme hasta el próximo evento
+    // ALooper_wake (fin de la carga) devuelve ALOOPER_POLL_WAKE (< 0) y sale de este bucle
     while (ALooper_pollOnce(timeout, nullptr, &events, (void**)&src) >= 0) {
       if (src) src->process(app, src);
-      if (app->destroyRequested) {
-        stopGL();
-        audioDeviceStop();
-        return;
-      }
+      if (app->destroyRequested) break;
+      if (g.loadDone && g.loader.joinable()) break;
       timeout = g.active() ? 0 : -1;
     }
+    if (g.loadDone && g.loader.joinable()) finishLoading();
     if (app->destroyRequested) {
+      if (g.loader.joinable()) g.loader.join();
       stopGL();
       audioDeviceStop();
+      diagLog("salida normal");
       return;
     }
     if (g.active() && g.dpy != EGL_NO_DISPLAY) frame();
