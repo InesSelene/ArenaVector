@@ -11,13 +11,17 @@
 #include "assets.h"
 #include "diag.h"
 #include "gpu.h"
+#include "shaders.h"
 
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
 #define STBI_NO_STDIO
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
 #ifdef ARENA_ANDROID
+#include <EGL/egl.h>
+#include <GLES2/gl2ext.h>
 #include <android/log.h>
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "arenavector", __VA_ARGS__)
 #else
@@ -29,7 +33,9 @@
 AV_GL_FUNCS(X)
 #undef X
 namespace av {
+static void* (*sGetProc)(const char*) = nullptr;
 bool glLoadFunctions(void* (*getProc)(const char*)) {
+  sGetProc = getProc;
   bool ok = true;
 #define X(T, N) { N = (T)getProc(#N); if (!N) { LOGE("Falta la función GL %s", #N); ok = false; } }
   AV_GL_FUNCS(X)
@@ -41,407 +47,11 @@ bool glLoadFunctions(void* (*getProc)(const char*)) {
 
 namespace av {
 
-// La cabecera (#version, precisión, AV_SHADOW/AV_DERIV/AV_FRAG_OUT) la pone shaderPrelude() en tiempo de ejecución según el contexto
-// (ES 3, ES 2 o escritorio) y shaderTranslate() pasa el texto a GLSL ES 1.00 en ES 2. Los shaders se escriben en GLSL ES 3.00.
-#define SHADER_HEAD ""
-
-// Sombra del sol (mapa estático): común a la escena y a los objetos. 0 = apagada, 1 = una muestra con filtrado bilineal del hardware, 2 = 4 muestras (Alta).
-#define SHADOW_FN "#ifdef AV_SHADOW\nuniform sampler2DShadow uShTex;\nuniform sampler2DShadow uDyTex;\nuniform vec2 uShCfg;\nuniform float uDynOn;\n" \
-  "float dynShadowAt(vec3 s) {\n" \
-  "  if (uDynOn < 0.5 || s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z > 1.0) return 1.0;\n" \
-  "  return texture(uDyTex, vec3(s.xy, s.z - 0.0015));\n" \
-  "}\n" \
-  "float shadowAt(vec3 s) {\n" \
-  "  if (uShCfg.x < 0.5 || s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z > 1.0) return 1.0;\n" \
-  "  float z = s.z - 0.0012;\n" \
-  "  if (uShCfg.x < 1.5) return texture(uShTex, vec3(s.xy, z));\n" \
-  "  vec2 o = vec2(0.75 * uShCfg.y);\n" \
-  "  return 0.25 * (texture(uShTex, vec3(s.xy + vec2(-o.x, -o.y), z)) + texture(uShTex, vec3(s.xy + vec2(o.x, -o.y), z)) +\n" \
-  "                 texture(uShTex, vec3(s.xy + vec2(-o.x, o.y), z)) + texture(uShTex, vec3(s.xy + vec2(o.x, o.y), z)));\n" \
-  "}\n" \
-  "#else\n" \
-  "uniform vec2 uShCfg;\nuniform float uDynOn;\n" \
-  "float dynShadowAt(vec3 s) { return 1.0; }\nfloat shadowAt(vec3 s) { return 1.0; }\n" \
-  "#endif\n"
-
-static const char* kSceneVS = SHADER_HEAD R"(
-layout(location=0) in vec3 aPos;
-layout(location=1) in vec4 aNrm;
-layout(location=2) in vec2 aUV;
-uniform mat4 uVP, uShVP;
-uniform vec3 uHemiS, uHemiG, uSunDir;
-uniform vec2 uUVs;
-out vec3 vHemi;
-out float vNdl;
-out vec3 vPos;
-out vec2 vUV;
-out vec3 vSh;
-out vec3 vN;
-void main() {
-  vec3 n = normalize(aNrm.xyz);
-  vN = n;
-  vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
-  vNdl = max(dot(n, -uSunDir), 0.0);
-  vPos = aPos;
-  vUV = aUV * uUVs;
-  vSh = (uShVP * vec4(aPos + n * 0.07, 1.0)).xyz * 0.5 + 0.5;
-  gl_Position = uVP * vec4(aPos, 1.0);
-}
-)";
-
-static const char* kSceneFS = SHADER_HEAD SHADOW_FN R"(
-in vec3 vHemi;
-in float vNdl;
-in vec3 vPos;
-in vec2 vUV;
-in vec3 vSh;
-in vec3 vN;
-uniform sampler2D uTex;
-uniform sampler2D uNrm;
-uniform vec3 uEye, uFogCol, uBase, uEmit, uSunCol, uSunDir, uHemiS, uHemiG;
-uniform float uFogDen, uAlpha, uSpec, uBump;
-AV_FRAG_OUT
-uniform vec4 uLP[4];
-uniform vec3 uLC[4];
-// luces de punto del mapa (kit nativo): 4 huecos fijos (los vacíos con color 0), caída cuadrática y Lambert
-vec3 pointLights(vec3 P, vec3 N) {
-  vec3 acc = vec3(0.0);
-  for (int i = 0; i < 4; i++) {
-    vec3 L = uLP[i].xyz - P;
-    float dl = max(length(L), 0.001);
-    float a = clamp(1.0 - dl / uLP[i].w, 0.0, 1.0);
-    acc += uLC[i] * (a * a * max(dot(N, L / dl), 0.0));
-  }
-  return acc;
-}
-void main() {
-  vec3 ev = uEye - vPos;
-  float d = length(ev);
-  float f = exp(-d * d * uFogDen * uFogDen);  // niebla EXP2 como Babylon
-  vec3 N = normalize(vN);
-  vec3 hemi = vHemi;
-  float ndl = vNdl;
-#ifdef AV_DERIV
-  if (uBump > 0.0) {  // mapa de relieve (Media/Alta): marco tangente por derivadas, como el bump de Babylon (nivel 0,7)
-    vec3 dp1 = dFdx(vPos), dp2 = dFdy(vPos);
-    vec2 du1 = dFdx(vUV), du2 = dFdy(vUV);
-    vec3 p2 = cross(dp2, N), p1 = cross(N, dp1);
-    vec3 T = p2 * du1.x + p1 * du2.x, Bt = p2 * du1.y + p1 * du2.y;
-    float inv = inversesqrt(max(max(dot(T, T), dot(Bt, Bt)), 1e-12));
-    vec3 m = texture(uNrm, vUV).xyz * 2.0 - 1.0;
-    m.xy *= uBump;
-    N = normalize(mat3(T * inv, Bt * inv, N) * m);
-    hemi = mix(uHemiG, uHemiS, N.y * 0.5 + 0.5);
-    ndl = max(dot(N, -uSunDir), 0.0);
-  }
-#endif
-  float sh = vNdl > 0.0 ? min(shadowAt(vSh), dynShadowAt(vSh)) : 1.0;
-  vec3 lit = hemi + uSunCol * (ndl * sh) + pointLights(vPos, N);
-  vec3 c = (uBase * lit + uEmit) * texture(uTex, vUV).rgb;
-  // brillo especular del sol (Blinn-Phong, potencia 48 como StandardMaterial de la web); no lleva la textura
-  if (uSpec > 0.0 && ndl > 0.0) c += uSunCol * (uSpec * sh * pow(max(dot(N, normalize(ev / d - uSunDir)), 0.0), 48.0));
-  oCol = vec4(mix(uFogCol, c, f), uAlpha);
-}
-)";
-
-static const char* kShadowVS = SHADER_HEAD R"(
-layout(location=0) in vec3 aPos;
-uniform mat4 uSdVP;
-void main() { gl_Position = uSdVP * vec4(aPos, 1.0); }
-)";
-static const char* kShadowFS = SHADER_HEAD R"(
-AV_FRAG_OUT
-void main() { oCol = vec4(1.0); }
-)";
-
-static const char* kModShadowVS = SHADER_HEAD R"(
-layout(location=0) in vec3 aPos;
-layout(location=2) in vec4 aJS;
-uniform mat4 uSdVP;
-uniform mat4 uBones[16];
-void main() { gl_Position = uSdVP * (uBones[int(aJS.x + 0.5)] * vec4(aPos, 1.0)); }
-)";
-
-static const char* kSkyVS = SHADER_HEAD R"(
-layout(location=0) in vec2 aCorner;
-out vec2 vP;
-void main() {
-  vP = aCorner * 2.0 - 1.0;
-  gl_Position = vec4(vP, 1.0, 1.0);  // profundidad 1: solo donde no hay geometría
-}
-)";
-static const char* kSkyFS = SHADER_HEAD R"(
-in vec2 vP;
-uniform sampler2D uTex;
-uniform vec3 uR, uU, uF, uTint;
-uniform float uRot;
-AV_FRAG_OUT
-void main() {
-  vec3 d = normalize(uF + uR * vP.x + uU * vP.y);
-  float t = acos(clamp(d.y, -1.0, 1.0)) * 0.31830989;
-  float u = (atan(d.z, d.x) - uRot) * 0.15915494;  // equirrectangular como la esfera de Babylon (z de Babylon = -z nativa)
-  oCol = vec4(texture(uTex, vec2(u, 1.0 - t)).rgb * uTint, 0.0);  // alfa 0 = cielo: el resplandor lo ignora
-}
-)";
-
-static const char* kObjVS = SHADER_HEAD R"(
-layout(location=0) in vec3 aPos;
-layout(location=1) in vec4 aNrm;
-layout(location=2) in vec4 aCol;
-uniform mat4 uVP, uShVP;
-uniform vec3 uHemiS, uHemiG;
-out vec3 vHemi;
-out float vNdl;
-out vec3 vPos;
-out vec3 vCol;
-out vec3 vSh;
-out float vEm;
-out vec3 vN;
-out vec3 vEU;
-uniform vec3 uSunDir;
-void main() {
-  vEU = vec3(0.0);
-  vec3 n = normalize(aNrm.xyz);
-  vN = n;
-  vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
-  vNdl = max(dot(n, -uSunDir), 0.0);
-  vEm = aNrm.w;
-  vCol = aCol.rgb;
-  vPos = aPos;
-  vSh = (uShVP * vec4(aPos + n * 0.07, 1.0)).xyz * 0.5 + 0.5;
-  gl_Position = uVP * vec4(aPos, 1.0);
-}
-)";
-
-static const char* kObjFS = SHADER_HEAD SHADOW_FN R"(
-in vec3 vHemi;
-in float vNdl;
-in vec3 vPos;
-in vec3 vCol;
-in vec3 vSh;
-in float vEm;
-in vec3 vN;
-in vec3 vEU;
-uniform sampler2D uEmb;
-uniform vec3 uEye, uFogCol, uSunCol, uSunDir;
-uniform float uFogDen, uSpec;
-AV_FRAG_OUT
-uniform vec4 uLP[4];
-uniform vec3 uLC[4];
-// luces de punto del mapa (kit nativo): 4 huecos fijos (los vacíos con color 0), caída cuadrática y Lambert
-vec3 pointLights(vec3 P, vec3 N) {
-  vec3 acc = vec3(0.0);
-  for (int i = 0; i < 4; i++) {
-    vec3 L = uLP[i].xyz - P;
-    float dl = max(length(L), 0.001);
-    float a = clamp(1.0 - dl / uLP[i].w, 0.0, 1.0);
-    acc += uLC[i] * (a * a * max(dot(N, L / dl), 0.0));
-  }
-  return acc;
-}
-void main() {
-  vec3 ev = uEye - vPos;
-  float d = length(ev);
-  float f = exp(-d * d * uFogDen * uFogDen);
-  float sh = (vNdl > 0.0 && vEm < 0.5) ? min(shadowAt(vSh), dynShadowAt(vSh)) : 1.0;
-  vec3 lit = mix(vHemi + uSunCol * (vNdl * sh) + pointLights(vPos, normalize(vN)), vec3(1.0), vEm);
-  vec3 c = vCol * lit;
-  if (uSpec > 0.0 && vNdl > 0.0 && vEm < 0.5) c += uSunCol * (uSpec * sh * pow(max(dot(normalize(vN), normalize(ev / max(d, 1e-4) - uSunDir)), 0.0), 48.0));
-  if (vEU.z > 0.5) c = mix(vec3(0.02, 0.035, 0.047), vCol, texture(uEmb, vEU.xy).a);
-  oCol = vec4(mix(uFogCol, c, f), 1.0);
-}
-)";
-
-// Modelos (soldados y armas): luz por píxel con la normal interpolada (las placas redondeadas del soldado se ven suaves),
-// especular por acabado en la armadura (uLook.x/y: Mate/Satinado/Metálico como FIN de soldier.js), y en soldados (uLook.z = 1)
-// un borde de luz del cielo (Fresnel) y oclusión suave hacia los pies para que no parezcan de plástico plano.
-static const char* kModFS = SHADER_HEAD SHADOW_FN R"(
-in vec3 vHemi;
-in float vNdl;
-in vec3 vPos;
-in vec3 vCol;
-in vec3 vSh;
-in float vEm;
-in vec3 vN;
-in vec3 vEU;
-in float vArm;
-in float vAO;
-uniform sampler2D uEmb;
-uniform vec3 uEye, uFogCol, uSunCol, uSunDir, uHemiS, uHemiG;
-uniform float uFogDen, uSpec;
-uniform vec4 uLook;
-AV_FRAG_OUT
-void main() {
-  vec3 ev = uEye - vPos;
-  float d = length(ev);
-  vec3 V = ev / max(d, 1e-4);
-  float f = exp(-d * d * uFogDen * uFogDen);
-  vec3 n = normalize(vN);
-  if (dot(n, V) < -0.2) n = -n;  // caras vistas por detrás (piezas finas): que no salgan negras
-  float ndl = max(dot(n, -uSunDir), 0.0);
-  vec3 hemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5) * vAO;
-  float sh = (ndl > 0.0 && vEm < 0.5) ? min(shadowAt(vSh), dynShadowAt(vSh)) : 1.0;
-  vec3 lit = mix(hemi + uSunCol * (ndl * sh), vec3(1.0), vEm);
-  vec3 c = vCol * lit;
-  float sp = mix(uSpec, uLook.x, vArm), pw = mix(48.0, uLook.y, vArm);
-  if (sp > 0.0 && ndl > 0.0 && vEm < 0.5) c += uSunCol * (sp * mix(1.0, 0.7, vArm) * sh * pow(max(dot(n, normalize(V - uSunDir)), 0.0), pw));
-  if (uLook.z > 0.5 && vEm < 0.5) {
-    float fr = 1.0 - max(dot(n, V), 0.0);
-    c += uHemiS * (fr * fr * fr * (0.14 + 0.14 * vArm * uLook.x)) * vAO;          // borde de luz del cielo
-    c += uHemiS * (vArm * uLook.x * 0.07 * max(n.y, 0.0));                          // reflejo del cielo en la armadura brillante
-  }
-  if (vEU.z > 0.5) c = mix(vec3(0.02, 0.035, 0.047), vCol, texture(uEmb, vEU.xy).a);
-  oCol = vec4(mix(uFogCol, c, f), 1.0);
-}
-)";
-
-static const char* kModVS = SHADER_HEAD R"(
-layout(location=0) in vec3 aPos;
-layout(location=1) in vec4 aNrm;
-layout(location=2) in vec4 aJS;   // x = hueso, y = entrada de la paleta
-uniform mat4 uVP, uShVP;
-uniform mat4 uBones[16];
-uniform vec4 uPal[8];
-uniform vec3 uHemiS, uHemiG, uSunDir;
-uniform vec4 uTint;
-uniform vec4 uEmbRect;  // u0, v0, du, dv de la celda del emblema en el atlas (du = 0: sin emblema)
-uniform vec4 uLook;
-out float vArm;
-out float vAO;
-out vec3 vHemi;
-out float vNdl;
-out vec3 vPos;
-out vec3 vCol;
-out vec3 vSh;
-out float vEm;
-out vec3 vN;
-out vec3 vEU;
-void main() {
-  mat4 B = uBones[int(aJS.x + 0.5)];
-  float isE = step(5.5, aJS.y) * step(aJS.y, 6.5) * step(0.0001, uEmbRect.z);
-  vEU = vec3(uEmbRect.x + aJS.z / 255.0 * uEmbRect.z, uEmbRect.y + (1.0 - aJS.w / 255.0) * uEmbRect.w, isE);
-  vec4 pal = uPal[int(aJS.y + 0.5)];
-  vec3 wp = (B * vec4(aPos, 1.0)).xyz;
-  vec3 n = normalize(mat3(B[0].xyz, B[1].xyz, B[2].xyz) * aNrm.xyz);
-  wp += n * (0.008 * isE);  // la calcomanía del emblema queda 8 mm por delante de la placa del pecho (coplanares: z-fighting)
-  vN = n;
-  vHemi = mix(uHemiG, uHemiS, n.y * 0.5 + 0.5);
-  vNdl = max(dot(n, -uSunDir), 0.0);
-  vEm = pal.a;
-  vArm = uLook.z > 0.5 ? step(aJS.y, 1.5) : 0.0;  // ranuras 0/1: armadura (color primario y secundario)
-  vAO = uLook.z > 0.5 ? mix(0.6, 1.0, smoothstep(0.05, 1.0, aPos.y)) : 1.0;
-  vCol = mix(pal.rgb, uTint.rgb, uTint.a);
-  vPos = wp;
-  vSh = (uShVP * vec4(wp + n * 0.05, 1.0)).xyz * 0.5 + 0.5;
-  gl_Position = uVP * vec4(wp, 1.0);
-}
-)";
-
-static const char* kFxVS = SHADER_HEAD R"(
-layout(location=0) in vec3 aPos;
-layout(location=1) in vec4 aCol;
-uniform mat4 uVP;
-out vec4 vCol;
-void main() {
-  vCol = aCol;
-  gl_Position = uVP * vec4(aPos, 1.0);
-}
-)";
-
-static const char* kFxFS = SHADER_HEAD R"(
-in vec4 vCol;
-AV_FRAG_OUT
-void main() { oCol = vCol; }
-)";
-
-static const char* kHudVS = SHADER_HEAD R"(
-layout(location=0) in vec2 aPos;
-layout(location=1) in vec2 aUV;
-layout(location=2) in vec4 aCol;
-uniform vec2 uScr;
-out vec4 vCol;
-out vec2 vUV;
-void main() {
-  vCol = aCol; vUV = aUV;
-  gl_Position = vec4(aPos.x / uScr.x * 2.0 - 1.0, 1.0 - aPos.y / uScr.y * 2.0, 0.0, 1.0);
-}
-)";
-
-static const char* kHudFS = SHADER_HEAD R"(
-in vec4 vCol;
-in vec2 vUV;
-uniform sampler2D uTex;
-uniform sampler2D uFont;
-AV_FRAG_OUT
-void main() {
-  if (vUV.x < 0.0) { oCol = vCol; return; }
-  if (vUV.y >= 4.0) {  // texto: campo de distancia (borde en 0,5); el suavizado sale de la derivada, así sirve a cualquier tamaño
-    vec2 uv = vec2(vUV.x, vUV.y - 4.0);
-    float d = texture(uFont, uv).r;
-#ifdef AV_DERIV
-    float w = clamp(fwidth(d) * 0.65, 0.015, 0.3);
-#else
-    float w = 0.08;  // sin derivadas (GLES2 sin OES_standard_derivatives): borde fijo
-#endif
-    float a = smoothstep(0.5 - w, 0.5 + w, d);
-#ifdef AV_DERIV
-    if (w > 0.11) {  // texto pequeño (una letra ocupa pocos píxeles): 4 muestras desplazadas medio píxel y promedio, sin bordes dentados
-      vec2 dx = dFdx(uv) * 0.25, dy = dFdy(uv) * 0.25;
-      float w2 = w * 0.6;
-      a = 0.25 * (smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv - dx - dy).r) + smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv + dx - dy).r) +
-                  smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv - dx + dy).r) + smoothstep(0.5 - w2, 0.5 + w2, texture(uFont, uv + dx + dy).r));
-    }
-#endif
-    oCol = vec4(vCol.rgb, vCol.a * a);
-    return;
-  }
-  oCol = vCol * texture(uTex, vUV);
-}
-)";
-
-static const char* kBlitVS = SHADER_HEAD R"(
-layout(location=0) in vec2 aCorner;  // triángulo que cubre la pantalla: (0,0) (2,0) (0,2)
-out vec2 vUV;
-void main() {
-  vUV = aCorner;
-  gl_Position = vec4(aCorner * 2.0 - 1.0, 0.0, 1.0);
-}
-)";
-
-static const char* kBlitFS = SHADER_HEAD R"(
-in vec2 vUV;
-uniform sampler2D uTex;
-AV_FRAG_OUT
-void main() { oCol = texture(uTex, vUV); }
-)";
-
-// Resplandor (Alta): paso de brillo (emisivos neón saturados) a 1/4 de resolución y desenfoque separable de 9 toques con filtrado lineal.
-static const char* kBloomFS = SHADER_HEAD R"(
-in vec2 vUV;
-uniform sampler2D uTex;
-uniform vec2 uDir;      // desplazamiento de un texel (desenfoque) en UV
-uniform float uMode;    // 0 = paso de brillo, 1 = desenfoque
-AV_FRAG_OUT
-void main() {
-  if (uMode < 0.5) {
-    vec4 t4 = texture(uTex, vUV);
-    vec3 c = t4.rgb * smoothstep(0.4, 0.9, t4.a);
-    float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
-    float sat = (mx - mn) / max(mx, 1e-3);
-    float k = smoothstep(0.72, 0.98, mx) * smoothstep(0.55, 0.85, sat) * (c.b >= c.r ? 1.0 : 0.3);  // neón cian/azul a tope; cálidos (franjas, lava) muy poco  // solo lo muy brillante y de color (neón), no el cielo ni la niebla
-    oCol = vec4(c * k, 1.0);
-    return;
-  }
-  vec3 s = texture(uTex, vUV).rgb * 0.2270;
-  s += (texture(uTex, vUV + uDir * 1.3846).rgb + texture(uTex, vUV - uDir * 1.3846).rgb) * 0.3162;
-  s += (texture(uTex, vUV + uDir * 3.2308).rgb + texture(uTex, vUV - uDir * 3.2308).rgb) * 0.0703;
-  oCol = vec4(s, 1.0);
-}
-)";
+static std::string gDefs;  // AV_HQ / AV_PCF / AV_ULTRA según la calidad (lo fija buildQualityPrograms)
 
 static unsigned compile(unsigned type, const char* body, bool fast, const char* fragBody = nullptr) {
   const bool frag = type == GL_FRAGMENT_SHADER;
-  const std::string head = shaderPrelude(frag, fast), text = shaderTranslate(body, frag, fragBody, shaderFragMediump(fast));
+  const std::string head = shaderPrelude(frag, fast) + gDefs, text = shaderTranslate(body, frag, fragBody, shaderFragMediump(fast));
   const char* srcs[2] = {head.c_str(), text.c_str()};
   unsigned s = glCreateShader(type);
   glShaderSource(s, 2, srcs, nullptr);
@@ -496,6 +106,35 @@ static unsigned program(const char* vs, const char* fs, bool fast = false) {
 }
 
 /// Formatos según el contexto: GLES2 solo admite formatos sin tamaño (GL_RGBA, GL_LUMINANCE) y profundidad de 16 bits sin OES_depth24.
+/// Programas que cambian con la calidad (mapa, modelos, objetos y composición).
+bool Renderer::buildQualityPrograms() {
+  gDefs.clear();
+  if (hqOf(quality_) && gpu().es != 2) gDefs += "#define AV_HQ 1\n";
+  if (quality_ >= Quality::Alta) gDefs += "#define AV_PCF 1\n";
+  if (quality_ == Quality::Ultra) gDefs += "#define AV_ULTRA 1\n";
+  const unsigned sc = program(kSceneVS, kSceneFS), md = program(kModVS, kModFS), ob = program(kObjVS, kObjFS), bl = program(kBlitVS, kBlitFS);
+  gDefs.clear();
+  if (!sc || !md || !ob || !bl) { for (unsigned p : {sc, md, ob, bl}) if (p) glDeleteProgram(p); return false; }
+  for (unsigned p : {progScene_, progMod_, progObj_, progBlit_}) if (p) glDeleteProgram(p);
+  progScene_ = sc; progMod_ = md; progObj_ = ob; progBlit_ = bl;
+  auto U = [](unsigned p, const char* n) { return glGetUniformLocation(p, n); };
+  const unsigned pr[3] = {progScene_, progObj_, progMod_};
+  for (int i = 0; i < 3; ++i) {
+    LitLoc& l = lit_[i];
+    const unsigned p = pr[i];
+    l.vp = U(p, "uVP"); l.shVP = U(p, "uShVP"); l.eye = U(p, "uEye"); l.fogCol = U(p, "uFogCol"); l.sunCol = U(p, "uSunCol"); l.sunDir = U(p, "uSunDir");
+    l.hemiS = U(p, "uHemiS"); l.hemiG = U(p, "uHemiG"); l.fog = U(p, "uFog"); l.shTex = U(p, "uShTex"); l.dyTex = U(p, "uDyTex"); l.shCfg = U(p, "uShCfg");
+    l.dyXf = U(p, "uDyXf"); l.dyCfg = U(p, "uDyCfg"); l.sky = U(p, "uSky"); l.skyK = U(p, "uSkyK"); l.pr = U(p, "uPr"); l.prL = U(p, "uPrL"); l.prD = U(p, "uPrD");
+  }
+  uBase_ = U(progScene_, "uBase"); uEmit_ = U(progScene_, "uEmit"); uMat_ = U(progScene_, "uMat"); uTex_ = U(progScene_, "uTex"); uNrm_ = U(progScene_, "uNrm");
+  uLA_ = U(progScene_, "uLA"); uLB_ = U(progScene_, "uLB"); uLK_ = U(progScene_, "uLK");
+  umBones_ = U(progMod_, "uBones[0]"); umPal_ = U(progMod_, "uPal[0]"); umTint_ = U(progMod_, "uTint"); umLook_ = U(progMod_, "uLook"); umSpec_ = U(progMod_, "uSpec");
+  umEmbRect_ = U(progMod_, "uEmbRect"); umEmbTex_ = U(progMod_, "uEmb"); umPaint_ = U(progMod_, "uPaint");
+  uBlitTex_ = U(progBlit_, "uTex"); uBlitBloom_ = U(progBlit_, "uBloom"); uBlitPx_ = U(progBlit_, "uPx"); uBlitUvS_ = U(progBlit_, "uUvS");
+  builtFor_ = quality_;
+  return true;
+}
+
 static GLint texRGBA() { return gpu().es == 2 ? GL_RGBA : GL_RGBA8; }
 static GLenum depthRbFmt() { return gpu().es == 2 && !gpu().depth24 ? GL_DEPTH_COMPONENT16 : GL_DEPTH_COMPONENT24; }
 static bool isPot(int v) { return v > 0 && (v & (v - 1)) == 0; }
@@ -503,41 +142,20 @@ static bool isPot(int v) { return v > 0 && (v & (v - 1)) == 0; }
 bool Renderer::init() {
   if (gpu().es == 2) quality_ = Quality::Baja;
   maxAniso_ = 1;
-  progScene_ = program(kSceneVS, kSceneFS);
   progHud_ = program(kHudVS, kHudFS);
-  progBlit_ = program(kBlitVS, kBlitFS);
   progBloom_ = program(kBlitVS, kBloomFS, true);
   progModShadow_ = program(kModShadowVS, kShadowFS);
-  progObj_ = program(kObjVS, kObjFS);
   progFx_ = program(kFxVS, kFxFS, true);
   progSky_ = program(kSkyVS, kSkyFS);
   progShadow_ = program(kShadowVS, kShadowFS);
-  progMod_ = program(kModVS, kModFS);
-  if (!progMod_) return false;
-  if (!progBloom_ || !progModShadow_ || !progScene_ || !progHud_ || !progBlit_ || !progObj_ || !progFx_ || !progSky_ || !progShadow_) return false;
+  if (!progBloom_ || !progModShadow_ || !progHud_ || !progFx_ || !progSky_ || !progShadow_ || !buildQualityPrograms()) return false;
   auto U = [](unsigned p, const char* n) { return glGetUniformLocation(p, n); };
-  uVP_ = U(progScene_, "uVP"); uEye_ = U(progScene_, "uEye"); uHemiS_ = U(progScene_, "uHemiS"); uHemiG_ = U(progScene_, "uHemiG");
-  uSunDir_ = U(progScene_, "uSunDir"); uSunCol_ = U(progScene_, "uSunCol"); uFogCol_ = U(progScene_, "uFogCol"); uFogDen_ = U(progScene_, "uFogDen");
-  uBase_ = U(progScene_, "uBase"); uBump_ = U(progScene_, "uBump"); uNrm_ = U(progScene_, "uNrm"); uEmit_ = U(progScene_, "uEmit"); uAlpha_ = U(progScene_, "uAlpha");
-  uTex_ = U(progScene_, "uTex"); uUVs_ = U(progScene_, "uUVs"); uShVP_ = U(progScene_, "uShVP"); uShOn_ = U(progScene_, "uShCfg"); uShTex_ = U(progScene_, "uShTex");
-  uoShVP_ = U(progObj_, "uShVP"); uoShOn_ = U(progObj_, "uShCfg"); uoShTex_ = U(progObj_, "uShTex");
   uSkyTex_ = U(progSky_, "uTex"); uSkyR_ = U(progSky_, "uR"); uSkyU_ = U(progSky_, "uU"); uSkyF_ = U(progSky_, "uF"); uSkyTint_ = U(progSky_, "uTint"); uSkyRot_ = U(progSky_, "uRot");
+  uSkyFog_ = U(progSky_, "uFogC"); uSkySunC_ = U(progSky_, "uSunC"); uSkySunD_ = U(progSky_, "uSunD");
   uSdVP_ = U(progShadow_, "uSdVP");
-  uHudScr_ = U(progHud_, "uScr"); uHudTex_ = U(progHud_, "uTex"); uHudFont_ = U(progHud_, "uFont"); uBlitTex_ = U(progBlit_, "uTex");
-  uoVP_ = U(progObj_, "uVP"); uoEye_ = U(progObj_, "uEye"); uoHemiS_ = U(progObj_, "uHemiS"); uoHemiG_ = U(progObj_, "uHemiG");
-  uoSunDir_ = U(progObj_, "uSunDir"); uoSunCol_ = U(progObj_, "uSunCol"); uoFogCol_ = U(progObj_, "uFogCol"); uoFogDen_ = U(progObj_, "uFogDen");
+  uHudScr_ = U(progHud_, "uScr"); uHudTex_ = U(progHud_, "uTex"); uHudFont_ = U(progHud_, "uFont");
   ufVP_ = U(progFx_, "uVP");
-  umVP_ = U(progMod_, "uVP"); umShVP_ = U(progMod_, "uShVP"); umShOn_ = U(progMod_, "uShCfg"); umShTex_ = U(progMod_, "uShTex"); umEye_ = U(progMod_, "uEye");
-  umHemiS_ = U(progMod_, "uHemiS"); umHemiG_ = U(progMod_, "uHemiG"); umSunDir_ = U(progMod_, "uSunDir"); umSunCol_ = U(progMod_, "uSunCol");
-  umFogCol_ = U(progMod_, "uFogCol"); umFogDen_ = U(progMod_, "uFogDen"); umBones_ = U(progMod_, "uBones[0]"); umPal_ = U(progMod_, "uPal[0]"); umTint_ = U(progMod_, "uTint");
-
-  uBloomTex_ = U(progBloom_, "uTex"); uBloomDir_ = U(progBloom_, "uDir"); uBloomMode_ = U(progBloom_, "uMode");
-  lpLoc_[0] = U(progScene_, "uLP"); lcLoc_[0] = U(progScene_, "uLC"); lpLoc_[1] = U(progObj_, "uLP"); lcLoc_[1] = U(progObj_, "uLC"); lpLoc_[2] = U(progMod_, "uLP"); lcLoc_[2] = U(progMod_, "uLC");
-  umLook_ = U(progMod_, "uLook");
-  umSpec_ = U(progMod_, "uSpec"); uSpec_ = U(progScene_, "uSpec"); uoSpec_ = U(progObj_, "uSpec");
-  uoDyTex_ = U(progObj_, "uDyTex"); uoDynOn_ = U(progObj_, "uDynOn"); uDyTex_ = U(progScene_, "uDyTex"); uDynOn_ = U(progScene_, "uDynOn");
-  umEmbRect_ = U(progMod_, "uEmbRect"); umEmbTex_ = U(progMod_, "uEmb");
-  umDyTex_ = U(progMod_, "uDyTex"); umDynOn_ = U(progMod_, "uDynOn");
+  uBloomTex_ = U(progBloom_, "uTex"); uBloomDir_ = U(progBloom_, "uDir"); uBloomMode_ = U(progBloom_, "uMode"); uBloomUvS_ = U(progBloom_, "uUvS");
   uSdbVP_ = U(progModShadow_, "uSdVP"); uSdbBones_ = U(progModShadow_, "uBones[0]");
   casters_.reserve(24); castersPrev_.reserve(24);
 
@@ -599,7 +217,7 @@ void Renderer::destroyTargets() {
     bloomFbo_[i] = bloomTex_[i] = 0;
   }
   fbo_ = resFbo_ = colorTex_ = depthRb_ = msColorRb_ = 0;
-  msaa_ = 0; needTex_ = false;
+  msaa_ = 0; needTex_ = false; msrtt_ = false;
 }
 
 static void texFilter(unsigned t, int filter) {
@@ -610,13 +228,38 @@ static void texFilter(unsigned t, int filter) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
+// --- EXT_multisampled_render_to_texture (resolución implícita del MSAA) ---
+typedef void (*MsRbFn)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+typedef void (*MsTexFn)(GLenum, GLenum, GLenum, GLuint, GLint, GLsizei);
+static MsRbFn sMsRb = nullptr;
+static MsTexFn sMsTex = nullptr;
+static bool sMsOff = false;
+static bool msrttInit() {
+  if (sMsOff || gpu().es != 3 || !gpu().hasExt("GL_EXT_multisampled_render_to_texture")) return false;
+#ifdef ARENA_ANDROID
+  sMsRb = (MsRbFn)eglGetProcAddress("glRenderbufferStorageMultisampleEXT"); sMsTex = (MsTexFn)eglGetProcAddress("glFramebufferTexture2DMultisampleEXT");
+#else
+  sMsRb = (MsRbFn)sGetProc("glRenderbufferStorageMultisampleEXT"); sMsTex = (MsTexFn)sGetProc("glFramebufferTexture2DMultisampleEXT");
+#endif
+  return sMsRb && sMsTex;
+}
+static void msrttDepth(int samples, int w, int h) { sMsRb(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, w, h); }
+static void msrttColor(unsigned tex, int samples) { sMsTex(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0, samples); }
+static void msrttOff() { sMsOff = true; }
+/// La profundidad no se usa después del fotograma: que la GPU no la escriba a RAM.
+static void discardDepth() {
+#ifdef ARENA_ANDROID
+  if (gpu().es == 3) { const GLenum a = GL_DEPTH_ATTACHMENT; glInvalidateFramebuffer(GL_FRAMEBUFFER, 1, &a); }
+#endif
+}
+
 /// Objetivos de render: escena (multimuestra en Media/Alta), textura de resolución (escala < 1 o resplandor) y dos texturas de 1/4 para el resplandor.
 void Renderer::createTargets() {
   destroyTargets();
   const float sc = renderScaleOf(quality_);
   rw_ = std::max(1, (int)(w_ * sc)); rh_ = std::max(1, (int)(h_ * sc));
   if (sc >= 0.999f) { rw_ = w_; rh_ = h_; }
-  needTex_ = sc < 0.999f || bloomOf(quality_);
+  needTex_ = true;  // la composición final (nitidez, resplandor, tramado) lee siempre de la textura
   int samples = gpu().msaa ? msaaOf(quality_) : 0;
   if (samples > 0) {
     GLint maxS = 0;
@@ -624,7 +267,6 @@ void Renderer::createTargets() {
     samples = std::min(samples, (int)maxS);
     if (samples < 2) samples = 0;
   }
-  if (!samples && !needTex_) return;  // Baja a escala completa nunca ocurre; sin objetivos: directo a pantalla
   auto fail = [&]() { LOGE("FBO incompleto: se renderiza a pantalla completa"); destroyTargets(); rw_ = w_; rh_ = h_; };
   if (needTex_) {
     glGenTextures(1, &colorTex_);
@@ -636,7 +278,11 @@ void Renderer::createTargets() {
   glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
   glGenRenderbuffers(1, &depthRb_);
   glBindRenderbuffer(GL_RENDERBUFFER, depthRb_);
-  if (samples) {
+  msrtt_ = samples && msrttInit();
+  if (msrtt_) {  // MSAA resuelto dentro de la memoria de tile (Adreno/Mali/PowerVR): no se escribe el búfer multimuestra a RAM
+    msrttDepth(samples, rw_, rh_);
+    msrttColor(colorTex_, samples);
+  } else if (samples) {
     glGenRenderbuffers(1, &msColorRb_);
     glBindRenderbuffer(GL_RENDERBUFFER, msColorRb_);
     glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, rw_, rh_);
@@ -650,6 +296,7 @@ void Renderer::createTargets() {
   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthRb_);
   if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (msrtt_) { msrttOff(); createTargets(); return; }
     if (samples) {  // sin MSAA en este equipo: se reintenta sin multimuestra
       destroyTargets();
       const int keep = 0; (void)keep;
@@ -672,14 +319,14 @@ void Renderer::createTargets() {
     } else { fail(); return; }
   }
   msaa_ = samples;
-  if (samples && needTex_) {  // destino de la resolución del multimuestra
+  if (samples && !msrtt_) {  // destino de la resolución del multimuestra
     glGenFramebuffers(1, &resFbo_);
     glBindFramebuffer(GL_FRAMEBUFFER, resFbo_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex_, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { glBindFramebuffer(GL_FRAMEBUFFER, 0); fail(); return; }
   }
   if (bloomOf(quality_)) {
-    const int div = quality_ == Quality::Alta ? 4 : 8;  // Media: mitad de resolución que Alta (más barato)
+    const int div = quality_ >= Quality::Alta ? 4 : 8;  // Media: mitad de resolución que Alta (más barato)
     bw_ = std::max(1, rw_ / div); bh_ = std::max(1, rh_ / div);
     for (int i = 0; i < 2; ++i) {
       glGenTextures(1, &bloomTex_[i]);
@@ -707,6 +354,7 @@ void Renderer::reloadMapTextures() {
     texIds_[i] = loadMapTexture(texNames_[i], nt);
     nrmIds_[i] = nt;
   }
+  loadLightTextures();
   applyAniso();
 }
 
@@ -715,6 +363,8 @@ void Renderer::setQuality(Quality q) {
   const bool shadowChange = shadowSizeOf(q) != shadowSizeOf(quality_);
   const bool texChange = texSizeOf(q) != texSizeOf(quality_) || bumpOf(q) != bumpOf(quality_);
   quality_ = q;
+  if (inited_ && builtFor_ != q && !buildQualityPrograms()) { quality_ = builtFor_; LOGE("Los shaders de esa calidad no compilan: se mantiene la anterior"); return; }
+  dynK_ = 1.0f; slowT_ = fastT_ = 0;
   if (inited_ && mapReady_ && texChange) reloadMapTextures();
   if (inited_ && w_ > 0) createTargets();
   if (inited_) { applyAniso(); if (shadowChange || dynShadowSizeOf(q) != dynSize_) shadowDirty_ = true; }
@@ -736,88 +386,123 @@ void Renderer::applyAniso() {
   for (unsigned t : nrmIds_) if (t) { glBindTexture(GL_TEXTURE_2D, t); glTexParameterf(GL_TEXTURE_2D, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY_EXT */, a); }
 }
 
-unsigned Renderer::loadTexture(const std::string& rel, bool repeat) {
+/// Decodifica PNG/JPEG a RGBA y lo reduce a la mitad hasta que quepa en maxSide (0 = sin límite).
+static bool decodeImage(const std::string& rel, int maxSide, std::vector<uint8_t>& px, int& w, int& h) {
   std::vector<uint8_t> file;
-  if (!assetRead(rel, file)) { LOGE("Falta la textura %s", rel.c_str()); return 0; }
-  int w = 0, h = 0, n = 0;
-  uint8_t* px = stbi_load_from_memory(file.data(), (int)file.size(), &w, &h, &n, 4);
-  if (!px) { LOGE("Textura no válida: %s", rel.c_str()); return 0; }
+  if (!assetRead(rel, file)) return false;
+  int n = 0;
+  uint8_t* raw = stbi_load_from_memory(file.data(), (int)file.size(), &w, &h, &n, 4);
+  if (!raw) { LOGE("Textura no válida: %s", rel.c_str()); return false; }
+  px.assign(raw, raw + (size_t)w * h * 4);
+  stbi_image_free(raw);
+  while (maxSide > 0 && (w > maxSide || h > maxSide) && w % 2 == 0 && h % 2 == 0) {  // reducción 2x2 (promedio) en el sitio
+    const int W2 = w / 2, H2 = h / 2;
+    for (int y = 0; y < H2; ++y) for (int x = 0; x < W2; ++x) for (int c = 0; c < 4; ++c) {
+      const size_t i0 = ((size_t)(2 * y) * w + 2 * x) * 4 + c;
+      px[((size_t)y * W2 + x) * 4 + c] = (uint8_t)((px[i0] + px[i0 + 4] + px[i0 + (size_t)w * 4] + px[i0 + (size_t)w * 4 + 4] + 2) / 4);
+    }
+    w = W2; h = H2;
+  }
+  return true;
+}
+
+static unsigned uploadRGBA(const uint8_t* px, int w, int h, bool mips, bool repeatU, bool repeatV) {
   unsigned t = 0;
   glGenTextures(1, &t);
   glBindTexture(GL_TEXTURE_2D, t);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
   glTexImage2D(GL_TEXTURE_2D, 0, texRGBA(), w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
-  stbi_image_free(px);
   // GLES2 sin OES_texture_npot: una textura NPOT con repetición o mipmaps queda «incompleta» (negra). Se usa sujeción y sin mipmaps.
   const bool npotLimit = !gpu().npot && (!isPot(w) || !isPot(h));
-  if (repeat && !npotLimit) glGenerateMipmap(GL_TEXTURE_2D);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, repeat && !npotLimit ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+  if (npotLimit) mips = repeatU = repeatV = false;
+  if (mips) glGenerateMipmap(GL_TEXTURE_2D);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mips ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, npotLimit ? GL_CLAMP_TO_EDGE : GL_REPEAT);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeat && !npotLimit ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, repeatU ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeatV ? GL_REPEAT : GL_CLAMP_TO_EDGE);
   return t;
 }
 
-/// Intensidad del relieve de cada textura procedural (Textures.js: `bump`).
-static float bumpStrengthOf(const std::string& name) {
-  if (name == "floor" || name == "crate") return 2.5f;
-  if (name == "wall" || name == "metal") return 3.0f;
-  if (name == "trim") return 1.5f;
-  if (name == "armor") return 2.0f;
-  if (name == "suit") return 4.0f;
-  return 2.0f;
+unsigned Renderer::loadTexture(const std::string& rel, bool repeat) {
+  std::vector<uint8_t> px;
+  int w = 0, h = 0;
+  if (!decodeImage(rel, 0, px, w, h)) { LOGE("Falta la textura %s", rel.c_str()); return 0; }
+  return uploadRGBA(px.data(), w, h, repeat, true, repeat);
 }
 
-/// Textura del mapa según la calidad: Baja 256 px sin relieve; Media/Alta 512 px (la del PNG) con mapa de normales generado al cargar
-/// con el mismo algoritmo que Textures.js (luminancia envolvente, diferencias centrales), de modo que no cuesta nada en el APK.
+/// Textura del mapa (data/native/textures/<n>_c.jpg y, en Media o más, <n>_n.jpg con normal y rugosidad).
 unsigned Renderer::loadMapTexture(const std::string& name, unsigned& normalTex) {
   normalTex = 0;
-  std::vector<uint8_t> file;
-  const std::string rel = "textures/" + name + ".png";
-  if (!assetRead(rel, file)) { LOGE("Falta la textura %s", rel.c_str()); return 0; }
-  int w = 0, h = 0, n = 0;
-  uint8_t* raw = stbi_load_from_memory(file.data(), (int)file.size(), &w, &h, &n, 4);
-  if (!raw) { LOGE("Textura no válida: %s", rel.c_str()); return 0; }
-  std::vector<uint8_t> px(raw, raw + (size_t)w * h * 4);
-  stbi_image_free(raw);
-  const bool bump = bumpOf(quality_);
-  const int maxSide = texSizeOf(quality_);
-  while (w > maxSide && h > maxSide && w % 2 == 0 && h % 2 == 0) {  // reducción 2x2 (promedio)
-    std::vector<uint8_t> r((size_t)(w / 2) * (h / 2) * 4);
-    for (int y = 0; y < h / 2; ++y) for (int x = 0; x < w / 2; ++x) for (int c = 0; c < 4; ++c) {
-      const int i0 = ((2 * y) * w + 2 * x) * 4 + c;
-      r[((size_t)y * (w / 2) + x) * 4 + c] = (uint8_t)((px[i0] + px[i0 + 4] + px[i0 + w * 4] + px[i0 + w * 4 + 4] + 2) / 4);
-    }
-    px.swap(r); w /= 2; h /= 2;
-  }
-  auto upload = [&](const uint8_t* data) {
-    unsigned t = 0;
-    glGenTextures(1, &t);
-    glBindTexture(GL_TEXTURE_2D, t);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, texRGBA(), w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    return t;
-  };
-  const unsigned color = upload(px.data());
-  if (bump) {
-    const float k = bumpStrengthOf(name);
-    std::vector<float> lum((size_t)w * h);
-    for (size_t i = 0; i < lum.size(); ++i) lum[i] = (px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]) / 765.0f;
-    auto L = [&](int x, int y) { return lum[(size_t)((y + h) % h) * w + (size_t)((x + w) % w)]; };
-    std::vector<uint8_t> nm((size_t)w * h * 4);
-    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
-      const float dx = (L(x + 1, y) - L(x - 1, y)) * k, dy = (L(x, y + 1) - L(x, y - 1)) * k, l = std::sqrt(dx * dx + dy * dy + 1.0f);
-      uint8_t* o = &nm[((size_t)y * w + x) * 4];
-      o[0] = (uint8_t)((-dx / l * 0.5f + 0.5f) * 255.0f); o[1] = (uint8_t)((dy / l * 0.5f + 0.5f) * 255.0f); o[2] = (uint8_t)((1.0f / l * 0.5f + 0.5f) * 255.0f); o[3] = 255;
-    }
-    normalTex = upload(nm.data());
-  }
+  std::vector<uint8_t> px;
+  int w = 0, h = 0;
+  const int side = texSizeOf(quality_);
+  if (!decodeImage("native/textures/" + name + "_c.jpg", side, px, w, h) && !decodeImage("textures/" + name + ".png", side, px, w, h)) { LOGE("Falta la textura %s", name.c_str()); return 0; }
+  const unsigned color = uploadRGBA(px.data(), w, h, true, true, true);
+  if (bumpOf(quality_) && decodeImage("native/textures/" + name + "_n.jpg", side, px, w, h)) normalTex = uploadRGBA(px.data(), w, h, true, true, true);
   return color;
+}
+
+/// Mapas de luz horneada del mapa actual (mitad de tamaño en Baja) o, si faltan, un color neutro.
+void Renderer::loadLightTextures() {
+  for (unsigned& t : lightTex_) { if (t) glDeleteTextures(1, &t); t = 0; }
+  const uint8_t neutral[2][4] = {{190, 90, 255, 255}, {0, 0, 0, 255}};
+  for (int i = 0; i < 2; ++i) {
+    std::vector<uint8_t> px;
+    int w = 0, h = 0;
+    const int side = (quality_ == Quality::Baja ? 1024 : 2048) >> i;
+    if (light_.ok() && decodeImage("native/light/" + mapId_ + (i ? "_b.jpg" : "_a.jpg"), side, px, w, h)) {
+      lightTex_[i] = uploadRGBA(px.data(), w, h, gpu().es != 2, false, false);
+      if (gpu().es != 2) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 2);  // más reducción mezclaría cartas vecinas
+    } else lightTex_[i] = uploadRGBA(neutral[i], 1, 1, false, false, false);
+  }
+}
+
+/// Follaje: reparte hojas (rombos doblados, geometría opaca: sin transparencias ni alpha test, baratas en GPU móvil) sobre las bolas de las
+/// copas y arbustos. Heredan la luz horneada del punto de la bola donde nacen. perM2 = hojas por metro cuadrado.
+static void addLeaves(std::vector<uint8_t>& vb, std::vector<uint32_t>& idx, float perM2) {
+  const std::vector<uint32_t> base = idx;
+  uint32_t rs = 2463534242u ^ (uint32_t)vb.size();
+  auto rnd = [&] { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return (float)(rs & 0xffffff) / 16777216.0f; };
+  struct V { Vec3 p; int8_t n[4]; float uv[2]; uint16_t lm[2]; };
+  static_assert(sizeof(V) == 28, "formato de vértice del mapa");
+  float acc = 0;
+  for (size_t t = 0; t + 2 < base.size(); t += 3) {
+    V v[3];
+    for (int k = 0; k < 3; ++k) std::memcpy(&v[k], &vb[(size_t)base[t + k] * 28], 28);
+    const Vec3 c = cross(v[1].p - v[0].p, v[2].p - v[0].p);
+    acc += length(c) * 0.5f * perM2;
+    for (; acc >= 1.0f; acc -= 1.0f) {
+      float a = rnd(), b = rnd();
+      if (a + b > 1) { a = 1 - a; b = 1 - b; }
+      const float w[3] = {1 - a - b, a, b};
+      Vec3 p{0, 0, 0}, n{0, 0, 0};
+      float lu = 0, lv = 0;
+      for (int k = 0; k < 3; ++k) {
+        p = p + v[k].p * w[k]; n = n + Vec3{(float)v[k].n[0], (float)v[k].n[1], (float)v[k].n[2]} * w[k];
+        lu += (float)v[k].lm[0] * w[k]; lv += (float)v[k].lm[1] * w[k];
+      }
+      n = normalize(n);
+      const Vec3 rv = normalize(Vec3{rnd() - 0.5f, rnd() - 0.5f, rnd() - 0.5f} + Vec3{0.001f, 0, 0});
+      const Vec3 dir = normalize(n * (0.35f + rnd() * 0.7f) + rv * 0.9f), side = normalize(cross(dir, normalize(n + rv * 0.7f)));
+      const float L = 0.16f + rnd() * 0.16f, W = L * (0.24f + rnd() * 0.12f);
+      const Vec3 up = cross(side, dir), o = p - n * 0.03f;
+      const Vec3 q[4] = {o, o + dir * (L * 0.5f) + side * W + up * (W * 0.35f), o + dir * L - n * (L * 0.12f), o + dir * (L * 0.5f) - side * W + up * (W * 0.35f)};
+      Vec3 ln = normalize(n + up * 0.45f + rv * 0.2f);
+      const float tone = rnd() * 66.0f - 26.0f;
+      const uint32_t i0 = (uint32_t)(vb.size() / 28);
+      for (int k = 0; k < 4; ++k) {
+        V o2;
+        o2.p = q[k];
+        o2.n[0] = (int8_t)(ln.x * 127); o2.n[1] = (int8_t)(ln.y * 127); o2.n[2] = (int8_t)(ln.z * 127);
+        o2.n[3] = (int8_t)(tone + (k == 0 ? -34.0f : (k == 2 ? 16.0f : 0.0f)));
+        o2.uv[0] = (float)(k == 1) * 0.1f + a; o2.uv[1] = (float)(k == 2) * 0.1f + b;
+        o2.lm[0] = (uint16_t)lu; o2.lm[1] = (uint16_t)lv;
+        const uint8_t* s = (const uint8_t*)&o2;
+        vb.insert(vb.end(), s, s + 28);
+      }
+      for (uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) idx.push_back(i0 + k);
+    }
+  }
 }
 
 void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
@@ -828,80 +513,148 @@ void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
   texIds_.clear(); nrmIds_.clear(); texNames_.clear();
   if (skyTex_) { glDeleteTextures(1, &skyTex_); skyTex_ = 0; }
   look_.env = map.env;
-  mlights_ = map.lights;
+  mapId_ = map.id;
+  if (!lightLoad(map.id, scene, light_)) { LOGE("Sin luz horneada para %s (ejecuta arena_bake)", map.id.c_str()); diagLog("aviso: sin luz horneada para %s", map.id.c_str()); }
   // --- materiales: tabla del JSON (valores del juego web) o, si falta, los del .glb ---
   rmats_.clear();
   std::map<std::string, int> texIndex;
+  auto texId = [&](const std::string& name) {
+    auto ti = texIndex.find(name);
+    if (ti != texIndex.end()) return ti->second;
+    unsigned nt = 0, t = loadMapTexture(name, nt);
+    if (!t) return -1;
+    texIds_.push_back(t); nrmIds_.push_back(nt); texNames_.push_back(name);
+    return texIndex[name] = (int)texIds_.size() - 1;
+  };
+  paintTex_ = texId("paint");
   for (const GltfMaterial& gm : scene.materials) {
     RMat r;
+    std::string tex;
+    float spec = 0.3f;
     auto it = map.mats.find(gm.name);
     if (it != map.mats.end()) {
       const MapMat& m = it->second;
-      r.base = m.base; r.emit = m.emit; r.alpha = m.alpha; r.unlit = m.unlit; r.spec = m.unlit ? 0.0f : m.spec; r.u = m.uScale; r.v = m.vScale;
+      tex = m.tex; spec = m.spec;
+      r.base = toLin(m.base); r.alpha = m.alpha; r.unlit = m.unlit; r.u = m.uScale; r.v = m.vScale;
+      r.glow = matGlows(m) && m.alpha > 0.999f;
+      r.emit = r.glow ? toLin(m.emit) * 3.4f : (m.alpha < 0.999f && m.unlit ? toLin(m.emit) : Vec3{0, 0, 0});  // el «emit» suave de la web lo sustituye la luz horneada
+      if (m.unlit) r.base = {0, 0, 0};
       for (int k = 0; k < 3; ++k) r.pulse[k] = m.pulse[k];
-      if (!m.tex.empty()) {
-        auto ti = texIndex.find(m.tex);
-        if (ti == texIndex.end()) {
-          unsigned nt = 0, t = loadMapTexture(m.tex, nt);
-          if (t) { texIds_.push_back(t); nrmIds_.push_back(nt); texNames_.push_back(m.tex); ti = texIndex.emplace(m.tex, (int)texIds_.size() - 1).first; }
-        }
-        if (ti != texIndex.end()) r.tex = ti->second;
-      }
     } else {
-      r.base = {gm.base[0], gm.base[1], gm.base[2]}; r.emit = {gm.emissive[0], gm.emissive[1], gm.emissive[2]}; r.alpha = gm.alpha;
+      r.base = toLin(Vec3{gm.base[0], gm.base[1], gm.base[2]}); r.emit = toLin(Vec3{gm.emissive[0], gm.emissive[1], gm.emissive[2]}); r.alpha = gm.alpha;
     }
     r.blend = r.alpha < 0.999f || gm.blend;
+    // superficie: rugosidad (multiplica la del mapa), metal, relieve y metros por repetición
+    r.metal = 0; r.rough = 1; r.bump = 1; r.tile = 4;
+    if (tex == "metal") { r.metal = 0.78f; r.tile = 2.4f; }
+    else if (tex == "wall") r.metal = 0.22f;
+    else if (tex == "trim") { r.metal = 0.05f; r.tile = 2; }
+    else if (tex == "crate") { r.metal = 0.15f; r.tile = 0; }
+    else if (tex == "leaf") { r.tile = 1.6f; r.u = 5; r.v = 3; }
+    else if (tex == "water") { r.tile = 7; }
+    else if (tex == "lava") { r.tile = 6; }
+    else if (tex.empty() && !r.blend && !r.unlit) { tex = "paint"; r.tile = 2; r.metal = spec >= 0.45f ? 0.7f : 0.1f; r.rough = 1.35f - spec; }
+    if (!tex.empty()) r.tex = texId(tex);
     r.doubleSided = gm.doubleSided;
+    if (gm.name.find("Leaf") != std::string::npos) {  // copas y arbustos: verde natural y hojas sueltas (ver addLeaves)
+      r.leaves = true; r.doubleSided = true; r.metal = 0; r.rough = 1.1f;
+      r.base = gm.name.back() == '2' ? Vec3{0.30f, 0.42f, 0.09f} : Vec3{0.13f, 0.29f, 0.075f};
+    }
     rmats_.push_back(r);
   }
   hasSky_ = false;
-  if (!map.skyFile.empty()) {
-    skyTex_ = loadTexture(map.skyFile, false);
-    hasSky_ = skyTex_ != 0;
-    skyRot_ = map.skyRotY;
+  {  // cielo propio del nativo (con mipmaps: los reflejos leen los niveles borrosos) o el de la web
+    std::vector<uint8_t> px;
+    int w = 0, h = 0;
+    skyRot_ = 0;
+    bool ok = decodeImage("native/skies/" + map.id + ".jpg", quality_ == Quality::Baja ? 1024 : 2048, px, w, h);
+    if (!ok && !map.skyFile.empty()) { ok = decodeImage(map.skyFile, 0, px, w, h); skyRot_ = map.skyRotY; }
+    if (ok) { skyTex_ = uploadRGBA(px.data(), w, h, gpu().es != 2, true, false); hasSky_ = true; if (gpu().es != 2) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); }
   }
-  // --- geometría por material: 24 bytes por vértice (pos 3f, normal 3b + 1, uv 2f) ---
+  loadLightTextures();
+  // --- geometría por material: 28 bytes por vértice (pos 3f, normal 3b + 1, uv 2f, uv de luz 2 x u16) ---
   bmin_ = {1e9f, 1e9f, 1e9f}; bmax_ = {-1e9f, -1e9f, -1e9f};
+  struct Mesh { std::vector<uint8_t> vb; std::vector<uint32_t> idx; };
+  std::vector<Mesh> meshes(scene.prims.size());
+  for (size_t i = 0; i < scene.prims.size(); ++i) {
+    const GltfPrim& p = scene.prims[i];
+    if (p.hidden || p.idx.empty()) continue;  // hid_: solo colisión
+    const RMat& r = rmats_[(size_t)p.material];
+    const LightPrim* lp = light_.ok() && !light_.prims[i].remap.empty() ? &light_.prims[i] : nullptr;
+    Mesh& M = meshes[i];
+    const size_t n = lp ? lp->remap.size() : p.pos.size() / 3;
+    M.idx = lp ? lp->idx : p.idx;
+    auto src = [&](size_t v) { return lp ? (size_t)lp->remap[v] : v; };
+    auto P = [&](size_t v) { const float* q = &p.pos[src(v) * 3]; return Vec3{q[0], q[1], q[2]}; };
+    auto N = [&](size_t v) { const float* q = &p.nrm[src(v) * 3]; return Vec3{q[0], q[1], q[2]}; };
+    std::vector<float> uv(n * 2, 0.0f);
+    for (size_t v = 0; v < n && !p.uv.empty(); ++v) { uv[v * 2] = p.uv[src(v) * 2] * r.u; uv[v * 2 + 1] = p.uv[src(v) * 2 + 1] * r.v; }
+    if (r.tile <= 0 && !p.uv.empty()) for (size_t t = 0; t + 2 < M.idx.size(); t += 3) {
+      // cajas: el dibujo ocupa la cara entera; en caras alargadas se repite un número entero de veces para que no salga estirado
+      const uint32_t* q = &M.idx[t];
+      float len[2] = {0, 0};
+      for (int k = 0; k < 3; ++k) {
+        const size_t a = src(q[k]) * 2, b = src(q[(k + 1) % 3]) * 2;
+        const float du = std::fabs(p.uv[a] - p.uv[b]), dv = std::fabs(p.uv[a + 1] - p.uv[b + 1]), l = length(P(q[k]) - P(q[(k + 1) % 3]));
+        if (du > 0.01f && dv < 0.01f) len[0] = l / du; else if (dv > 0.01f && du < 0.01f) len[1] = l / dv;
+      }
+      if (len[0] <= 0 || len[1] <= 0) continue;
+      const float ku = std::max(1.0f, std::round(len[0] / len[1])), kv = std::max(1.0f, std::round(len[1] / len[0]));
+      for (int k = 0; k < 3; ++k) { uv[q[k] * 2] = p.uv[src(q[k]) * 2] * ku; uv[q[k] * 2 + 1] = p.uv[src(q[k]) * 2 + 1] * kv; }
+    }
+    if (r.tile > 0 && r.tex >= 0) for (size_t t = 0; t + 2 < M.idx.size(); t += 3) {
+      // caras planas: UV en metros del mundo (misma escala en todas las piezas, sin estirar); las curvas conservan las suyas
+      const uint32_t* q = &M.idx[t];
+      Vec3 f = normalize(cross(P(q[1]) - P(q[0]), P(q[2]) - P(q[0])));
+      if (dot(f, N(q[0])) < 0) f = f * -1.0f;
+      if (dot(f, N(q[0])) < 0.995f || dot(f, N(q[1])) < 0.995f || dot(f, N(q[2])) < 0.995f) continue;
+      const Vec3 T = std::fabs(f.y) > 0.98f ? Vec3{1, 0, 0} : normalize(cross(Vec3{0, 1, 0}, f)), B = cross(T, f);
+      for (int k = 0; k < 3; ++k) { uv[q[k] * 2] = dot(P(q[k]), T) / r.tile; uv[q[k] * 2 + 1] = dot(P(q[k]), B) / r.tile; }
+    }
+    M.vb.resize(n * 28);
+    for (size_t v = 0; v < n; ++v) {
+      uint8_t* d = &M.vb[v * 28];
+      const Vec3 a = P(v), nn = N(v);
+      std::memcpy(d, &a, 12);
+      const float nc[3] = {nn.x, nn.y, nn.z};
+      for (int c = 0; c < 3; ++c) d[12 + c] = (uint8_t)(int8_t)std::lround(clampf(nc[c], -1, 1) * 127.0f);
+      d[15] = r.leaves ? (uint8_t)(int8_t)-70 : 0;  // tono por vértice: el interior del follaje queda oscuro
+      std::memcpy(d + 16, &uv[v * 2], 8);
+      const uint16_t l0[2] = {0, 0};
+      std::memcpy(d + 24, lp ? &lp->uv[v * 2] : l0, 4);
+      bmin_ = {std::min(bmin_.x, a.x), std::min(bmin_.y, a.y), std::min(bmin_.z, a.z)};
+      bmax_ = {std::max(bmax_.x, a.x), std::max(bmax_.y, a.y), std::max(bmax_.z, a.z)};
+    }
+    if (r.leaves) addLeaves(M.vb, M.idx, quality_ == Quality::Baja ? 14.0f : 34.0f);
+  }
   // Sin índices de 32 bits (GLES2 sin OES_element_index_uint) cada lote se parte en trozos de 65 535 vértices como máximo.
   const size_t maxVerts = gpu().uint32Idx ? SIZE_MAX : 65535;
-  std::vector<const GltfPrim*> group;
   for (int m = 0; m < (int)rmats_.size(); ++m) {
     size_t pi = 0;
-    std::vector<const GltfPrim*> prims;
-    for (auto& p : scene.prims) if (p.material == m && !p.hidden && !p.idx.empty()) prims.push_back(&p);  // hid_: solo colisión
-    while (pi < prims.size()) {
+    std::vector<const Mesh*> list, group;
+    for (size_t i = 0; i < meshes.size(); ++i) if (scene.prims[i].material == m && !meshes[i].idx.empty()) list.push_back(&meshes[i]);
+    while (pi < list.size()) {
       group.clear();
       size_t nv = 0, ni = 0;
-      while (pi < prims.size()) {
-        const size_t n = prims[pi]->pos.size() / 3;
+      while (pi < list.size()) {
+        const size_t n = list[pi]->vb.size() / 28;
         if (!group.empty() && nv + n > maxVerts) break;
         if (n > maxVerts) { diagLog("aviso: pieza del mapa de %zu vértices sin índices de 32 bits: se omite", n); ++pi; continue; }
-        group.push_back(prims[pi++]); nv += n; ni += group.back()->idx.size();
+        group.push_back(list[pi++]); nv += n; ni += group.back()->idx.size();
       }
       if (!ni) continue;
       const bool idx32 = nv > 65535;
-      std::vector<uint8_t> vb(nv * 24);
-      std::vector<uint8_t> ib(ni * (idx32 ? 4 : 2));
-      size_t vo = 0, io = 0, base = 0;
-      for (const GltfPrim* pp : group) {
-        const GltfPrim& p = *pp;
-        const size_t n = p.pos.size() / 3;
-        for (size_t v = 0; v < n; ++v) {
-          uint8_t* d = &vb[(vo + v) * 24];
-          std::memcpy(d, &p.pos[v * 3], 12);
-          for (int c = 0; c < 3; ++c) d[12 + c] = (uint8_t)(int8_t)std::lround(clampf(p.nrm[v * 3 + c], -1, 1) * 127.0f);
-          d[15] = 0;
-          const float uv[2] = {p.uv.empty() ? 0.0f : p.uv[v * 2], p.uv.empty() ? 0.0f : p.uv[v * 2 + 1]};
-          std::memcpy(d + 16, uv, 8);
-          bmin_ = {std::min(bmin_.x, p.pos[v * 3]), std::min(bmin_.y, p.pos[v * 3 + 1]), std::min(bmin_.z, p.pos[v * 3 + 2])};
-          bmax_ = {std::max(bmax_.x, p.pos[v * 3]), std::max(bmax_.y, p.pos[v * 3 + 1]), std::max(bmax_.z, p.pos[v * 3 + 2])};
-        }
-        for (uint32_t k : p.idx) {
+      std::vector<uint8_t> vb, ib(ni * (idx32 ? 4 : 2));
+      vb.reserve(nv * 28);
+      size_t io = 0, base = 0;
+      for (const Mesh* g : group) {
+        vb.insert(vb.end(), g->vb.begin(), g->vb.end());
+        for (uint32_t k : g->idx) {
           uint32_t id = (uint32_t)base + k;
           if (idx32) std::memcpy(&ib[io * 4], &id, 4); else { uint16_t s16 = (uint16_t)id; std::memcpy(&ib[io * 2], &s16, 2); }
           ++io;
         }
-        vo += n; base += n;
+        base += g->vb.size() / 28;
       }
       Batch b;
       b.material = m; b.count = (int)ni; b.idx32 = idx32;
@@ -911,13 +664,15 @@ void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
       glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)vb.size(), vb.data(), GL_STATIC_DRAW);
       vaoElements(b.ibo);
       glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)ib.size(), ib.data(), GL_STATIC_DRAW);
-      vaoAttrib(0, 3, GL_FLOAT, false, 24, 0);
-      vaoAttrib(1, 4, GL_BYTE, true, 24, 12);
-      vaoAttrib(2, 2, GL_FLOAT, false, 24, 16);
+      vaoAttrib(0, 3, GL_FLOAT, false, 28, 0);
+      vaoAttrib(1, 4, GL_BYTE, true, 28, 12);
+      vaoAttrib(2, 2, GL_FLOAT, false, 28, 16);
+      vaoAttrib(3, 2, GL_UNSIGNED_SHORT, true, 28, 24);
       batches_.push_back(b);
     }
   }
   vaoBind(0);
+  for (LightPrim& p : light_.prims) p = LightPrim{};  // ya están en la GPU: solo se conservan las sondas
   mapReady_ = true;
   shadowDirty_ = true;
   applyAniso();
@@ -951,6 +706,7 @@ void Renderer::buildShadow() {
   pr.m[0] = 2.0f / (x1 - x0); pr.m[5] = 2.0f / (y1 - y0); pr.m[10] = -2.0f / (farP - nearP);
   pr.m[12] = -(x1 + x0) / (x1 - x0); pr.m[13] = -(y1 + y0) / (y1 - y0); pr.m[14] = -(farP + nearP) / (farP - nearP); pr.m[15] = 1;
   shadowVP_ = mul(pr, view);
+  shW_ = x1 - x0; shH_ = y1 - y0;
   glGenTextures(1, &shadowTex_);
   glBindTexture(GL_TEXTURE_2D, shadowTex_);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadowSize_, shadowSize_, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
@@ -1035,7 +791,18 @@ void Renderer::renderDynShadows() {
   glPolygonOffset(2.0f, 4.0f);
   glClear(GL_DEPTH_BUFFER_BIT);
   glUseProgram(progModShadow_);
-  glUniformMatrix4fv(uSdbVP_, 1, GL_FALSE, shadowVP_.m);
+  {  // el mapa de los soldados cubre 60 m alrededor de la cámara (ajustado a texels para que la sombra no tiemble)
+    const float cover = 60.0f, sx = std::max(1.0f, shW_ / cover), sy = std::max(1.0f, shH_ / cover), tx = 2.0f / (float)dynSize_;
+    const float* q = shadowVP_.m;
+    const Vec3 c = eye_ + forwardFromAngles(camYaw_, 0) * 18.0f;
+    float ox = -(q[0] * c.x + q[4] * c.y + q[8] * c.z + q[12]) * sx, oy = -(q[1] * c.x + q[5] * c.y + q[9] * c.z + q[13]) * sy;
+    ox = std::round(ox / tx) * tx; oy = std::round(oy / tx) * tx;
+    Mat4 k = Mat4::identity();
+    k.m[0] = sx; k.m[5] = sy; k.m[12] = ox; k.m[13] = oy;
+    const Mat4 dv = mul(k, shadowVP_);
+    glUniformMatrix4fv(uSdbVP_, 1, GL_FALSE, dv.m);
+    dynXf_[0] = sx; dynXf_[1] = sy; dynXf_[2] = 0.5f - 0.5f * sx + 0.5f * ox; dynXf_[3] = 0.5f - 0.5f * sy + 0.5f * oy;
+  }
   for (const DynCaster& c : castersPrev_) {
     if (c.id < 0 || c.id >= (int)models_.size() || !models_[(size_t)c.id].count) continue;
     glUniformMatrix4fv(uSdbBones_, c.n, GL_FALSE, c.bones[0].m);
@@ -1048,61 +815,114 @@ void Renderer::renderDynShadows() {
 }
 
 void Renderer::drawBatches(bool blendPass) {
-  glActiveTexture(GL_TEXTURE0);
   int lastTex = -2;
   for (const Batch& b : batches_) {
     const RMat& m = rmats_[b.material];
     if (m.blend != blendPass) continue;
-    Vec3 em = m.emit;
-    if (!m.unlit) em = {em.x * look_.emitTint.x, em.y * look_.emitTint.y, em.z * look_.emitTint.z};
+    Vec3 em = m.emit * (m.glow ? glowK_ : 1.0f);
     if (m.pulse[2] > 0) { const float k = m.pulse[0] + m.pulse[1] * std::sin(timeSeconds * 1000.0f / m.pulse[2]); em = em * k; }
     glUniform3f(uBase_, m.base.x, m.base.y, m.base.z);
     glUniform3f(uEmit_, em.x, em.y, em.z);
-    glUniform1f(uAlpha_, m.alpha);
-    glUniform1f(uSpec_, m.spec);
+    glUniform4f(uMat_, m.rough, m.metal, m.tex >= 0 && nrmIds_[(size_t)m.tex] ? m.bump : 0.0f, m.alpha);
     if (m.tex != lastTex) {
-      const unsigned nrm = m.tex >= 0 && !m.blend ? nrmIds_[(size_t)m.tex] : 0;
+      const unsigned nrm = m.tex >= 0 ? nrmIds_[(size_t)m.tex] : 0;
       glActiveTexture(GL_TEXTURE3);
       glBindTexture(GL_TEXTURE_2D, nrm ? nrm : whiteTex_);
       glActiveTexture(GL_TEXTURE0);
-      glUniform1f(uBump_, nrm ? 0.7f : 0.0f);
       glBindTexture(GL_TEXTURE_2D, m.tex >= 0 ? texIds_[(size_t)m.tex] : whiteTex_);
-      glUniform2f(uUVs_, m.tex >= 0 ? m.u : 1.0f, m.tex >= 0 ? m.v : 1.0f);
       lastTex = m.tex;
-    } else glUniform2f(uUVs_, m.tex >= 0 ? m.u : 1.0f, m.tex >= 0 ? m.v : 1.0f);
+    }
     if (m.doubleSided) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
     vaoBind(b.vao);
     glDrawElements(GL_TRIANGLES, b.count, b.idx32 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, nullptr);
   }
 }
 
-/// Elige las luces de punto más cercanas al ojo (4 en Media/Alta, 2 en Baja) con un fundido por distancia para que
-/// no aparezcan de golpe al cambiar de hueco. lightScale_ (día/noche, lo pone el juego) multiplica la intensidad.
-void Renderer::selectLights(const Vec3& eye) {
-  for (int i = 0; i < 4; ++i) { lp_[i * 4] = 0; lp_[i * 4 + 1] = -1000; lp_[i * 4 + 2] = 0; lp_[i * 4 + 3] = 1; lc_[i * 3] = lc_[i * 3 + 1] = lc_[i * 3 + 2] = 0; }
-  if (mlights_.empty() || lightScale_ <= 0.001f) return;
-  const int slots = quality_ == Quality::Baja ? 2 : 4;
-  int best[4] = {-1, -1, -1, -1};
-  float bd[4] = {1e9f, 1e9f, 1e9f, 1e9f};
-  for (int i = 0; i < (int)mlights_.size(); ++i) {
-    const float d = length(mlights_[(size_t)i].p - eye) - mlights_[(size_t)i].r;
-    for (int k = 0; k < slots; ++k) if (d < bd[k]) {
-      for (int m = slots - 1; m > k; --m) { bd[m] = bd[m - 1]; best[m] = best[m - 1]; }
-      bd[k] = d; best[k] = i; break;
-    }
-  }
-  for (int k = 0; k < slots; ++k) {
-    if (best[k] < 0) continue;
-    const MapLight& L = mlights_[(size_t)best[k]];
-    const float fade = clampf((40.0f - bd[k]) / 15.0f, 0.0f, 1.0f) * lightScale_ * L.i;
-    lp_[k * 4] = L.p.x; lp_[k * 4 + 1] = L.p.y; lp_[k * 4 + 2] = L.p.z; lp_[k * 4 + 3] = std::max(0.5f, L.r);
-    lc_[k * 3] = L.c.x * fade; lc_[k * 3 + 1] = L.c.y * fade; lc_[k * 3 + 2] = L.c.z * fade;
-  }
+static float maxc(const Vec3& c) { return std::max(1e-5f, std::max(c.x, std::max(c.y, c.z))); }
+static float lum(const Vec3& c) { return c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f; }
+/// Color * intensidad (como lo da el ambiente del juego) -> lineal, conservando la intensidad.
+static Vec3 lightLin(const Vec3& c) { const float m = maxc(c); return toLin(c * (1.0f / m)) * m; }
+
+/// Pasa el ambiente (colores del juego web) a luz lineal y calcula la exposición: de noche el «ojo» se adapta en parte.
+void Renderer::setupLight() {
+  const MapEnv& e = look_.env;
+  sunL_ = lightLin(e.sunColor) * 3.0f;
+  skyL_ = lightLin(e.hemiSky) * 1.9f;
+  gndL_ = lightLin(e.hemiGround) * 1.3f;
+  const float L = lum(sunL_) * 0.42f + lum(skyL_) * 0.9f + 0.02f;
+  expo_ = 0.72f * std::pow(1.9f / L, 0.78f);
+  fogL_ = toLin(e.fog) * 0.8f;
+  const Vec3 st = toLin(look_.skyTint);
+  skyTintL_ = st;
+  // el cielo reflejado, en las mismas unidades que la luz del mapa
+  skyRefK_ = st * (0.95f / std::max(0.25f, expo_));
+  glowK_ = 1.0f / expo_;  // los neones se ven igual de intensos de día y de noche
 }
 
-void Renderer::applyLights(int prog) {
-  if (lpLoc_[prog] >= 0) glUniform4fv(lpLoc_[prog], 4, lp_);
-  if (lcLoc_[prog] >= 0) glUniform3fv(lcLoc_[prog], 4, lc_);
+/// Uniformes comunes de luz, niebla, sombras y cielo para el mapa (0), los objetos (1) y los modelos (2).
+void Renderer::applyLit(int i, const Mat4& vp, float fogDen, bool shadows, const ProbeSample& pr) {
+  const LitLoc& l = lit_[i];
+  const MapEnv& e = look_.env;
+  glUniformMatrix4fv(l.vp, 1, GL_FALSE, vp.m);
+  glUniformMatrix4fv(l.shVP, 1, GL_FALSE, shadowVP_.m);
+  glUniform3f(l.eye, eye_.x, eye_.y, eye_.z);
+  glUniform3f(l.fogCol, fogL_.x, fogL_.y, fogL_.z);
+  glUniform3f(l.sunCol, sunL_.x, sunL_.y, sunL_.z);
+  glUniform3f(l.sunDir, e.sunDir.x, e.sunDir.y, e.sunDir.z);
+  glUniform3f(l.hemiS, skyL_.x, skyL_.y, skyL_.z);
+  glUniform3f(l.hemiG, gndL_.x, gndL_.y, gndL_.z);
+  glUniform4f(l.fog, fogDen, expo_, 0.045f, 0);
+  glUniform1i(l.shTex, 1);
+  glUniform1i(l.dyTex, 2);
+  const bool st = shadows && shadowSize_ > 0;
+  glUniform2f(l.shCfg, st ? (quality_ == Quality::Ultra ? 2.2f : 1.2f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
+  glUniform4f(l.dyXf, dynXf_[0], dynXf_[1], dynXf_[2], dynXf_[3]);
+  glUniform2f(l.dyCfg, shadows && dynFbo_ ? 1.0f : 0.0f, dynSize_ ? 1.0f / (float)dynSize_ : 0.0f);
+  glUniform1i(l.sky, 4);
+  glUniform4f(l.skyK, skyRefK_.x, skyRefK_.y, skyRefK_.z, skyRot_);
+  // los modelos con mapa de sombras no necesitan además el sol de la sonda (es más tosco)
+  glUniform4f(l.pr, pr.sky, pr.bounce, st ? 1.0f : pr.sun, 0);
+  if (l.prD >= 0) glUniform3f(l.prD, pr.dir.x, pr.dir.y, pr.dir.z);
+  glUniform3f(l.prL, pr.lamp.x * lampK_, pr.lamp.y * lampK_, pr.lamp.z * lampK_);
+  glActiveTexture(GL_TEXTURE1);
+  glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, dynFbo_ ? dynTex_ : (shadowSize_ ? shadowTex_ : whiteTex_));
+  glActiveTexture(GL_TEXTURE4);
+  glBindTexture(GL_TEXTURE_2D, skyTex_ ? skyTex_ : whiteTex_);
+  glActiveTexture(GL_TEXTURE0);
+}
+
+ProbeSample Renderer::probeAt(const Vec3& p) const {
+  ProbeSample s;
+  if (mapVisible_ && light_.ok()) s = light_.sample(p);
+  if (mapVisible_ && light_.ok()) {
+    // de dónde viene la luz de las lámparas: gradiente entre sondas vecinas (da volumen a los soldados junto a los neones)
+    auto L = [&](float x, float y, float z) { return std::sqrt(lum(light_.sample(p + Vec3{x, y, z}).lamp)); };
+    const Vec3 g{L(1.6f, 0, 0) - L(-1.6f, 0, 0), L(0, 1.6f, 0) - L(0, -1.6f, 0), L(0, 0, 1.6f) - L(0, 0, -1.6f)};
+    const float l = lum(s.lamp), gl = length(g);
+    if (gl > 1e-4f) s.dir = g * (std::min(0.85f, gl / (2.0f * std::sqrt(l) + 1e-3f)) / gl);
+    s.lamp = s.lamp * (1.0f / (1.0f + l * lampK_ * expo_ * 1.3f));  // pegado a un neón la sonda se dispara: se comprime
+  }
+  if (studio_ > 0) {  // luz de presentación del menú: arriba a la izquierda de la cámara
+    const float k = studio_ * 0.55f / (expo_ * std::max(0.1f, lampK_)), o = k / (k + lum(s.lamp) + 1e-4f);
+    const Vec3 f = forwardFromAngles(camYaw_, 0), key = normalize(f * -0.7f + Vec3{0, 0.8f, 0} + cross(Vec3{0, 1, 0}, f) * 0.6f);
+    s.lamp = s.lamp + Vec3{1.0f, 0.96f, 0.9f} * k;
+    s.dir = s.dir * (1 - o) + key * (0.95f * o);
+  }
+  return s;
+}
+
+void Renderer::adaptResolution(float dt, float targetDt) {
+  // Resolución dinámica: baja un paso si el fotograma tarda más de lo previsto durante medio segundo y lo recupera tras varios segundos buenos.
+  if (!inited_ || dt <= 0 || dt > 0.25f) return;
+  avgDt_ += (dt - avgDt_) * 0.08f;
+  if (avgDt_ > targetDt * 1.12f) { slowT_ += dt; fastT_ = 0; } else { slowT_ = std::max(0.0f, slowT_ - dt); if (avgDt_ < targetDt * 1.04f) fastT_ += dt; }
+  if (slowT_ > 0.5f && dynK_ > 0.62f) {
+    dynK_ = std::max(0.6f, dynK_ - 0.08f); slowT_ = 0; fastT_ = 0;
+    if (sinceUp_ < 6.0f) upWait_ = std::min(60.0f, upWait_ * 2);  // la subida anterior no aguantó: esperar más antes de repetirla
+  } else if (fastT_ > upWait_ && dynK_ < 1.0f) { dynK_ = std::min(1.0f, dynK_ + 0.08f); fastT_ = 0; sinceUp_ = 0; }
+  sinceUp_ += dt;
 }
 
 void Renderer::drawSky(const CameraView& cam, float aspect) {
@@ -1116,8 +936,12 @@ void Renderer::drawSky(const CameraView& cam, float aspect) {
   glUniform3f(uSkyF_, f.x, f.y, f.z);
   glUniform3f(uSkyR_, r.x * th * aspect, r.y * th * aspect, r.z * th * aspect);
   glUniform3f(uSkyU_, u.x * th, u.y * th, u.z * th);
-  glUniform3f(uSkyTint_, look_.skyTint.x, look_.skyTint.y, look_.skyTint.z);
-  glUniform1f(uSkyRot_, skyRot_);
+  glUniform3f(uSkyTint_, skyTintL_.x, skyTintL_.y, skyTintL_.z);
+  glUniform3f(uSkyFog_, fogL_.x, fogL_.y, fogL_.z);
+  const Vec3 sc = sunL_ * expo_;
+  glUniform3f(uSkySunC_, sc.x * 0.5f, sc.y * 0.5f, sc.z * 0.5f);
+  glUniform3f(uSkySunD_, look_.env.sunDir.x, look_.env.sunDir.y, look_.env.sunDir.z);
+  glUniform2f(uSkyRot_, skyRot_, clampf(look_.env.density * 90.0f, 0.0f, 1.0f) * 0.8f);
   glDepthMask(GL_FALSE);
   glDepthFunc(GL_LEQUAL);
   glDisable(GL_CULL_FACE);
@@ -1134,17 +958,19 @@ void Renderer::beginFrame(const CameraView& cam) {
     camR_ = normalize(cross(f, Vec3{0, 1, 0}));
     camU_ = cross(camR_, f);
   }
+  camYaw_ = cam.yaw; eye_ = cam.eye;
   if (shadowDirty_) buildShadow();
   renderDynShadows();
+  aw_ = std::max(1, (int)((float)rw_ * dynK_)); ah_ = std::max(1, (int)((float)rh_ * dynK_));
   const MapEnv& env = look_.env;
   glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
-  glViewport(0, 0, rw_, rh_);
+  glViewport(0, 0, aw_, ah_);
   glDisable(GL_BLEND);
   glEnable(GL_DEPTH_TEST);
   glDepthMask(GL_TRUE);
   glFrontFace(GL_CCW);
   glCullFace(GL_BACK);
-  glClearColor(env.clear.x, env.clear.y, env.clear.z, 1);
+  glClearColor(env.clear.x, env.clear.y, env.clear.z, 0);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
   if (!mapReady_) return;
   eye_ = cam.eye;
@@ -1153,34 +979,19 @@ void Renderer::beginFrame(const CameraView& cam) {
   glUseProgram(progScene_);
   worldVP_ = vp_;
   curVP_ = vp_; curFog_ = env.density; curShadows_ = true;
-  glUniformMatrix4fv(uVP_, 1, GL_FALSE, vp_.m);
-  glUniformMatrix4fv(uShVP_, 1, GL_FALSE, shadowVP_.m);
-  glUniform3f(uEye_, eye_.x, eye_.y, eye_.z);
-  glUniform3f(uHemiS_, env.hemiSky.x, env.hemiSky.y, env.hemiSky.z);
-  glUniform3f(uHemiG_, env.hemiGround.x, env.hemiGround.y, env.hemiGround.z);
-  glUniform3f(uSunDir_, env.sunDir.x, env.sunDir.y, env.sunDir.z);
-  glUniform3f(uSunCol_, env.sunColor.x, env.sunColor.y, env.sunColor.z);
-  glUniform3f(uFogCol_, env.fog.x, env.fog.y, env.fog.z);
-  glUniform1f(uFogDen_, env.density);
-  glUniform1i(uTex_, 0);
-  glUniform1i(uNrm_, 3);
-  glUniform1i(uShTex_, 1);
-  glUniform1i(uDyTex_, 2);
-  glUniform1f(uDynOn_, dynFbo_ ? 1.0f : 0.0f);
-  selectLights(cam.eye);
-  applyLights(0);
-  glActiveTexture(GL_TEXTURE2);
-  glBindTexture(GL_TEXTURE_2D, dynFbo_ ? dynTex_ : (shadowSize_ ? shadowTex_ : whiteTex_));
-  glActiveTexture(GL_TEXTURE0);
-  glUniform2f(uShOn_, shadowSize_ ? (quality_ == Quality::Alta ? 2.0f : 1.0f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
-  glActiveTexture(GL_TEXTURE1);
-  glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
-  if (!shadowSize_) {  // sin sombras: whiteTex_ no tiene comparación; el shader no la usa (uShCfg.x = 0)
-  }
+  setupLight();
+  eyeProbe_ = probeAt(cam.eye - Vec3{0, 0.4f, 0});
+  applyLit(0, vp_, env.density, true, ProbeSample{});
+  glUniform1i(uTex_, 0); glUniform1i(uNrm_, 3); glUniform1i(uLA_, 5); glUniform1i(uLB_, 6);
+  glUniform2f(uLK_, kLampRange * lampK_, light_.ok() && quality_ < Quality::Alta ? 1.0f : (shadowSize_ ? 0.0f : 1.0f));
+  glActiveTexture(GL_TEXTURE5);
+  glBindTexture(GL_TEXTURE_2D, lightTex_[0] ? lightTex_[0] : whiteTex_);
+  glActiveTexture(GL_TEXTURE6);
+  glBindTexture(GL_TEXTURE_2D, lightTex_[1] ? lightTex_[1] : whiteTex_);
   glActiveTexture(GL_TEXTURE0);
   if (mapVisible_) { drawBatches(false); drawSky(cam, aspect); }
   glEnable(GL_BLEND);
-  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
   glDepthMask(GL_FALSE);
   glUseProgram(progScene_);
   if (mapVisible_) drawBatches(true);
@@ -1323,29 +1134,8 @@ void Renderer::fxVertex(bool additive, const Vec3& p, float r, float g, float b,
 }
 
 void Renderer::setObjUniforms(const Mat4& vp, float fogDen, bool shadows) {
-  const MapEnv& env_ = look_.env;
   glUseProgram(progObj_);
-  applyLights(1);
-  glUniformMatrix4fv(uoVP_, 1, GL_FALSE, vp.m);
-  glUniformMatrix4fv(uoShVP_, 1, GL_FALSE, shadowVP_.m);
-  glUniform1i(uoShTex_, 1);
-  glUniform1i(uoDyTex_, 2);
-  glUniform1f(uoDynOn_, shadows && dynFbo_ ? 1.0f : 0.0f);
-  glUniform1f(uoSpec_, 0.0f);
-  glActiveTexture(GL_TEXTURE2);
-  glBindTexture(GL_TEXTURE_2D, dynFbo_ ? dynTex_ : (shadowSize_ ? shadowTex_ : whiteTex_));
-  glActiveTexture(GL_TEXTURE0);
-  glUniform2f(uoShOn_, shadows && shadowSize_ ? (quality_ == Quality::Alta ? 2.0f : 1.0f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
-  glActiveTexture(GL_TEXTURE1);
-  glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
-  glActiveTexture(GL_TEXTURE0);
-  glUniform3f(uoEye_, eye_.x, eye_.y, eye_.z);
-  glUniform3f(uoHemiS_, env_.hemiSky.x, env_.hemiSky.y, env_.hemiSky.z);
-  glUniform3f(uoHemiG_, env_.hemiGround.x, env_.hemiGround.y, env_.hemiGround.z);
-  glUniform3f(uoSunDir_, env_.sunDir.x, env_.sunDir.y, env_.sunDir.z);
-  glUniform3f(uoSunCol_, env_.sunColor.x, env_.sunColor.y, env_.sunColor.z);
-  glUniform3f(uoFogCol_, env_.fog.x, env_.fog.y, env_.fog.z);
-  glUniform1f(uoFogDen_, fogDen);
+  applyLit(1, vp, fogDen, shadows, eyeProbe_);
 }
 
 void Renderer::drawDyn(const Mat4& vp, float fogDen, bool shadows) {
@@ -1369,12 +1159,12 @@ void Renderer::drawDyn(const Mat4& vp, float fogDen, bool shadows) {
     vaoBind(fxVao_);
     glBindBuffer(GL_ARRAY_BUFFER, fxVbo_);
     if (fxAN_) {
-      glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+      glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
       glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(fxAN_ * sizeof(FxVert)), fxA_, GL_STREAM_DRAW);
       glDrawArrays(GL_TRIANGLES, 0, fxAN_);
     }
     if (fxBN_) {
-      glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+      glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE);  // el alfa hace que fogonazos y trazadoras resplandezcan
       glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(fxBN_ * sizeof(FxVert)), fxB_, GL_STREAM_DRAW);
       glDrawArrays(GL_TRIANGLES, 0, fxBN_);
     }
@@ -1502,36 +1292,20 @@ void Renderer::setModelIndices(int id, const uint32_t* idx, int ni) {
 void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* pal, int nPal, const Vec3& tint, float tintAmt) {
   if (!mapReady_ || id < 0 || id >= (int)models_.size() || !models_[(size_t)id].count) return;
   const GpuModel& m = models_[(size_t)id];
-  const MapEnv& env = look_.env;
   glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glEnable(GL_CULL_FACE);
   glUseProgram(progMod_);
-  applyLights(2);
-  glUniformMatrix4fv(umVP_, 1, GL_FALSE, curVP_.m);
-  glUniformMatrix4fv(umShVP_, 1, GL_FALSE, shadowVP_.m);
-  glUniform1i(umShTex_, 1);
-  glUniform1i(umDyTex_, 2);
+  ProbeSample pr = eyeProbe_;
+  if (curShadows_) { const Mat4& b0 = bones[0]; pr = probeAt({b0.m[12], b0.m[13] + (modelLook_[2] > 0.5f ? 0.3f : 0.1f), b0.m[14]}); }
+  applyLit(2, curVP_, curFog_, curShadows_, pr);
   glUniform1i(umEmbTex_, 3);
+  glUniform1i(umPaint_, 0);
   glUniform4f(umEmbRect_, embRect_[0], embRect_[1], embRect_[2], embRect_[3]);
   glActiveTexture(GL_TEXTURE3);
   glBindTexture(GL_TEXTURE_2D, embTex_ ? embTex_ : whiteTex_);
   glActiveTexture(GL_TEXTURE0);
-  glUniform1f(umDynOn_, curShadows_ && dynFbo_ ? 1.0f : 0.0f);  // los soldados reciben la sombra del mapa y la de los demás (y la propia)
+  glBindTexture(GL_TEXTURE_2D, paintTex_ >= 0 ? texIds_[(size_t)paintTex_] : whiteTex_);
   glUniform1f(umSpec_, modelSpec_);
   glUniform4f(umLook_, modelLook_[0], modelLook_[1], modelLook_[2], 0.0f);
-  glActiveTexture(GL_TEXTURE2);
-  glBindTexture(GL_TEXTURE_2D, dynFbo_ ? dynTex_ : (shadowSize_ ? shadowTex_ : whiteTex_));
-  glActiveTexture(GL_TEXTURE0);
-  glUniform2f(umShOn_, curShadows_ && shadowSize_ ? (quality_ == Quality::Alta ? 2.0f : 1.0f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
-  glActiveTexture(GL_TEXTURE1);
-  glBindTexture(GL_TEXTURE_2D, shadowSize_ ? shadowTex_ : whiteTex_);
-  glActiveTexture(GL_TEXTURE0);
-  glUniform3f(umEye_, eye_.x, eye_.y, eye_.z);
-  glUniform3f(umHemiS_, env.hemiSky.x, env.hemiSky.y, env.hemiSky.z);
-  glUniform3f(umHemiG_, env.hemiGround.x, env.hemiGround.y, env.hemiGround.z);
-  glUniform3f(umSunDir_, env.sunDir.x, env.sunDir.y, env.sunDir.z);
-  glUniform3f(umSunCol_, env.sunColor.x, env.sunColor.y, env.sunColor.z);
-  glUniform3f(umFogCol_, env.fog.x, env.fog.y, env.fog.z);
-  glUniform1f(umFogDen_, curFog_);
   glUniform4f(umTint_, tint.x, tint.y, tint.z, tintAmt);
   glUniformMatrix4fv(umBones_, nBones < 16 ? nBones : 16, GL_FALSE, bones[0].m);
   float p4[32];
@@ -1570,17 +1344,19 @@ void Renderer::bloomPass() {
   vaoBind(blitVao_);
   glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[0]);
   glBindTexture(GL_TEXTURE_2D, colorTex_);
-  glUniform1f(uBloomMode_, 0.0f); glUniform2f(uBloomDir_, 0, 0);
+  glUniform1f(uBloomMode_, 0.0f); glUniform2f(uBloomDir_, 1.0f / (float)rw_, 1.0f / (float)rh_);
+  glUniform2f(uBloomUvS_, (float)aw_ / (float)rw_, (float)ah_ / (float)rh_);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   glUniform1f(uBloomMode_, 1.0f);
-  for (int it = 0, nIt = quality_ == Quality::Alta ? 2 : 1; it < nIt; ++it) {
+  glUniform2f(uBloomUvS_, 1, 1);
+  for (int it = 0, nIt = quality_ >= Quality::Alta ? 3 : 1; it < nIt; ++it) {
     glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[1]);
     glBindTexture(GL_TEXTURE_2D, bloomTex_[0]);
-    glUniform2f(uBloomDir_, 1.0f / (float)bw_, 0);
+    glUniform2f(uBloomDir_, (1.0f + (float)it) / (float)bw_, 0);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindFramebuffer(GL_FRAMEBUFFER, bloomFbo_[0]);
     glBindTexture(GL_TEXTURE_2D, bloomTex_[1]);
-    glUniform2f(uBloomDir_, 0, 1.0f / (float)bh_);
+    glUniform2f(uBloomDir_, 0, (1.0f + (float)it) / (float)bh_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
   }
 }
@@ -1590,30 +1366,31 @@ void Renderer::endFrame() {
   glDisable(GL_CULL_FACE);
   glDisable(GL_BLEND);
   if (fbo_) {
-    if (msaa_) {  // resuelve el multimuestra: a la textura (escala < 1 o resplandor) o directo a pantalla
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+    discardDepth();
+    if (msaa_ && !msrtt_) {  // resuelve el multimuestra a la textura
       glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_);
-      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, needTex_ ? resFbo_ : 0);
-      glBlitFramebuffer(0, 0, rw_, rh_, 0, 0, rw_, rh_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resFbo_);
+      glBlitFramebuffer(0, 0, aw_, ah_, 0, 0, aw_, ah_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
       glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     }
-    if (needTex_ && bloomFbo_[0]) bloomPass();
+    if (bloomFbo_[0]) bloomPass();
   }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glViewport(0, 0, w_, h_);
-  if (fbo_ && needTex_) {  // copia la textura a pantalla (filtrado lineal) y suma el resplandor
+  if (fbo_) {  // composición: escala a pantalla, nitidez, resplandor y tramado en una sola pasada
     glUseProgram(progBlit_);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, bloomFbo_[0] ? bloomTex_[0] : whiteTex_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, colorTex_);
     glUniform1i(uBlitTex_, 0);
+    glUniform1i(uBlitBloom_, 1);
+    glUniform2f(uBlitUvS_, (float)aw_ / (float)rw_, (float)ah_ / (float)rh_);
+    const float sc = (float)aw_ / (float)std::max(1, w_);
+    glUniform4f(uBlitPx_, 1.0f / (float)rw_, 1.0f / (float)rh_, 0.07f + clampf(1.0f - sc, 0.0f, 0.5f) * 0.3f, bloomFbo_[0] ? 0.9f : 0.0f);
     vaoBind(blitVao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
-    if (bloomFbo_[0]) {
-      glEnable(GL_BLEND);
-      glBlendFunc(GL_ONE, GL_ONE);
-      glBindTexture(GL_TEXTURE_2D, bloomTex_[0]);
-      glDrawArrays(GL_TRIANGLES, 0, 3);
-      glDisable(GL_BLEND);
-    }
   }
   if (hudCount_) {
     glEnable(GL_BLEND);
@@ -1670,6 +1447,8 @@ void Renderer::destroy() {
   if (progModShadow_) glDeleteProgram(progModShadow_);
   if (dynTex_) glDeleteTextures(1, &dynTex_);
   if (dynFbo_) glDeleteFramebuffers(1, &dynFbo_);
+  for (unsigned& t : lightTex_) { if (t) glDeleteTextures(1, &t); t = 0; }
+  paintTex_ = -1;
   progBloom_ = progModShadow_ = dynTex_ = dynFbo_ = 0; dynSize_ = 0;
   skyTex_ = whiteTex_ = shadowTex_ = shadowFbo_ = progSky_ = progShadow_ = 0;
   if (progObj_) glDeleteProgram(progObj_);

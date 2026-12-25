@@ -499,7 +499,8 @@ void frame() {
   double t = nowSec();
   float dt = (float)(t - g.lastTime);
   g.lastTime = t;
-  diagFrame(dt);
+  diagFrame(dt, g.game.renderer().dynamicScale());
+  g.game.renderer().adaptResolution(dt, g.game.settings().fpsCap == 30 ? 1.0f / 30.0f : 1.0f / 60.0f);
   const bool wasPlaying = g.game.screen() == Game::Screen::Playing;
   g.game.update(dt, g.in);
   if (wasPlaying != (g.game.screen() == Game::Screen::Playing)) resetTouch();  // cambio juego <-> menú: se sueltan joystick y botones

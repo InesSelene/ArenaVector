@@ -11,7 +11,7 @@ Motor propio en C++20 para Android de gama baja (2 GB de RAM, armeabi-v7a **y** 
 - `net/`: red Wi-Fi (sockets POSIX, protocolo de `plugins/lan`).
 - `tests/`: pruebas (ctest).
 
-Calidad: Baja/Media/Alta = escala de render 0.6/0.8/1.0 (FBO reducido + blit). Android arranca en Baja; en PC F1/F2/F3 o `--quality`.
+Calidad: Baja/Media/Alta/Ultra = escala de render 0.65/0.8/1.0/1.0 (FBO reducido + blit). Android arranca en Baja; en PC F1/F2/F3 o `--quality`.
 
 ## Compilar y probar en PC
 
@@ -191,3 +191,14 @@ Todas las partidas son de dos equipos de 6 (azul y rojo); los bots ocupan los pu
 - **Animaciones** (`weaponPose` en `game/viewmodel.cpp`): recarga propia de cada arma con los mismos tiempos que los sonidos (`kRl` de `game_sound.cpp`): cargador que cae inclinado y entra con golpe de palma, pistola con la corredera bloqueada atrás si se vació y suelta al final, escopeta cartucho a cartucho por la ventana y bombeo, tambor del lanzacohetes que sale y gira, aletas del arco que se abren al ventilar. Al disparar: corredera/cerrojo atrás y la escopeta bombea. Durante la recarga el arma se acerca y gira para enseñar el pozo del cargador.
 - Prueba `modelos_glb`: además comprueba el LOD (triángulos, puntos de agarre, piezas). Capturas: `arena_pc --shot ... --weapon W --att optic=...,muzzle=... [--ads] [--fire-from 40 --fire 62 --reload 70]`.
 
+## Hecho (N13: gráficos realistas y fluidos)
+
+Sustituye a lo que dicen los apartados anteriores sobre luz, texturas y cielo del nativo (la web no cambia).
+
+- **Luz horneada** (`engine/lightdata.*`, `data/native/light/<id>.lit|_a.jpg|_b.jpg`): cielo visible con contacto en esquinas, rebote del sol, sol directo y luz de neones/lámparas/lava, más una rejilla de sondas para soldados y armas. Se genera en PC: `arena_bake <mapa>...` (`--fast` para pruebas; unos 5-8 min por mapa sin `--fast`). **Si cambia la geometría o los materiales de un mapa hay que volver a hornearlo**: la prueba `luz_horneada` falla si no corresponde, y el juego usa entonces una luz simple.
+- **Shaders** (`engine/shaders.h`): luz lineal, GGX, reflejo del cielo borroso según la rugosidad, normal + rugosidad por textura, tono ACES dentro del propio material (el MSAA promedia colores ya comprimidos y no hace falta búfer HDR) y exposición que se adapta a la noche. `AV_HQ` (Media o más), `AV_PCF` (Alta o más) y `AV_ULTRA` se fijan al compilar: cambiar de calidad recompila cuatro programas. Baja usa 3 lecturas de textura por píxel (color y dos de luz) y tiene sombras del sol horneadas; antes no tenía ninguna.
+- **Texturas y cielos** (`data/native/textures|skies`, generados con `tools/texgen/*.py`): `<n>_c.jpg` color, `<n>_n.jpg` normal XY + rugosidad. Las caras planas usan UV en metros del mundo, sin estirar. Follaje con hojas de geometría opaca (`addLeaves`).
+- **Ultra** (`Quality::Ultra`): sombras 4096 y 2048 (soldados, cada fotograma), 8 muestras, anisotrópico 16x. En PC, `--quality ultra`.
+- **Fluidez**: `Renderer::adaptResolution` baja la resolución de render (hasta el 60 %) cuando el fotograma no llega al objetivo y la recupera después; el HUD va siempre a resolución nativa. MSAA resuelto en la memoria de la GPU (`EXT_multisampled_render_to_texture`) y profundidad descartada. Ya no hay bucle de luces de punto por píxel.
+- **Sombra de soldados**: el mapa dinámico sigue a la cámara (60 m) en vez de cubrir todo el mapa.
+- **Menú**: el soldado posa en un sitio despejado del mapa (`clearShowcase`). La visión nocturna ya no tiñe la imagen de verde.

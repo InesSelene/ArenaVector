@@ -47,6 +47,7 @@ add_library(arena_core STATIC
   engine/model.cpp
   engine/data.cpp
   engine/mapkit.cpp
+  engine/lightdata.cpp
   engine/weapon.cpp
   engine/audio.cpp
   engine/diag.cpp
@@ -100,6 +101,12 @@ else()
   target_include_directories(arena_pc PRIVATE ${stb_SOURCE_DIR})
   target_compile_definitions(arena_pc PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
   target_link_libraries(arena_pc PRIVATE arena_game SDL2::SDL2)
+  # Horneado de la luz de los mapas (solo PC): arena_bake kepler foundry glacier garden zenith
+  find_package(Threads REQUIRED)
+  add_executable(arena_bake bake/bake.cpp)
+  target_include_directories(arena_bake SYSTEM PRIVATE ${stb_SOURCE_DIR})
+  target_compile_definitions(arena_bake PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
+  target_link_libraries(arena_bake PRIVATE arena_core Threads::Threads)
   if(ARENA_BUILD_TESTS)
     enable_testing()
     add_executable(arena_tests tests/test_data.cpp)
@@ -134,6 +141,10 @@ else()
     target_compile_definitions(arena_net_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
     target_link_libraries(arena_net_tests PRIVATE arena_game)
     add_test(NAME red_lan COMMAND arena_net_tests)
+    add_executable(arena_light_tests tests/test_light.cpp)
+    target_compile_definitions(arena_light_tests PRIVATE ARENA_DATA_DIR="${CMAKE_SOURCE_DIR}/../data")
+    target_link_libraries(arena_light_tests PRIVATE arena_core)
+    add_test(NAME luz_horneada COMMAND arena_light_tests)
     add_executable(arena_gpu_tests tests/test_gpu.cpp)
     target_link_libraries(arena_gpu_tests PRIVATE arena_render)
     add_test(NAME compatibilidad_gpu COMMAND arena_gpu_tests)

@@ -418,7 +418,7 @@ class Game {
   int pressId_ = -1, menuSel_ = 0;
   float lastDrawT_ = 0;
   float rowAnim_[8] = {1, 0, 0, 0, 0, 0, 0, 0};   // intensidad (0..1) de la barra de cada fila del menú: se acerca a la elegida en ~0,12 s como el `transition` del CSS
-  float camR_ = 4.2f, camY_ = 0.9f, camX_ = 2.2f, camT_ = 0;   // órbita suavizada (radio, altura del objetivo, desplazamiento lateral)
+  float camR_ = 4.2f, camFree_ = 100, camY_ = 0.9f, camX_ = 2.2f, camT_ = 0;   // órbita suavizada (radio, altura del objetivo, desplazamiento lateral)
   bool sceneOrbit() const { return menuOrbit() || screen_ == Screen::Customize; }
   bool menuOrbit() const { return screen_ == Screen::Menu || screen_ == Screen::Maps || (screen_ == Screen::Settings && settingsBack_ == Screen::Menu); }
   void menuCamera(CameraView& cam);   // órbita del menú web (ArcRotateCamera alrededor del soldado)

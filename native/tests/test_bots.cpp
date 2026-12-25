@@ -181,7 +181,7 @@ int main(int argc, char** argv) {
     Settings r;
     CHECK(loadSettings(f, r) && r == s, "ajustes: ida y vuelta");
     Settings bad; bad.quality = 9; bad.sens = 99; bad.fpsCap = 45; clampSettings(bad);
-    CHECK(bad.quality == 2 && bad.sens <= 2.5f && bad.fpsCap == 0, "ajustes: límites");
+    CHECK(bad.quality == kQualityMax && bad.sens <= 2.5f && bad.fpsCap == 0, "ajustes: límites");
     std::remove(f.c_str());
   }
 

@@ -51,7 +51,7 @@ void Game::setRecommendedQuality(int q) {
 void Game::applySettings(bool save) {
   clampSettings(set_);
   audio().setVolume((float)set_.vol / 100.0f);
-  renderer_.setQuality(set_.quality == 0 ? Quality::Baja : (set_.quality == 1 ? Quality::Media : Quality::Alta));
+  renderer_.setQuality(qualityFromInt(set_.quality));
   if (save && !prefFile_.empty()) saveSettings(prefFile_, set_);
 }
 
@@ -348,8 +348,8 @@ void Game::drawUi() {
     struct St { float p; unsigned c; float a; };
     const St st[4] = {{0.0f, 0x071019, 0.93f}, {0.34f, 0x0a1824, 0.70f}, {0.66f, 0x0c1e2c, 0.20f}, {1.0f, 0x0c1e2c, 0.04f}};
     for (int i = 0; i < 3; ++i) {
-      const float x0 = W * (1.0f - st[i + 1].p), x1 = W * (1.0f - st[i].p);
-      ui::fillH(ui::box(x0, 0, x1 - x0 + 1, H), ui::hex(st[i + 1].c, st[i + 1].a), ui::hex(st[i].c, st[i].a));
+      const float x0 = std::round(W * (1.0f - st[i + 1].p)), x1 = std::round(W * (1.0f - st[i].p));
+      ui::fillH(ui::box(x0, 0, x1 - x0, H), ui::hex(st[i + 1].c, st[i + 1].a), ui::hex(st[i].c, st[i].a));
     }
     ui::rect(0, 0, W, H, ui::hex(0x0e2232, 0.28f));
     const float vx = W * 0.16f, vy = H * 0.24f;
@@ -363,7 +363,8 @@ void Game::drawUi() {
       // #ui::before de style.css: degradado frío de izquierda a derecha, capa azul acero y viñeta
       struct St { float p; unsigned c; float a; };
       const St st[4] = {{0.0f, 0x071019, 0.93f}, {0.32f, 0x0a1824, 0.74f}, {0.62f, 0x0c1e2c, 0.26f}, {1.0f, 0x0c1e2c, 0.06f}};
-      for (int i = 0; i < 3; ++i) ui::fillH(ui::box(W * st[i].p, 0, W * (st[i + 1].p - st[i].p) + 1, H), ui::hex(st[i].c, st[i].a), ui::hex(st[i + 1].c, st[i + 1].a));
+      for (int i = 0; i < 3; ++i) ui::fillH(ui::box(std::round(W * st[i].p), 0, std::round(W * st[i + 1].p) - std::round(W * st[i].p), H),  // bordes en píxel entero y sin solape (antes salían dos líneas verticales)
+                                                  ui::hex(st[i].c, st[i].a), ui::hex(st[i + 1].c, st[i + 1].a));
       ui::rect(0, 0, W, H, ui::hex(0x0e2232, 0.28f));
       const float vx = W * 0.16f, vy = H * 0.24f;
       const ui::Color d = ui::hex(0x02060a, 0.5f), z = ui::hex(0x02060a, 0);
