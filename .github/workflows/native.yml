@@ -37,11 +37,23 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1280x720x24" ./build-native/arena_pc --shot kepler_pc.png --frames 30
 
+      # Compatibilidad: los shaders de Android (GLSL ES 3.00) y el respaldo GLES 2 (GLSL ES 1.00, sin extensiones, como un Mali-400)
+      # se compilan y dibujan con los contextos ES de Mesa. Si un shader no compila, el programa sale con error y el paso falla.
+      - name: Compatibilidad GLES 3 y GLES 2
+        run: |
+          xvfb-run -a -s "-screen 0 1280x720x24" ./build-native/arena_pc --shot kepler_gles3.png --frames 20 --gles 3 --quality alta
+          xvfb-run -a -s "-screen 0 1280x720x24" ./build-native/arena_pc --shot kepler_gles2.png --frames 20 --gles 2 --gpu-strict --lineup
+          xvfb-run -a -s "-screen 0 1280x720x24" ./build-native/arena_pc --shot ajustes_gles2.png --frames 40 --gles 2 --gpu-strict --settings --auto
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: captura-pc
-          path: kepler_pc.png
+          path: |
+            kepler_pc.png
+            kepler_gles3.png
+            kepler_gles2.png
+            ajustes_gles2.png
           if-no-files-found: ignore
 
   android:

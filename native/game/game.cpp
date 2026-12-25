@@ -97,6 +97,7 @@ void Game::setupObjects() {
 
 bool Game::initGL(int w, int h) {
   if (!renderer_.init()) return false;
+  if ((int)renderer_.quality() != set_.quality) set_.quality = (int)renderer_.quality();  // GLES2: el render solo admite Baja
   renderer_.resize(w, h);
   renderer_.uploadMap(scene_, map_);
   uploadModels();
