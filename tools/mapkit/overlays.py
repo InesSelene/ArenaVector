@@ -29,7 +29,7 @@ for s in SIDES:
     K.light(s * 22, 6.9, -s * 24, 7, "#64e8ff", 0.9)                    # torre del riel
     K.spawn(s * 20, 4.0, s * 29.5); K.spawn(s * -20, 4.0, s * 29.5)
 K.light(0, 2.3, 0, 10, "#36d6ff", 1.3, lamp=False)
-K.light(0, 5.2, 0, 8, "#ffe6c8", 0.7)
+K.light(0, 5.2, 0, 8, "#ffe6c8", 0.7, lamp=False)  # sin lámpara: ahí posa el soldado del menú (ENV.showcase)
 K.dump("data/native/maps/kepler.json")
 
 # ======================= FUNDICIÓN ÍGNEA =======================
