@@ -815,8 +815,16 @@ void Game::menuCamera(CameraView& cam) {
   const float e = screen_ == Screen::Customize ? 1.0f - std::exp(-dt * 11.0f) : 1.0f;  // transición suave entre vistas (f = 0,18 por fotograma en la web)
   if (screen_ == Screen::Customize) { camR_ += (tr - camR_) * e; camY_ += (ty - camY_) * e; camX_ += (tx - camX_) * e; }
   else { camR_ = tr; camY_ = ty; camX_ = tx; }
-  const float beta = 1.38f, R = camR_;
+  const float beta = 1.38f;
   const Vec3 t{sc.x, sc.y + camY_, sc.z};
+  {  // si una caja o pared queda entre la cámara y el soldado, la cámara se acerca con suavidad
+    const Vec3 d{std::cos(alpha) * std::sin(beta), std::cos(beta), -std::sin(alpha) * std::sin(beta)}, side = normalize(cross(d, Vec3{0, 1, 0})) * 0.3f;
+    float free = 1e9f;
+    for (const Vec3& o : {t, t + side, t - side, Vec3{t.x, sc.y + 0.35f, t.z}}) free = std::min(free, world_.raycast(o, d, camR_ + 0.4f) - 0.35f);
+    free = clampf(free, 1.6f, camR_);
+    camFree_ += (free - camFree_) * (camFree_ > camR_ * 2 ? 1.0f : 1.0f - std::exp(-dt * 6.0f));
+  }
+  const float R = std::min(camR_, camFree_);
   const Vec3 eye0{t.x + R * std::cos(alpha) * std::sin(beta), t.y + R * std::cos(beta), t.z - R * std::sin(alpha) * std::sin(beta)};
   const Vec3 f = normalize(t - eye0);
   cam.yaw = std::atan2(-f.x, -f.z); cam.pitch = std::asin(clampf(f.y, -1, 1)); cam.fovY = 0.8f;
