@@ -228,9 +228,14 @@ int gpuRecommendQuality(const GpuCaps& c, const DeviceInfo& d) {
     case GpuFamily::Desktop: q = 2; break;
     default: q = 0; break;
   }
+  // Ultra (sombras 4096/2048, sin medir aún en teléfonos): solo lo más alto de cada marca y con 8 GB o más
+  if (q == 2 && d.ramMB >= 7500 &&
+      ((c.family == GpuFamily::Adreno && s >= 830) || (c.family == GpuFamily::Mali && c.gen == 'G' && s >= 920) || (c.family == GpuFamily::Xclipse && s >= 950)))
+    q = 3;
   if (c.es == 2) q = 0;
   if (d.lowRam || (d.ramMB > 0 && d.ramMB < 3500)) q = 0;  // 2-3 GB (Android Go)
   else if (d.ramMB > 0 && d.ramMB < 5500 && q > 1) q = 1;   // 4 GB: como mucho Media
+  else if (d.ramMB > 0 && d.ramMB < 7500 && q > 2) q = 2;   // 6 GB: como mucho Alta
   return q;
 }
 

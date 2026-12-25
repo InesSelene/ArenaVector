@@ -17,7 +17,7 @@ namespace {
 enum Id {
   Play = 1, PickMap, OpenSettings, Back,
   MapBase = 10, MapRandom = 19,
-  QLow = 20, QMid, QHigh, QAuto, SensDown = 30, SensUp, VolDown, VolUp, Fps30 = 40, Fps60, FpsMax,
+  QLow = 20, QMid, QHigh, QAuto, QUltra, SensDown = 30, SensUp, VolDown, VolUp, Fps30 = 40, Fps60, FpsMax,
   Resume = 50, ToMenu, Again,
   OpenCustom = 60, OpenArmory, OpenMulti
 };
@@ -41,7 +41,7 @@ void Game::initSettings(const std::string& prefFile, const Settings& defaults) {
 }
 
 void Game::setRecommendedQuality(int q) {
-  recQuality_ = q < 0 ? 0 : (q > 2 ? 2 : q);
+  recQuality_ = q < 0 ? 0 : (q > 3 ? 3 : q);
   if (set_.qAuto && set_.quality != recQuality_) { set_.quality = recQuality_; applySettings(!prefFile_.empty()); }
   else applySettings(false);
   // el render puede haber limitado la calidad (GLES2: solo Baja)
@@ -208,7 +208,12 @@ void Game::layoutUi() {
       for (int r = 0; r < 4; ++r) {
         const float cy = ry + (float)r * rp + rh * 0.5f;
         static char sv[16];
-        if (r == 0) { box(x0 + cw * 0.5f, cy, cw, ch, "BAJA", QLow, set_.quality == 0, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, "MEDIA", QMid, set_.quality == 1, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "ALTA", QHigh, set_.quality == 2, KChip); }
+        if (r == 0) {  // cuatro botones en el mismo ancho que los tres de las otras filas
+          static const char* qn[4] = {"BAJA", "MEDIA", "ALTA", "ULTRA"};
+          static const int qi[4] = {QLow, QMid, QHigh, QUltra};
+          const float qw = (3 * cw - g) / 4;
+          for (int i = 0; i < 4; ++i) box(x0 + qw * (i + 0.5f) + g * i, cy, qw, ch, qn[i], qi[i], set_.quality == i, KChip);
+        }
         else if (r == 1) { std::snprintf(sv, sizeof sv, "%.1f", (double)set_.sens); box(x0 + cw * 0.5f, cy, cw, ch, "−", SensDown, false, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "+", SensUp, false, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, sv, 0, false, KText); }
         else if (r == 2) { std::snprintf(sv, sizeof sv, "%d", set_.vol); box(x0 + cw * 0.5f, cy, cw, ch, "−", VolDown, false, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "+", VolUp, false, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, sv, 0, false, KText); }
         else { box(x0 + cw * 0.5f, cy, cw, ch, "30", Fps30, set_.fpsCap == 30, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, "60", Fps60, set_.fpsCap == 60, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "MAX", FpsMax, set_.fpsCap == 0, KChip); }
@@ -236,6 +241,7 @@ void Game::uiAction(int id) {
     case PickMap: screen_ = Screen::Maps; break;
     case OpenSettings: settingsBack_ = screen_ == Screen::Paused ? Screen::Paused : Screen::Menu; screen_ = Screen::Settings; break;
     case Back: handleBack(); break;
+    case QUltra: set_.quality = 3; set_.qAuto = false; applySettings(true); break;
     case QLow: case QMid: case QHigh: set_.quality = id - QLow; set_.qAuto = false; applySettings(true); break;
     case QAuto: set_.qAuto = true; if (recQuality_ >= 0) set_.quality = recQuality_; applySettings(true); break;
     case SensDown: set_.sens = std::max(0.4f, std::round((set_.sens - 0.1f) * 10.0f) / 10.0f); applySettings(true); break;
@@ -468,7 +474,7 @@ void Game::drawUi() {
     const float tx = 115 * k + 130 * k, ty = 137 * k + 5.0f * 79 * k + 12 * k;
     static char ql[96];
     std::snprintf(ql, sizeof ql, "CALIDAD %s%s", set_.qAuto ? "AUTOMÁTICA" : "MANUAL",
-                  recQuality_ >= 0 ? (recQuality_ == 0 ? "  |  RECOMENDADA BAJA" : (recQuality_ == 1 ? "  |  RECOMENDADA MEDIA" : "  |  RECOMENDADA ALTA")) : "");
+                  recQuality_ >= 0 ? (recQuality_ == 0 ? "  |  RECOMENDADA BAJA" : (recQuality_ == 1 ? "  |  RECOMENDADA MEDIA" : (recQuality_ == 2 ? "  |  RECOMENDADA ALTA" : "  |  RECOMENDADA ULTRA"))) : "");
     ui::textIn(ui::Semi, 15 * k, tx, 560 * k, ty, ql, ui::col::acc, ui::Left, 1 * k, true);
     const std::string info = diagSummary();
     const size_t nl = info.find('\n');
