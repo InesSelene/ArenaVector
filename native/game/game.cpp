@@ -667,6 +667,7 @@ void Game::update(float dt, InputState& in) {
     auto tapAt = [&](float tx, float ty) {
       for (int i = 0; i < uiN_; ++i) {
         const UiBtn& b = ui_[i];
+        if (b.id == 0) continue;  // etiquetas (p. ej. la fila "CALIDAD" de Ajustes, que ocupa todo el ancho): no tapan los botones de encima
         if (tx >= b.x && tx <= b.x + b.w && ty >= b.y && ty <= b.y + b.h) {
           if (b.kind == KRow && screen_ == Screen::Menu) {  // como `onpointerdown: mFocus(i)` de la web: la selección salta a la fila pulsada (suena ui_move y luego ui_ok)
             if (menuSel_ != i) audio().play(Snd::UiMove);
