@@ -123,7 +123,7 @@ for s in SIDES:
         M.light(s * 39, 1.0, sz * 16, 7, "#64e8ff", 0.7, lamp=False)  # pie de las rampas
     M.light(s * 41.75, 10.2, 0, 8, "#ff8a6a" if s > 0 else "#6ab8ff", 1.0)
 M.light(0, 3.4, 0, 12, "#36d6ff", 1.4, lamp=False)                   # núcleo
-M.light(0, 6.6, 0, 9, "#ffe6c8", 0.8)
+M.light(0, 6.6, 0, 9, "#ffe6c8", 0.8, lamp=False)  # sobre el soldado del menú (showcase)
 
 # ---- navegación del suelo ----
 M.grid_nav(-44, 44, -29, 29, 0, 5.5)
