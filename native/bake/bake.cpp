@@ -159,9 +159,8 @@ struct Baker {
   }
 
   bool load(std::string& err) {
-    const bool kitOnly = !loadMapData(id, map, err);
-    if (kitOnly) { err.clear(); if (!mapKitLoadBase(id, map, err)) return false; }
-    else if (!loadGlbAsset("maps/" + id + ".glb", scene, err)) return false;
+    if (!loadMapData(id, map, err)) return false;
+    if (!map.nativeOnly && !loadGlbAsset("maps/" + id + ".glb", scene, err)) return false;
     return mapKitApply(id, map, scene, err);
   }
 

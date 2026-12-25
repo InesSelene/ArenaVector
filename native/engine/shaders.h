@@ -145,7 +145,7 @@ void main() {
 #endif
   float ndl = max(dot(N, L), 0.0);
   // luz ambiente: cielo visible horneado (con contacto en esquinas), rebote del sol y lámparas
-  vec3 amb = mix(uHemiG, uHemiS, N.y * 0.5 + 0.5) * (la.r * 0.92 + 0.08) + uSunCol * (la.g * la.g) + lb * lb * uLK.x;
+  vec3 amb = mix(uHemiG, uHemiS, N.y * 0.5 + 0.5) * (la.r * 0.8 + 0.2) + uSunCol * (la.g * la.g) + lb * lb * uLK.x;
   vec3 c = alb * (1.0 - metal) * (amb + uSunCol * (ndl * sh));
 #ifdef AV_HQ
   float nv = max(dot(N, V), 0.02);

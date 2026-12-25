@@ -847,10 +847,10 @@ static Vec3 lightLin(const Vec3& c) { const float m = maxc(c); return toLin(c * 
 void Renderer::setupLight() {
   const MapEnv& e = look_.env;
   sunL_ = lightLin(e.sunColor) * 3.0f;
-  skyL_ = lightLin(e.hemiSky) * 1.5f;
-  gndL_ = lightLin(e.hemiGround) * 0.9f;
+  skyL_ = lightLin(e.hemiSky) * 1.9f;
+  gndL_ = lightLin(e.hemiGround) * 1.3f;
   const float L = lum(sunL_) * 0.42f + lum(skyL_) * 0.9f + 0.02f;
-  expo_ = 0.62f * std::pow(1.9f / L, 0.72f);
+  expo_ = 0.72f * std::pow(1.9f / L, 0.78f);
   fogL_ = toLin(e.fog) * 0.8f;
   const Vec3 st = toLin(look_.skyTint);
   skyTintL_ = st;
