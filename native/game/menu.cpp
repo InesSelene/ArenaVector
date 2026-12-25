@@ -98,6 +98,7 @@ bool Game::loadMapFor(const std::string& id) {
 
 bool Game::startMatchOn(const std::string& id) {
   if (!loadMapFor(id)) return false;
+  startCountdown(kCountdown);
   screen_ = Screen::Playing;
   return true;
 }
@@ -109,7 +110,7 @@ void Game::endMatch(int winner) {
   for (int i = 0; i < actorCount() && resN_ < kMaxActors; ++i) {
     if (i > 0 && bots_[(size_t)(i - 1)].gone) continue;
     ResultRow& q = res_[resN_++];
-    q.name = actorName(i); q.kills = vitalsOf(i).kills; q.deaths = vitalsOf(i).deaths; q.me = i == 0; q.team = teamOf(i);
+    q.name = actorName(i); q.kills = vitalsOf(i).kills; q.deaths = vitalsOf(i).deaths; q.assists = vitalsOf(i).assists; q.me = i == 0; q.team = teamOf(i);
   }
   roundOver_ = true; nEndT_ = 8.0f;
   netEnded(winner);
@@ -118,8 +119,8 @@ void Game::endMatch(int winner) {
 }
 
 void Game::debugScores() {
-  for (size_t i = 0; i < bots_.size(); ++i) { bots_[i].vit.kills = std::max(0, 11 - (int)i); bots_[i].vit.deaths = 4 + (int)i * 2; }
-  pv_.kills = 9; pv_.deaths = 7;
+  for (size_t i = 0; i < bots_.size(); ++i) { bots_[i].vit.kills = std::max(0, 11 - (int)i); bots_[i].vit.deaths = 4 + (int)i * 2; bots_[i].vit.assists = (int)(i * 5 % 7); }
+  pv_.kills = 9; pv_.deaths = 7; pv_.assists = 4;
   teamScore_[0] = teamScore_[1] = 0;
   for (int i = 0; i < actorCount(); ++i) teamScore_[teamOf(i)] += vitalsOf(i).kills;
   endMatch(1);
@@ -144,7 +145,8 @@ void Game::drawTeamResults(float k) {
     ui::textIn(ui::Bold, 58 * k, x + cw - 170 * k, 150 * k, y0 + hh * 0.5f, b, ui::col::white, ui::Right, 0, false);
     float y = y0 + hh;
     ui::textIn(ui::Reg, 16 * k, x + 20 * k, 200 * k, y + 19 * k, "JUGADOR", ui::col::mut, ui::Left, 2 * k, false);
-    ui::textIn(ui::Reg, 16 * k, x + cw - 250 * k, 110 * k, y + 19 * k, "BAJAS", ui::col::mut, ui::Right, 2 * k, false);
+    ui::textIn(ui::Reg, 16 * k, x + cw - 330 * k, 100 * k, y + 19 * k, "BAJAS", ui::col::mut, ui::Right, 2 * k, false);
+    ui::textIn(ui::Reg, 16 * k, x + cw - 225 * k, 100 * k, y + 19 * k, "ASIST.", ui::col::mut, ui::Right, 2 * k, false);
     ui::textIn(ui::Reg, 16 * k, x + cw - 130 * k, 110 * k, y + 19 * k, "MUERTES", ui::col::mut, ui::Right, 2 * k, false);
     y += 34 * k;
     for (int i = 0; i < resN_; ++i) {
@@ -153,8 +155,9 @@ void Game::drawTeamResults(float k) {
       if (q.me) ui::fillH(ui::box(x, y, cw, rh - 3 * k), ui::alpha(ui::col::neon, 0.3f), ui::alpha(ui::col::neon, 0.05f));
       const ui::Color tx = q.me ? ui::col::acc : ui::col::ink;
       const float cy = y + (rh - 3 * k) * 0.5f;
-      ui::textIn(ui::Semi, 23 * k, x + 20 * k, 260 * k, cy, q.me ? "TÚ" : ui::upper(q.name), tx, ui::Left, 1.5f * k, true);
-      std::snprintf(b, sizeof b, "%d", q.kills); ui::textIn(ui::Semi, 23 * k, x + cw - 250 * k, 110 * k, cy, b, tx, ui::Right, 0, false);
+      ui::textIn(ui::Semi, 23 * k, x + 20 * k, 200 * k, cy, q.me ? "TÚ" : ui::upper(q.name), tx, ui::Left, 1.5f * k, true);
+      std::snprintf(b, sizeof b, "%d", q.kills); ui::textIn(ui::Semi, 23 * k, x + cw - 330 * k, 100 * k, cy, b, tx, ui::Right, 0, false);
+      std::snprintf(b, sizeof b, "%d", q.assists); ui::textIn(ui::Semi, 23 * k, x + cw - 225 * k, 100 * k, cy, b, tx, ui::Right, 0, false);
       std::snprintf(b, sizeof b, "%d", q.deaths); ui::textIn(ui::Semi, 23 * k, x + cw - 130 * k, 110 * k, cy, b, tx, ui::Right, 0, false);
       y += rh;
     }

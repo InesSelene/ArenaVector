@@ -220,6 +220,7 @@ void vitals(const Metrics& m, const HudState& h) {
   }
 }
 
+Color teamText(int t, float a = 1) { return t == 0 ? hex(0x7db8ff, a) : hex(0xff8078, a); }   // para textos: se leen sobre fondo oscuro o rojo
 Color teamCol(int t, float a = 1) { return t == 0 ? hex(0x2f7bff, a) : hex(0xf0403a, a); }
 
 /// Marcador 6 contra 6: tiempo y bajas de cada equipo (el propio primero y con borde blanco).
@@ -385,9 +386,11 @@ void visorCorners(const Metrics& m) {
   rect(m.W - o - L, m.H - o - e, L, e, c); rect(m.W - o - e, m.H - o - L, e, L, c);
 }
 
+Color pingCol(int ms) { return ms < 90 ? hex(0x7dff9a) : ms < 180 ? hex(0xffd27a) : hex(0xff6a5a); }
+
 // marcador completo (#board): panel de acero con tabla
 void boardTeams(const Metrics& m, const HudState& h) {
-  const float s = m.s, cw = 210 * s, gap = 8 * s, rowH = 21 * s, hd = 30 * s, hh = hd + 6 * rowH + 8 * s;
+  const float s = m.s, cw = 236 * s, gap = 8 * s, rowH = 21 * s, hd = 30 * s, hh = hd + 14 * s + 6 * rowH + 8 * s;
   const float y = m.H * 0.5f - hh * 0.5f;
   char b[40];
   for (int c = 0; c < 2; ++c) {
@@ -398,16 +401,23 @@ void boardTeams(const Metrics& m, const HudState& h) {
     textIn(Semi, 13 * s, x + 10 * s, cw * 0.6f, y + hd * 0.5f, t == 0 ? "AZUL" : "ROJO", col::white, Left, 1.2f * s);
     std::snprintf(b, sizeof b, "%d", h.teamScore[t]);
     textIn(Bold, 18 * s, x + cw - 70 * s, 60 * s, y + hd * 0.5f, b, col::white, Right);
+    // columnas: bajas, asistencias, muertes y ping
+    const float colW = 30 * s, cR = x + cw - 10 * s, xs[4] = {cR - 34 * s - 3 * colW, cR - 34 * s - 2 * colW, cR - 34 * s - colW, cR - 34 * s};
+    const char* const heads[4] = {"B", "A", "M", "MS"};
+    bool pings = false;
+    for (int i = 0; i < h.nScores; ++i) pings |= h.scorePing[i] > 0;
+    for (int q = 0; q < (pings ? 4 : 3); ++q) textIn(Reg, 8.5f * s, xs[q], q == 3 ? 34 * s : colW, y + hd + 8 * s, heads[q], col::dim, Right);
     int idx[12], n = 0;
     for (int i = 0; i < h.nScores; ++i) if (h.scoreTeam[i] == t) idx[n++] = i;
     std::stable_sort(idx, idx + n, [&](int p, int q) { return h.scoreKills[p] > h.scoreKills[q]; });
     for (int r = 0; r < n && r < 6; ++r) {
       const int i = idx[r];
-      const float ry = y + hd + 4 * s + (float)r * rowH;
+      const float ry = y + hd + 16 * s + (float)r * rowH;
       if (h.scoreMe[i]) fill(box(x + 4 * s, ry, cw - 8 * s, rowH), hex(0x47e6ff, 0.14f));
-      textIn(Reg, 11.5f * s, x + 10 * s, cw * 0.55f, ry + rowH * 0.5f, h.scoreMe[i] ? "T\xC3\x9A" : h.scoreName[i], h.scoreMe[i] ? col::acc : col::ink, Left);
-      std::snprintf(b, sizeof b, "%d / %d", h.scoreKills[i], h.scoreDeaths[i]);
-      textIn(Semi, 11.5f * s, x + cw - 90 * s, 80 * s, ry + rowH * 0.5f, b, col::ink, Right);
+      textIn(Reg, 11.5f * s, x + 10 * s, cw * 0.42f, ry + rowH * 0.5f, h.scoreMe[i] ? "T\xC3\x9A" : h.scoreName[i], h.scoreMe[i] ? col::acc : col::ink, Left);
+      const int v[3] = {h.scoreKills[i], h.scoreAssists[i], h.scoreDeaths[i]};
+      for (int q = 0; q < 3; ++q) { std::snprintf(b, sizeof b, "%d", v[q]); textIn(Semi, 11.5f * s, xs[q], colW, ry + rowH * 0.5f, b, q ? col::mut : col::ink, Right); }
+      if (h.scorePing[i] > 0) { std::snprintf(b, sizeof b, "%d", h.scorePing[i]); textIn(Reg, 10 * s, xs[3], 34 * s, ry + rowH * 0.5f, b, pingCol(h.scorePing[i]), Right); }
     }
   }
 }
@@ -492,7 +502,7 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
     // mira de cadera (se atenúa al apuntar)
     const float a = (1 - clampf(ads * 1.6f, 0, 1)) * 0.95f;
     const bool hot = h.enemyAimed;
-    if (a > 0.02f) reticle(r, d.reticle, h.spreadPx, k, cx, cy, hot ? 1.0f : 1.0f, hot ? 0.25f : 1.0f, hot ? 0.25f : 1.0f, a);
+    if (a > 0.02f && !h.dead) reticle(r, d.reticle, h.spreadPx, k, cx, cy, hot ? 1.0f : 1.0f, hot ? 0.25f : 1.0f, hot ? 0.25f : 1.0f, a);
     // retícula de la óptica (se proyecta en el cristal: aparece con la transición de apuntado y se balancea con el arma)
     const float oa = clampf((ads - 0.45f) / 0.4f, 0, 1);
     if (oa > 0.01f && !d.scope) {
@@ -563,7 +573,29 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
     float y = m.st + 50 * s;
     const float fpx = 10.625f * s;
     for (int i = 0; i < 4; ++i) {
-      if (!h.feed[i] || h.feedA[i] <= 0.01f) continue;
+      if (h.feedKill[i].victim && h.feedA[i] > 0.01f) {  // baja: atacante, arma y víctima
+        const HudState::Kill& q = h.feedKill[i];
+        const float a = clampf(h.feedA[i], 0, 1), ic = q.killer ? 2.1f * fpx : 0.0f, hd = q.head ? 0.9f * fpx : 0.0f, g = 0.45f * fpx, bh = 1.6f * fpx;
+        const float kw = q.killer ? textWidth(Semi, fpx, q.killer) + g : 0.0f, vw = textWidth(Semi, fpx, q.victim), bw = kw + ic + hd + (ic > 0 ? g : 0) + vw + 1.2f * fpx;
+        float x = W - m.sr - bw;
+        const Shape sh = box(x, y, bw, bh, 0.3f * fpx);
+        fill(sh, hex(0x05090d, 0.6f * a));
+        if (q.me) stroke(sh, std::max(1.0f, s * 0.8f), hex(0xffd27a, 0.7f * a));
+        const float by = baseline(Semi, fpx, y, bh);
+        x += 0.6f * fpx;
+        if (q.killer) {
+          text(Semi, fpx, x, by, q.killer, q.kt < 0 ? hex(0xffcc88, a) : teamText(q.kt, a), 0, 1.0f);
+          x += kw;
+          hudIcon(r, q.icon && q.icon[0] ? q.icon : "aim", x + ic * 0.5f, y + bh * 0.5f, ic, 1, 1, 1, 0.92f * a);
+          x += ic;
+          if (q.head) { r.hudRing(x + hd * 0.5f, y + bh * 0.5f, 0, 0.26f * fpx, 12, 0, 6.2832f, 1.0f, 0.35f, 0.25f, a); x += hd; }
+          x += g;
+        }
+        text(Semi, fpx, x, by, q.victim, q.vt < 0 ? hex(0xffcc88, a) : teamText(q.vt, a), 0, 1.0f);
+        y += bh + 2 * s;
+        continue;
+      }
+      if (!h.feed[i] || !h.feed[i][0] || h.feedA[i] <= 0.01f) continue;
       const float a = clampf(h.feedA[i], 0, 1), tw = textWidth(Reg, fpx, h.feed[i]), bw = tw + 1.2f * fpx, bh = 1.3f * fpx + 0.3f * fpx;
       const float x = W - m.sr - bw;
       fill(box(x, y, bw, bh, 0.3f * fpx), hex(0x000000, 0.52f * a));
@@ -579,10 +611,35 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
 
   if (h.dead) {
     r.hudRect(0, 0, W, H, 0.35f, 0.0f, 0.0f, 0.4f);
-    centerText(m, Bold, 30.4f, cy - 40 * s, "ELIMINADO", hex(0xff4d40), 0.04f);
-    char b[40];
+    char b[64];
+    if (h.killer && h.killer[0]) {
+      centerText(m, Semi, 12.5f, cy - 74 * s, "TE ELIMIN\xC3\x93", hex(0xffb0a6), 0.14f);
+      centerText(m, Bold, 30.4f, cy - 44 * s, h.killer, h.killerTeam < 0 ? hex(0xff4d40) : teamText(h.killerTeam), 0.04f);
+      if (h.killerWpn && h.killerWpn[0]) { std::snprintf(b, sizeof b, "con %s", h.killerWpn); centerText(m, Reg, 13, cy - 18 * s, b, hex(0xdfe8ee), 0.02f); }
+    } else centerText(m, Bold, 30.4f, cy - 40 * s, "ELIMINADO", hex(0xff4d40), 0.04f);
     std::snprintf(b, sizeof b, "REAPARECES EN %d", (int)std::ceil(h.respawnIn));
     centerText(m, Semi, 14, cy + 4 * s, b, col::white, 0.06f);
+  }
+  if (h.countdown > 0) {  // cuenta atrás de la ronda
+    const float f = h.countdown - std::floor(h.countdown);
+    char b[8];
+    std::snprintf(b, sizeof b, "%d", (int)std::ceil(h.countdown));
+    centerText(m, Semi, 14, cy - 96 * s, h.teams ? (h.myTeam == 0 ? "ERES DEL EQUIPO AZUL" : "ERES DEL EQUIPO ROJO") : "PREP\xC3\x81RATE", h.teams ? teamText(h.myTeam) : col::white, 0.12f);
+    centerText(m, Bold, 54 + 16 * f, cy - 50 * s, b, col::white, 0);
+  } else if (h.annT > 0 && h.ann) {
+    centerText(m, Bold, 16, cy - 112 * s, h.ann, hex(h.annTone > 0 ? 0x8fe9ff : h.annTone < 0 ? 0xff8a7a : 0xffe3a8, clampf(h.annT * 2, 0, 1)), 0.1f);
+  }
+  if (h.medalT > 0 && h.medal && !h.dead && !h.showBoard) {  // baja, racha o asistencia
+    const float a = clampf(h.medalT * 2.5f, 0, 1);
+    centerText(m, Bold, 17, cy + 84 * s, h.medal, hex(0xffd27a, a), 0.1f);
+    if (h.medalSub) centerText(m, Reg, 12, cy + 103 * s, h.medalSub, hex(0xdfe8ee, a), 0.02f);
+  }
+  if (h.shielded && !h.dead && h.countdown <= 0) centerText(m, Bold, 12.5f, cy + 58 * s, "PROTEGIDO HASTA QUE DISPARES", hex(0xbff3ff, 0.88f + 0.12f * std::sin(h.time * 10)), 0.08f);
+  if (h.netBad) centerText(m, Bold, 14, cy - 136 * s, "CONEXI\xC3\x93N INESTABLE", hex(0xff6a5a, 0.65f + 0.35f * std::sin(h.time * 8)), 0.1f);
+  if (h.ping > 0) {
+    char b[16];
+    std::snprintf(b, sizeof b, "%d ms", h.ping);
+    textIn(Reg, 9.4f * s, cx + (h.showFps ? 30 : -30) * s, 60 * s, H - m.sb - 5 * s, b, pingCol(h.ping), Center);
   }
   if (h.prompt) {   // #prompt
     const float fpx = 13.1f * s, tw = textWidth(Reg, fpx, h.prompt), bw = tw + 1.6f * fpx, bh = 1.45f * fpx + 0.5f * fpx, x = cx - bw * 0.5f, y = cy + 40 * s;

@@ -15,13 +15,15 @@ constexpr float kSelfDamage = 0.5f;      // multiplicador del daño propio (cohe
 // Partida por equipos (6 contra 6)
 constexpr int kTeamSize = 6;             // combatientes por equipo (los puestos libres los ocupan bots)
 constexpr int kTeamKillLimit = 75;       // bajas del equipo para ganar
+constexpr float kCountdown = 3.0f;       // s de cuenta atrás al empezar la ronda
+constexpr float kSpawnShield = 1.5f;     // s sin recibir daño al reaparecer (se pierde al disparar)
 
 struct Vitals {
   float hp = kHealthMax, sh = kShieldMax;
   float regenAt = 0;     // instante (reloj de la partida, s) desde el que regenera
   float respawnAt = 0;   // instante en que reaparece (si dead)
   bool dead = false;
-  int kills = 0, deaths = 0;
+  int kills = 0, deaths = 0, assists = 0;
 
   void reset() { hp = kHealthMax; sh = kShieldMax; regenAt = 0; dead = false; }
   /// Aplica daño en el instante `now`. Devuelve true si esta herida mata.

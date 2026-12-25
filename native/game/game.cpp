@@ -550,7 +550,11 @@ void Game::updatePickups(float dt, InputState& in, bool pressPickup) {
 
 /* ---------- bucle ---------- */
 
-void Game::stepFixed(InputState& in, bool first) {
+void Game::stepFixed(InputState& input, bool first) {
+  stepMatch(kStep);
+  InputState still;  // durante la cuenta atrás solo se puede mirar
+  if (freezeT_ > 0) still.touch.enabled = input.touch.enabled;
+  InputState& in = freezeT_ > 0 ? still : input;
   const bool dead = pv_.dead;
   crouchK_ += ((!dead && in.crouch ? 1.0f : 0.0f) - crouchK_) * std::min(1.0f, kStep * 10.0f);
   ControllerParams cp = params_;
@@ -612,7 +616,7 @@ void Game::stepFixed(InputState& in, bool first) {
   if (nrole_ != NetRole::Client) pv_.tick(time_, kStep);  // en un cliente la vida llega por la red
   stepBots(kStep);
   if (dead) { deadT_ += kStep; if (time_ >= pv_.respawnAt && nrole_ != NetRole::Client) respawnActor(kPlayerId); }
-  if (((nrole_ == NetRole::Host && nStarted_) || nrole_ == NetRole::Off) && !roundOver_ && !useDummies_) {  // límite de tiempo de la partida (web: 600 s)
+  if (((nrole_ == NetRole::Host && nStarted_) || nrole_ == NetRole::Off) && !roundOver_ && !useDummies_ && freezeT_ <= 0) {  // límite de tiempo de la partida (web: 600 s)
     roundT_ -= kStep;
     if (roundT_ <= 0) {
       int best = 0;
@@ -919,7 +923,17 @@ void Game::render(const InputState& in) {
     const float fwdc = -sy * d.x - cy * d.z, rgt = cy * d.x - sy * d.z;
     hs.ind[i].ang = std::atan2(rgt, fwdc); hs.ind[i].a = h.t / 1.6f * 1.4f;
   }
-  for (int i = 0; i < 4; ++i) { hs.feed[i] = feed_[i].text; hs.feedA[i] = feed_[i].t > 0 ? feed_[i].t : 0; }
+  for (int i = 0; i < 4; ++i) {
+    const Feed& f = feed_[i];
+    hs.feed[i] = f.text; hs.feedA[i] = f.t > 0 ? f.t : 0;
+    if (f.kill) hs.feedKill[i] = {f.killer[0] ? f.killer : nullptr, f.victim, f.icon, f.kt, f.vt, f.head, f.me};
+  }
+  hs.countdown = freezeT_;
+  hs.medal = medal_; hs.medalSub = medalSub_; hs.medalT = medalT_;
+  hs.ann = ann_; hs.annT = annT_; hs.annTone = annTone_;
+  hs.killer = killerName_; hs.killerWpn = killerWpn_; hs.killerTeam = teams_ && killerId_ > 0 && killerId_ < actorCount() ? teamOf(killerId_) : -1;
+  hs.shielded = spawnShielded(kPlayerId);
+  if (nrole_ == NetRole::Client) { hs.ping = nPing_; hs.netBad = netSilence() > 1.5; }
   hs.time = time_; hs.showBoard = in.board; hs.showFps = !in.touch.enabled;
   hs.myKills = pv_.kills; hs.leadKills = pv_.kills; hs.leadMe = true;
   hs.timeSec = (int)std::ceil(std::max(0.0f, roundT_));
@@ -944,6 +958,7 @@ void Game::render(const InputState& in) {
     const int n = hs.nScores++;
     hs.scoreName[n] = actorName(i); hs.scoreKills[n] = vitalsOf(i).kills; hs.scoreMe[n] = i == 0;
     hs.scoreDeaths[n] = vitalsOf(i).deaths; hs.scoreTeam[n] = teamOf(i);
+    hs.scoreAssists[n] = vitalsOf(i).assists; hs.scorePing[n] = i ? bots_[(size_t)(i - 1)].ping : (nrole_ == NetRole::Client ? nPing_ : 0);
   }
   if (bots_.empty()) hs.nScores = 0;
   hs.teams = teams_ && !useDummies_; hs.myTeam = pteam_; hs.teamScore[0] = teamScore_[0]; hs.teamScore[1] = teamScore_[1]; hs.teamLimit = kTeamKillLimit;
