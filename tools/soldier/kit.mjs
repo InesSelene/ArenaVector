@@ -262,6 +262,7 @@ export class Buf {
       let n = norm(rot([prim.n[k][0] / s[0], prim.n[k][1] / s[1], prim.n[k][2] / s[2]], r));
       if (xf.post) { p = rot(p, xf.post); n = norm(rot(n, xf.post)); }
       p = v3.add(p, t);
+      if (xf.bulk) { const b = xf.bulk; p = [p[0] * b[0], p[1] * b[1], p[2] * b[2]]; n = norm([n[0] / b[0], n[1] / b[1], n[2] / b[2]]); }  // volumen por hueso (proporciones)
       if (xf.mir) { p[0] = -p[0]; n[0] = -n[0]; }
       p = v3.add(p, base);
       WP.push(p); WN.push(n);

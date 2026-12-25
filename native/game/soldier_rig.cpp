@@ -196,9 +196,12 @@ void animateSoldier(SoldierRig& s, const SoldierModel& M, const WeaponModel* wm,
   Mat4 breathe = Mat4::identity(); breathe.m[5] = 1 + br * 0.012f; breathe.m[10] = 1 + br * 0.008f;  // respiración
   const Mat4 Wtorso = mul(Whips, mul(mul(matT(0, 0.1f, 0), matR(torRX, torRY, torRZ)), breathe));
   const Mat4 Whead = mul(Wtorso, mul(matT(0, 0.82f, 0), matR(headRX, headRY, headRZ)));
-  const Mat4 WhipL = mul(Whips, mul(matT(-0.115f, -0.06f, 0), matR(h0, 0, hipZ0)));
+  // separación de las caderas desde el modelo (soldado v3: 0,13; v2: 0,115)
+  const int jhl = M.jointIndex("hip_L"), jhr = M.jointIndex("hip_R");
+  const float hipX = jhr >= 0 ? M.joint[jhr].t.x : 0.115f, hipXL = jhl >= 0 ? M.joint[jhl].t.x : -0.115f;
+  const Mat4 WhipL = mul(Whips, mul(matT(hipXL, -0.06f, 0), matR(h0, 0, hipZ0)));
   const Mat4 WkneeL = mul(WhipL, mul(matT(0, -0.44f, 0), matR(k0, 0, 0)));
-  const Mat4 WhipR = mul(Whips, mul(matT(0.115f, -0.06f, 0), matR(h1, 0, hipZ1)));
+  const Mat4 WhipR = mul(Whips, mul(matT(hipX, -0.06f, 0), matR(h1, 0, hipZ1)));
   const Mat4 WkneeR = mul(WhipR, mul(matT(0, -0.44f, 0), matR(k1, 0, 0)));
 
   // --- arma y brazos (espacio del torso)
