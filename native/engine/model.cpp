@@ -398,8 +398,10 @@ bool loadSoldierModel(SoldierModel& out, std::string& err) {
       for (size_t k = 0; k + 2 < ic; k += 3) {
         uint16_t t[3];
         std::memcpy(t, &b[io + k * 2], 6);
-        if (slot == 6) { out.idx.push_back(base + t[0]); out.idx.push_back(base + t[1]); out.idx.push_back(base + t[2]); }  // el plano del emblema (material E) viene con el sentido contrario al resto: no se invierte
-        else { out.idx.push_back(base + t[0]); out.idx.push_back(base + t[2]); out.idx.push_back(base + t[1]); }      // sentido invertido (espejo en z al dibujar)
+        // Mismo orden que el .glb: la piel ya lleva el espejo en z (flipZ en soldier_rig) y eso deja las caras hacia fuera.
+        // Antes se invertía (salvo el emblema) y el soldado se dibujaba del revés: se veían las caras interiores
+        // de cada pieza (botas como garras, piezas "sueltas").
+        out.idx.push_back(base + t[0]); out.idx.push_back(base + t[1]); out.idx.push_back(base + t[2]);
       }
       r.count = (uint32_t)out.idx.size() - r.first;
       piece->r.push_back(r);

@@ -178,6 +178,7 @@ Vec3 Game::spawnPosFor(int id, int spawn) const {
 void Game::respawnActor(int id) {
   const int si = pickSpawnFor(id);
   const Vec3 at = spawnPosFor(id, si);
+  matchSpawned(id);
   if (id == kPlayerId) {
     respawn(si);
     player_.pos = at;
@@ -195,6 +196,7 @@ void Game::respawnActor(int id) {
     b.ps = PlayerState{};
     b.ps.pos = at;
     b.tp = b.ps.pos; b.tvalid = true; b.tyaw = b.ps.yaw = yawOf(-s.x, -s.z); b.tpitch = 0;
+    b.snaps.clear(); ++b.spawnN;
     b.vit.reset(); b.st = Bot::Patrol; b.wpn.init(weapons_); b.crouch = false;
     netSpawned(id);
     return;
@@ -220,8 +222,10 @@ void Game::damageActor(int victim, float amt, int attacker, bool head, const Vec
   if (nrole_ == NetRole::Client || roundOver_) return;  // en un cliente decide el anfitrión; terminada la ronda ya no hay daño
   if (friends(victim, attacker)) return;  // sin fuego amigo
   Vitals& v = vitalsOf(victim);
-  if (v.dead || !(amt > 0)) return;
+  if (v.dead || !(amt > 0) || freezeT_ > 0) return;
   const bool self = victim == attacker;
+  if (!self && spawnShielded(victim)) return;  // recién aparecido
+  noteDamage(victim, attacker, amt);
   const bool killed = v.damage(amt, self, time_);
   if (victim == kPlayerId) {
     hurtFlash_ = 0.16f;
@@ -248,11 +252,8 @@ void Game::killActor(int victim, int attacker, bool head, const char* weapon) {
     const bool won = teams_ ? teamScore_[teamOf(attacker)] >= kTeamKillLimit : vitalsOf(attacker).kills >= kKillLimit;
     if (!useDummies_ && won && (screen_ == Screen::Playing || nrole_ == NetRole::Host)) pendingWinner_ = attacker;
   }
-  char b[48];
-  if (attacker >= 0 && attacker != victim && attacker < actorCount()) std::snprintf(b, sizeof b, "%s > %s%s", actorName(attacker), actorName(victim), head ? " *" : "");
-  else std::snprintf(b, sizeof b, "%s se ha caido (%s)", actorName(victim), weapon ? weapon : "");
-  addFeed(b);
-  if (attacker == kPlayerId && victim != kPlayerId) { killT_ = 0.45f; hitHead_ = head; audio().play(Snd::Kill); }
+  const unsigned assists = giveAssists(victim, attacker);
+  matchKill(victim, attacker, head, weapon, (assists & 1u) != 0);
   if (victim == kPlayerId) {
     deadT_ = 0;
     spawnDropAt(wpn_.cur(), player_.pos);  // en red solo el anfitrión suelta y difunde (`drop`)
@@ -262,7 +263,7 @@ void Game::killActor(int victim, int attacker, bool head, const char* weapon) {
     botFall(bt, attacker);
     spawnDropAt(bt.wpn.cur(), bt.ps.pos);
   }
-  netOnKill(victim, attacker, head, weapon);
+  netOnKill(victim, attacker, head, weapon, assists);
 }
 
 void Game::botHitSide(Bot& b, const Vec3& from) {
@@ -539,6 +540,7 @@ void Game::botShoot(Bot& b, int id) {
 /* ---------- IA ---------- */
 
 void Game::stepBots(float dt) {
+  if (nrole_ == NetRole::Client) hostClock_.step(time_, dt);
   for (int i = 0; i < (int)bots_.size(); ++i) {
     Bot& b = bots_[(size_t)i];
     const int id = i + 1;
@@ -553,7 +555,7 @@ void Game::stepBots(float dt) {
       if (time_ >= b.vit.respawnAt) respawnActor(id);
       continue;
     }
-    botThink(b, id, dt);
+    if (freezeT_ <= 0) botThink(b, id, dt);
   }
 }
 
@@ -842,13 +844,16 @@ void Game::drawBot(const Bot& b, int bi) {
     ModelPal pal[8];
     fillPal(pal, b.lo, teams_ ? b.team : -1);
     const float hit = clampf(b.flash / 0.12f, 0, 1);
+    const bool shielded = !b.vit.dead && spawnShielded(bi + 1);  // protección al reaparecer: brillo celeste que late
+    const Vec3 fl = shielded ? Vec3{0.45f, 0.9f, 1.0f} : Vec3{1.0f, 0.25f, 0.2f};
+    const float tint = shielded ? 0.4f + 0.15f * std::sin(time_ * 14.0f) : hit * 0.6f;
     r.setEmblem(b.lo.emblem);  // calcomanía del pecho (mismo color `ec` que la paleta 6)
     // con 12 soldados en pantalla, los lejanos (> 25 m, más con la mira) usan el modelo de pocos triángulos
     const Vec3 dc = b.ps.pos - player_.pos;
     const float farD = 25.0f * kBaseFov / std::max(fov_, 0.05f);
     const bool farLod = botLod_ > 0 && botFarGpu_[bi] >= 0 && dot(dc, dc) > farD * farD;
     setSoldierLook(r, b.lo);
-    r.drawModel(farLod ? botFarGpu_[bi] : botGpu_[bi], sout_.bones, SoldierModel::kJoints, pal, 8, {1.0f, 0.25f, 0.2f}, hit * 0.6f);
+    r.drawModel(farLod ? botFarGpu_[bi] : botGpu_[bi], sout_.bones, SoldierModel::kJoints, pal, 8, fl, tint);
     r.resetModelLook();
     r.setEmblem(-1);
     if (wm && !b.vit.dead) {
@@ -856,7 +861,7 @@ void Game::drawBot(const Bot& b, int bi) {
       weaponPose(wd ? wd->key : std::string(), sp.reload, b.muzzle > 0 ? 1.0f : 0.0f, false, pose);
       // la matriz del arma ya incluye el espejo en z: se le quita para reutilizar drawWeaponGlb
       Mat4 Z = Mat4::identity(); Z.m[10] = -1;
-      drawWeaponGlb(r, *wmodelLod(wd, wm), mul(sout_.weapon, Z), c1, pose, 0, {1.0f, 0.25f, 0.2f}, hit * 0.6f);
+      drawWeaponGlb(r, *wmodelLod(wd, wm), mul(sout_.weapon, Z), c1, pose, 0, fl, tint);
     }
     return;
   }

@@ -40,6 +40,7 @@ int main(int argc, char** argv) {
   bool touchArg = false, muteArg = false;
   std::string wavPath;
   Insets insetsArg;
+  std::string momentArg;
   int frames = 30, W = 1280, H = 720, fireFrames = 0, fireFrom = 0, reloadFrame = -1, spawnArg = -1;
   bool adsArg = false, lookBot = false;
   float timeArg = -1;
@@ -55,6 +56,7 @@ int main(int argc, char** argv) {
   bool autoBegin = false;
   std::string joinArg, ipArg;
   bool lineup = false, poses = false, boardArg = false;
+  float posesD = 3.8f;
   float drag[4] = {0, 0, 0, 0}; bool dragArg = false;
   int glesArg = 0;         // --gles 3|2: contexto OpenGL ES de Mesa (prueba los shaders de Android); 0 = GL 3.3 core
   bool gpuStrict = false, autoQ = false;  // --gpu-strict (con --gles 2): ES2 mínimo sin extensiones, como un Mali-400
@@ -105,8 +107,10 @@ int main(int argc, char** argv) {
     else if (a == "--net-wait") netWait = std::atoi(next());            // ms de espera por fotograma (las capturas van más rápido que la red)
     else if (a == "--grenade") grenadeFrame = std::atoi(next());       // pulsa GRANADA en ese fotograma
     else if (a == "--lineup") lineup = true;                           // en el último fotograma, los bots posan en fila delante de la cámara
+    else if (a == "--moment") momentArg = next();                       // capturas del ritmo de la partida: cuenta | baja | muerte | protegido
     else if (a == "--board") boardArg = true;                            // marcador completo abierto (capturas)
     else if (a == "--poses") poses = true;                             // fila de soldados quietos con poses: reposo, agachado, recarga, golpe, caída atrás, de rodillas
+    else if (a == "--poses-d" && i + 1 < argc) posesD = (float)std::atof(argv[++i]);  // distancia de la fila de --poses (m)
     else if (a == "--drag" && i + 1 < argc) { dragArg = std::sscanf(argv[++i], "%f,%f,%f,%f", &drag[0], &drag[1], &drag[2], &drag[3]) == 4; }  // arrastre en menús: pulsa en x0,y0, mueve a x1,y1 y suelta (fotogramas -60..-30)
     else if (a == "--gles") glesArg = std::atoi(next());
     else if (a == "--gpu-strict") gpuStrict = true;
@@ -299,10 +303,10 @@ int main(int argc, char** argv) {
         const int k = frame - (frames - 90);
         for (size_t i = 0; i < bs.size(); ++i) {
           auto& b = bs[i];
-          const float o = ((float)i - (float)(bs.size() - 1) * 0.5f) * 1.05f, d = 5.0f;
+          const float o = ((float)i - (float)(bs.size() - 1) * 0.5f) * 0.95f, d = posesD;
           const Vec3 q{P.x - sy * d + cy * o, P.y, P.z - cy * d - sy * o};
           b.remote = true; b.ps.pos = q; b.tp = q; b.ps.vel = {0, 0, 0};
-          b.ps.yaw = b.tyaw = yw + 3.14159f + (i % 2 ? 0.35f : -0.35f); b.ps.pitch = b.tpitch = 0;
+          b.ps.yaw = b.tyaw = yw + 3.14159f + (bs.size() == 1 ? 0.5f : (i % 2 ? 0.35f : -0.35f)); b.ps.pitch = b.tpitch = 0;
           b.vit.respawnAt = 1e9f;
           const int pz = (int)(i % 6);
           b.crouch = pz == 1;
@@ -310,6 +314,9 @@ int main(int argc, char** argv) {
           if (pz == 3 && k % 30 == 0) { b.flash = 0.12f; b.hitSide = (k / 30) % 2 ? 1.0f : -1.0f; }
           if ((pz == 4 || pz == 5) && k == 0) { b.vit.dead = true; b.fallDir = pz == 4 ? -1 : 0; b.fallRoll = 0.15f; }
         }
+      }
+      if (!momentArg.empty()) {
+        if (momentArg == "cuenta" ? frame == 1 : frame == frames - 20) game.debugMoment(momentArg.c_str());
       }
       if (lineup && frame == frames - 2) {
         auto& bs = game.botsMut();

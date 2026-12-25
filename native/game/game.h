@@ -114,6 +114,12 @@ class Game {
   const Vitals& vitals() const { return pv_; }
   Vitals& vitalsMut() { return pv_; }
   float gameTime() const { return time_; }
+  // --- ritmo de la partida (game/game_match.cpp) ---
+  float countdown() const { return freezeT_; }
+  bool spawnShielded(int id) const;
+  /// Cliente: ida y vuelta con el anfitrión en ms (0 = sin medir) y segundos sin noticias suyas.
+  int netPing() const { return nPing_; }
+  double netSilence() const { return nPongs_ ? std::max(0.0, net::nowSec() - nLastRx_) : 0.0; }
   /// Daño a un combatiente (0 = jugador). `from`: posición del atacante (indicador de dirección). Reglas de rules.h.
   void damageActor(int victim, float amt, int attacker, bool head, const Vec3& from, const char* weapon);
   Vitals& vitalsOf(int id) { return id == kPlayerId ? pv_ : bots_[(size_t)(id - 1)].vit; }
@@ -144,6 +150,7 @@ class Game {
   void endMatch(int winner);
   /// Reparte bajas de prueba para la captura de resultados.
   void debugScores();
+  void debugMoment(const char* kind);   // capturas: cuenta | baja | muerte | protegido
   void drawTeamResults(float k);
   /// true cuando se pidió salir (atrás en el menú principal).
   bool wantsQuit() const { return quit_; }
@@ -309,7 +316,21 @@ class Game {
   HitInd hitInd_[4];
   int hitIndN_ = 0;
   float hurtFlash_ = 0, deadT_ = 0;
-  struct Feed { char text[48] = ""; float t = 0; };
+  struct Feed { char text[48] = ""; float t = 0; bool kill = false, head = false, me = false; char killer[20] = "", victim[20] = "", icon[16] = ""; int kt = -1, vt = -1; };
+  // --- ritmo de la partida (game_match.cpp) ---
+  struct DmgBy { float amt = 0, t = -99; };
+  DmgBy dmgBy_[kMaxActors][kMaxActors];   // [víctima][atacante]: para las asistencias
+  float freezeT_ = 0, spawnAt_[kMaxActors] = {}, medalT_ = 0, annT_ = 0, annPrevT_ = 600, lastKillT_ = -99;
+  int lastCount_ = 0, streak_ = 0, multi_ = 0, killerId_ = -1, annLead_ = 0, annTone_ = 0, annTop_ = 0;
+  char medal_[32] = "", medalSub_[24] = "", ann_[48] = "", killerName_[20] = "", killerWpn_[32] = "";
+  void startCountdown(float sec);
+  void matchSpawned(int id);
+  void noteDamage(int victim, int attacker, float amt);
+  unsigned giveAssists(int victim, int attacker);
+  void matchKill(int victim, int attacker, bool head, const char* weapon, bool iAssist);
+  void medal(const char* title, const char* sub);
+  void announce(const char* text, int tone);   // tone: 1 a favor, -1 en contra, 0 neutro
+  void stepMatch(float dt);
   Feed feed_[4];
   bool nAmbOk_ = false;                   // cliente: ambiente recibido del anfitrión (se reaplica al recargar el mapa)
   float nAmbP_ = 0, nAmbT_ = 0;
@@ -344,6 +365,10 @@ class Game {
   bool nStarted_ = false, roundOver_ = false;
   std::string nErr_, nRoom_, nMap_;
   float nErrT_ = 0, nSendT_ = 0, nPsT_ = 0, nEndT_ = 0, roundT_ = 600, nFallCd_ = 0, nHelloT_ = 0;
+  NetClock hostClock_;                      // cliente: reloj del anfitrión
+  int nSpawnN_ = 0, nPing_ = 0;             // cliente: nº de aparición propia y ping
+  bool nPongs_ = false;                     // cliente: el anfitrión contesta a `ping`
+  double nLastRx_ = 0, nNextPing_ = 0, nLastUpd_ = 0;
   int nHostBots_ = kMaxBots, nMulti_ = 0;   // nMulti_: página de la pantalla Multijugador (menu_net.cpp)
   std::string ipText_;
   void (*mcHook_)(bool) = nullptr;
@@ -368,7 +393,9 @@ class Game {
   void netFx(int actor, const WeaponDef& d, const Vec3& muzzle, const Vec3* ends, int n);
   void netSpawned(int actor);
   void netSendSpawns();
-  void netOnKill(int victim, int attacker, bool head, const char* weapon);
+  void netOnKill(int victim, int attacker, bool head, const char* weapon, unsigned assists);
+  void netSnap(Bot& b, NetClock& clk, const nlohmann::json& j);
+  void netAlive(double now);   // `ping`, silencio y conexiones caídas
   void netEnded(int winner);
   void netNewRound();
   void stepRemote(Bot& b, int id, float dt);
@@ -395,7 +422,7 @@ class Game {
   bool sceneOrbit() const { return menuOrbit() || screen_ == Screen::Customize; }
   bool menuOrbit() const { return screen_ == Screen::Menu || screen_ == Screen::Maps || (screen_ == Screen::Settings && settingsBack_ == Screen::Menu); }
   void menuCamera(CameraView& cam);   // órbita del menú web (ArcRotateCamera alrededor del soldado)
-  struct ResultRow { const char* name = ""; int kills = 0, deaths = 0, team = 0; bool me = false; };
+  struct ResultRow { const char* name = ""; int kills = 0, deaths = 0, assists = 0, team = 0; bool me = false; };
   bool iWon() const { return teams_ ? resTeam_ == pteam_ : resWinner_ == kPlayerId; }
   ResultRow res_[kMaxActors];
   int resN_ = 0, resWinner_ = 0, pendingWinner_ = -1;

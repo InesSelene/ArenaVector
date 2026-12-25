@@ -8,6 +8,7 @@
 #pragma once
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -82,7 +83,8 @@ class Rudp {
   size_t pending() const { return out_.size() + win_.size() * 1000; }
 
  private:
-  struct Seg { uint32_t seq; std::string data; double sent; };
+  struct Seg { uint32_t seq; std::string data; double sent; int tries = 0; bool acked = false; };
+  void resend(Seg& s, double now);
   void sendPkt(char type, uint32_t seq, const std::string& payload);
   int fd_ = -1;
   uint32_t rip_ = 0; uint16_t rport_ = 0;
@@ -90,6 +92,8 @@ class Rudp {
   uint32_t nextSeq_ = 1, expect_ = 1;
   std::string out_, in_;
   std::deque<Seg> win_;
+  std::map<uint32_t, std::string> ooo_;   // segmentos que llegaron antes que uno perdido
+  double srtt_ = 0, rttvar_ = 0;          // ida y vuelta medida (0 = sin medir)
   double t0_ = 0, lastRx_ = 0, lastTx_ = 0, lastProbe_ = 0;
 };
 

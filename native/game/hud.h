@@ -33,9 +33,19 @@ struct HudState {
   Ind ind[4];
   const char* feed[4] = {nullptr, nullptr, nullptr, nullptr};  // últimas bajas
   float feedA[4] = {0, 0, 0, 0};
+  struct Kill { const char *killer = nullptr, *victim = nullptr, *icon = nullptr; int kt = -1, vt = -1; bool head = false, me = false; };
+  Kill feedKill[4];          // si `victim` no es nulo, la línea es una baja: nombres con el color de su equipo y arma en medio
+  // --- ritmo de la partida ---
+  float countdown = 0;       // s hasta empezar la ronda (0 = en juego)
+  const char* medal = nullptr; const char* medalSub = nullptr; float medalT = 0;   // baja, racha o asistencia propia
+  const char* ann = nullptr; float annT = 0; int annTone = 0;                       // aviso del marcador
+  const char* killer = nullptr; const char* killerWpn = nullptr; int killerTeam = -1;  // quién te eliminó
+  bool shielded = false;     // protección al reaparecer
+  int ping = 0;              // ms (0 = sin medir o anfitrión)
+  bool netBad = false;       // hace rato que no llega nada del anfitrión
   int nScores = 0;           // marcador completo
   const char* scoreName[12] = {};
-  int scoreKills[12] = {}, scoreDeaths[12] = {}, scoreTeam[12] = {};
+  int scoreKills[12] = {}, scoreDeaths[12] = {}, scoreAssists[12] = {}, scorePing[12] = {}, scoreTeam[12] = {};
   bool scoreMe[12] = {};
   bool teams = false;        // 6 contra 6: marcador azul/rojo
   int myTeam = 0, teamScore[2] = {0, 0}, teamLimit = 75;

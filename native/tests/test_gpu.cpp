@@ -50,7 +50,20 @@ int main() {
   CHECK(rec("Mali-G710 MC10", 8000) == 2);        // Dimensity 9000
   CHECK(rec("Mali-G68 MC4", 6000) == 1);          // Dimensity 900 / Exynos 1280
   CHECK(rec("Samsung Xclipse 940", 8000) == 2);   // Exynos 2400
-  CHECK(rec("Adreno (TM) 660", 8000, 2) == 0);    // contexto GLES2: siempre Baja
+  CHECK(rec("Adreno (TM) 660", 8000, 2) == 0);
+  CHECK(rec("Adreno (TM) 830", 11121) == 2);      // Snapdragon 8 Elite (Xiaomi 2510DPC44G)
+  CHECK(rec("Adreno (TM) 840", 12000) == 2);      // 8 Elite Gen 5
+  CHECK(rec("Adreno (TM) 825", 8000) == 2);       // 8s Gen 4
+  CHECK(rec("Adreno (TM) 810", 8000) == 1);       // 7s Gen 3
+  CHECK(rec("Adreno (TM) 750", 12000) == 2);      // 8 Gen 3
+  CHECK(rec("Adreno (TM) 710", 6000) == 1);       // 7 Gen 1
+  CHECK(rec("Mali-G925-Immortalis MC12", 12000) == 2);  // Dimensity 9400
+  CHECK(rec("Mali-G720 MC7", 8000) == 2);         // Dimensity 8300
+  CHECK(rec("Mali-G615 MC2", 8000) == 1);         // Dimensity 7300
+  CHECK(rec("Mali-G57 MC2", 6000) == 0);          // Dimensity 6100+
+  CHECK(rec("Samsung Xclipse 950", 12000) == 2);  // Exynos 2500
+  CHECK(rec("Samsung Xclipse 540", 8000) == 1);   // Exynos 1480
+  CHECK(rec("PowerVR D-Series DXT-48-1536", 12000) == 2);  // Tensor G5    // contexto GLES2: siempre Baja
 
   CHECK(socVendorOf("mt6768", "mt6768", "") == "MediaTek");
   CHECK(socVendorOf("ums9230", "ums9230_1h10", "") == "Unisoc");

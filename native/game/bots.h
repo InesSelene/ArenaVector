@@ -2,6 +2,7 @@
 // Usan el mismo WeaponState que el jugador (cadencia, recarga, ráfaga, calor) y el mismo grafo de navegación (game/nav.h).
 #pragma once
 #include "controller.h"
+#include "interp.h"
 #include "loadout.h"
 #include "rules.h"
 #include "vmath.h"
@@ -49,6 +50,12 @@ struct Bot {
   Vec3 tp;                       // destino recibido por la red (se suaviza hacia él)
   float tyaw = 0, tpitch = 0;
   bool tvalid = false, tair = false;
+  SnapBuf snaps;                 // últimos estados recibidos (interp.h)
+  NetClock clk;                  // anfitrión: reloj de este jugador
+  int spawnN = 0;                // anfitrión: nº de aparición; descarta estados anteriores a ella
+  int ping = 0;                  // ms de ida y vuelta con el anfitrión
+  double lastRx = 0;             // anfitrión: último mensaje recibido (reloj real)
+  bool pings = false;            // manda `ping`: se le puede exigir que siga vivo
   char wk[12] = "";              // clave del arma que lleva (red)
   State st = Patrol;
   // --- navegación ---
