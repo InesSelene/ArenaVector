@@ -1,19 +1,19 @@
 {
   "triangulos": {
-    "bajo": 1867,
-    "medio": 6654,
-    "alto": 12616
+    "bajo": 1855,
+    "medio": 6668,
+    "alto": 12722
   },
   "peorCombinacion": {
-    "bajo": 2047,
-    "medio": 7224,
-    "alto": 13856
+    "bajo": 2035,
+    "medio": 7238,
+    "alto": 13962
   },
   "porPieza": {
     "base": [
-      1200,
-      4028,
-      7514
+      1188,
+      4042,
+      7620
     ],
     "chest0": [
       122,
@@ -131,9 +131,9 @@
       527
     ]
   },
-  "vertices": 52401,
-  "glbBytes": 1372692,
-  "glbMB": 1.309,
+  "vertices": 52571,
+  "glbBytes": 1376068,
+  "glbMB": 1.312,
   "presupuesto": {
     "bajo": 3500,
     "medio": 7500,
