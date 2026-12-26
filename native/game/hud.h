@@ -72,6 +72,8 @@ float hudText(Renderer& r, float x, float y, float scale, const char* s, float c
 float hudTextWidth(const char* s, float scale);
 void hudTextCentered(Renderer& r, float cx, float y, float scale, const char* s, float cr, float cg, float cb, float ca);
 
+/// Dibuja solo los controles táctiles, sin partida (editor de controles). `selected` = elemento resaltado (TouchBtn o kTouchJoy; -1 = ninguno).
+void drawTouchControls(Renderer& r, const TouchHud& t, int selected);
 /// Dibuja crosshair, munición, barras, marcadores, botones táctiles y la mira telescópica. Se llama entre beginFrame y endFrame.
 void drawHud(Renderer& r, const HudState& h, const InputState& in);
 

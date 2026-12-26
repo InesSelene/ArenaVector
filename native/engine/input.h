@@ -4,7 +4,7 @@
 namespace av {
 
 /// Botones táctiles del lado derecho (posición y radio en píxeles de pantalla).
-enum TouchBtn { BtnFire = 0, BtnAds, BtnReload, BtnSwitch, BtnPickup, BtnJump, BtnGrenade, BtnMelee, BtnCrouch, BtnPause, BtnBoard, BtnCount };
+enum TouchBtn { BtnFire = 0, BtnAds, BtnReload, BtnSwitch, BtnPickup, BtnJump, BtnGrenade, BtnMelee, BtnCrouch, BtnPause, BtnBoard, BtnFireL, BtnCount };  // BtnFireL = segundo FUEGO a la izquierda (opcional)
 /// x, y = centro; r = radio (los botones son círculos; PAUSA se dibuja como cuadrado redondeado del mismo radio). on = interruptor activo (MIRA, AGACHAR).
 struct TouchButton { float x = 0, y = 0, r = 0; bool down = false, visible = true, on = false; };
 
@@ -17,7 +17,9 @@ struct TouchHud {            // lo que el HUD dibuja para el control táctil (An
   float joyBaseX = 0, joyBaseY = 0, joyKnobX = 0, joyKnobY = 0, joyRadius = 0;
   float hintX = 0, hintY = 0, hintR = 0;  // círculo de ayuda del joystick (dónde aparece)
   float joyZoneX = 0;                     // el joystick flotante nace a la izquierda de esta x
-  float unit = 1;                         // píxeles por «px CSS» de la web (escala del HUD táctil)
+  float unit = 1;                         // píxeles por unidad de diseño (alto de diseño / 400)
+  float opacity = 0.85f;                  // opacidad de los controles (ajuste del jugador)
+  bool adsHold = false;                   // MIRA: false = tocar para alternar, true = apuntar mientras se mantiene
   TouchButton btn[BtnCount];
 };
 

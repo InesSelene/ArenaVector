@@ -30,6 +30,7 @@
 #include "diag.h"
 #include "game.h"
 #include "gpu.h"
+#include "touch_input.h"
 #include "touch_layout.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "arenavector", __VA_ARGS__)
@@ -46,13 +47,6 @@ using namespace av;
 
 namespace {
 
-struct Pointer {
-  enum Role { None, Joy, Look, Button, Menu } role = None;
-  int id = -1;
-  float lastX = 0, lastY = 0;
-  int button = -1;  // TouchBtn pulsado (role == Button)
-};
-
 struct App {
   android_app* app = nullptr;
   Game game;
@@ -66,7 +60,7 @@ struct App {
   int w = 0, h = 0;
   bool hasWindow = false, resumed = false, focused = false;
   // táctil
-  Pointer ptrs[10];
+  TouchInput touch;
   double lastTime = 0;
   int swapInterval = 1;
   int api = 3;              // GLES del contexto actual (3 o 2)
@@ -186,15 +180,7 @@ void stopGL() {
   g.hasWindow = false;
 }
 
-void resetTouch() {
-  for (auto& p : g.ptrs) p = Pointer{};
-  g.in.moveX = g.in.moveY = 0;
-  g.in.jump = g.in.fire = g.in.ads = g.in.crouch = false;
-  g.in.touch.btn[BtnAds].on = g.in.touch.btn[BtnCrouch].on = false;
-  g.in.touch.joyActive = false;
-  if (g.in.uiHeld) { g.in.uiHeld = false; g.in.uiRelease = true; }
-  for (auto& b : g.in.touch.btn) b.down = false;
-}
+void resetTouch() { g.touch.cancel(g.in); }
 
 /// Márgenes seguros (muesca, esquinas redondeadas) vía JNI: Window.getDecorView().getRootWindowInsets().getDisplayCutout().getSafeInsetXxx() (API 28+).
 /// Si algo falla (API < 28, sin muesca) devuelve false y se usa un margen conservador (3 % del ancho a los lados).
@@ -332,83 +318,7 @@ void layoutTouch() {
   Insets ins;
   if (!queryInsets(g.app, ins)) { ins.l = ins.r = g.w * 0.03f; ins.t = ins.b = 0; }  // margen conservador si no hay datos
   g.in.insets = ins;
-  layoutTouchHud(g.in.touch, (float)g.w, (float)g.h, ins);
-}
-
-/// Botón bajo (x, y) o -1. Se usa un radio algo mayor que el dibujado para que sea fácil de pulsar.
-int hitButton(float x, float y) {
-  const TouchHud& t = g.in.touch;
-  for (int b = 0; b < BtnCount; ++b) {
-    const TouchButton& k = t.btn[b];
-    if (!k.visible || k.r <= 0) continue;
-    float dx = x - k.x, dy = y - k.y;
-    if (dx * dx + dy * dy < k.r * k.r * 1.44f) return b;
-  }
-  return -1;
-}
-
-void pressButton(int b, bool down) {
-  TouchHud& t = g.in.touch;
-  t.btn[b].down = down;
-  switch (b) {
-    case BtnFire: g.in.fire = down; if (down) g.in.firePress = true; break;
-    case BtnAds: if (down) { g.in.ads = !g.in.ads; t.btn[b].on = g.in.ads; } break;  // alterna (más cómodo en táctil)
-    case BtnMelee: if (down) g.in.meleePress = true; break;
-    case BtnCrouch: if (down) { g.in.crouch = !g.in.crouch; t.btn[b].on = g.in.crouch; } break;  // alterna, como en la web
-    case BtnPause: if (down) g.in.backPress = true; break;
-    case BtnBoard: g.in.board = down; break;
-    case BtnJump: g.in.jump = down; break;
-    case BtnReload: if (down) g.in.reloadPress = true; break;
-    case BtnSwitch: if (down) g.in.switchPress = true; break;
-    case BtnPickup: if (down) g.in.pickupPress = true; break;
-    case BtnGrenade: if (down) g.in.grenadePress = true; break;
-    default: break;
-  }
-}
-
-void touchDown(int slot, int id, float x, float y) {
-  if (g.game.screen() != Game::Screen::Playing) {  // menús: el toque es un clic; el primer dedo se sigue para arrastrar (pestañas)
-    g.in.uiX = x; g.in.uiY = y; g.in.uiTap = true;
-    if (!g.in.uiHeld) { Pointer& p = g.ptrs[slot]; p.id = id; p.role = Pointer::Menu; p.lastX = x; p.lastY = y; g.in.uiHeld = true; }
-    return;
-  }
-  Pointer& p = g.ptrs[slot];
-  p.id = id; p.lastX = x; p.lastY = y; p.button = -1;
-  TouchHud& t = g.in.touch;
-  const int b = hitButton(x, y);
-  if (b >= 0) { p.role = Pointer::Button; p.button = b; pressButton(b, true); }
-  else if (x < t.joyZoneX) { p.role = Pointer::Joy; t.joyActive = true; t.joyBaseX = t.joyKnobX = x; t.joyBaseY = t.joyKnobY = y; }
-  else p.role = Pointer::Look;
-}
-
-void touchMove(Pointer& p, float x, float y) {
-  TouchHud& t = g.in.touch;
-  if (p.role == Pointer::Menu) { g.in.uiX = x; g.in.uiY = y; p.lastX = x; p.lastY = y; return; }
-  // Mirar: zona libre derecha y también arrastrando sobre FUEGO (disparar y apuntar a la vez).
-  if (p.role == Pointer::Look || (p.role == Pointer::Button && p.button == BtnFire)) {
-    g.in.lookDX += (x - p.lastX) * 1.5f;
-    g.in.lookDY += (y - p.lastY) * 1.5f;
-  } else if (p.role == Pointer::Joy) {
-    float dx = x - t.joyBaseX, dy = y - t.joyBaseY, len = std::sqrt(dx * dx + dy * dy);
-    if (len > t.joyRadius) { dx *= t.joyRadius / len; dy *= t.joyRadius / len; len = t.joyRadius; }
-    t.joyKnobX = t.joyBaseX + dx; t.joyKnobY = t.joyBaseY + dy;
-    float k = len / t.joyRadius;
-    if (k < 0.12f) { g.in.moveX = g.in.moveY = 0; }
-    else { g.in.moveX = dx / t.joyRadius; g.in.moveY = -dy / t.joyRadius; }
-  }
-  p.lastX = x; p.lastY = y;
-}
-
-void touchUp(Pointer& p) {
-  if (p.role == Pointer::Menu) { g.in.uiHeld = false; g.in.uiRelease = true; }
-  if (p.role == Pointer::Joy) { g.in.moveX = g.in.moveY = 0; g.in.touch.joyActive = false; }
-  else if (p.role == Pointer::Button && p.button >= 0) pressButton(p.button, false);
-  p = Pointer{};
-}
-
-int findSlot(int id) {
-  for (int i = 0; i < 10; ++i) if (g.ptrs[i].id == id && g.ptrs[i].role != Pointer::None) return i;
-  return -1;
+  layoutTouchHud(g.in.touch, (float)g.w, (float)g.h, ins, g.game.touchConfig());
 }
 
 int32_t onInput(android_app*, AInputEvent* ev) {
@@ -425,24 +335,17 @@ int32_t onInput(android_app*, AInputEvent* ev) {
   switch (action) {
     case AMOTION_EVENT_ACTION_DOWN:
     case AMOTION_EVENT_ACTION_POINTER_DOWN: {
-      int id = AMotionEvent_getPointerId(ev, index);
-      int slot = -1;
-      for (int i = 0; i < 10; ++i) if (g.ptrs[i].role == Pointer::None) { slot = i; break; }
-      if (slot >= 0) touchDown(slot, id, AMotionEvent_getX(ev, index), AMotionEvent_getY(ev, index));
+      g.touch.down(g.in, g.game.screen() == Game::Screen::Playing, AMotionEvent_getPointerId(ev, index), AMotionEvent_getX(ev, index), AMotionEvent_getY(ev, index));
       return 1;
     }
     case AMOTION_EVENT_ACTION_MOVE: {
       const size_t n = AMotionEvent_getPointerCount(ev);
-      for (size_t i = 0; i < n; ++i) {
-        int slot = findSlot(AMotionEvent_getPointerId(ev, i));
-        if (slot >= 0) touchMove(g.ptrs[slot], AMotionEvent_getX(ev, i), AMotionEvent_getY(ev, i));
-      }
+      for (size_t i = 0; i < n; ++i) g.touch.move(g.in, AMotionEvent_getPointerId(ev, i), AMotionEvent_getX(ev, i), AMotionEvent_getY(ev, i));
       return 1;
     }
     case AMOTION_EVENT_ACTION_UP:
     case AMOTION_EVENT_ACTION_POINTER_UP: {
-      int slot = findSlot(AMotionEvent_getPointerId(ev, index));
-      if (slot >= 0) touchUp(g.ptrs[slot]);
+      g.touch.up(g.in, AMotionEvent_getPointerId(ev, index));
       return 1;
     }
     case AMOTION_EVENT_ACTION_CANCEL:

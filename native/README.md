@@ -202,3 +202,11 @@ Sustituye a lo que dicen los apartados anteriores sobre luz, texturas y cielo de
 - **Fluidez**: `Renderer::adaptResolution` baja la resolución de render (hasta el 60 %) cuando el fotograma no llega al objetivo y la recupera después; el HUD va siempre a resolución nativa. MSAA resuelto en la memoria de la GPU (`EXT_multisampled_render_to_texture`) y profundidad descartada. Ya no hay bucle de luces de punto por píxel.
 - **Sombra de soldados**: el mapa dinámico sigue a la cámara (60 m) en vez de cubrir todo el mapa.
 - **Menú**: el soldado posa en un sitio despejado del mapa (`clearShowcase`). La visión nocturna ya no tiñe la imagen de verde.
+
+## Hecho (HUD cómodo para móvil)
+
+- **Disposición** (`game/touch_layout.*`): ya no copia la web. FUEGO va donde descansa el pulgar derecho, con MIRA, SALTO, AGACHAR, RECARGA, GRANADA y GOLPE en anillo y ARMA/RECOGER en un segundo arco; el joystick en reposo es un aro tenue. Medidas en unidades de diseño (pantalla = 400 de alto).
+- **Toques** (`game/touch_input.*`, sin dependencias de Android): gana el botón más cercano, se puede girar la cámara arrastrando desde cualquier botón de combate, el joystick sigue al dedo y no tiene salto en la zona muerta, SALTO pone de pie, y la sensibilidad es proporcional a la pantalla (no a los píxeles). Al morir se sueltan MIRA y AGACHAR.
+- **Información** (`game/hud.cpp`): en táctil el radar va en la esquina y el arma en una tarjeta baja a su lado; el aro de RECARGA es el cargador, GRANADA lleva el número y ARMA muestra la silueta y las balas de la otra arma. En PC el panel no cambia.
+- **Editor** (`game/menu_touch.cpp`, `Screen::HudEdit`): Ajustes o Pausa > CONTROLES. Posición y tamaño (70-150 %) de cada control, opacidad, FUEGO izquierdo y MIRA tocar/mantener; se guarda en `ajustes.txt` (`hud=`).
+- Prueba `controles_tactiles`. Capturas: `--touch`, `--crouch`, `--hudedit N`, `--hudcfg "1;85;1;0"`.

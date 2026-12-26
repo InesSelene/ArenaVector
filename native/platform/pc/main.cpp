@@ -37,7 +37,9 @@ static void usage() {
 
 int main(int argc, char** argv) {
   std::string mapId = "kepler", dataDir = ARENA_DATA_DIR, shotPath, posArg, weaponArg;
-  bool touchArg = false, muteArg = false;
+  bool touchArg = false, muteArg = false, crouchArg = false;
+  int hudSel = -1;
+  std::string hudCfg;
   std::string wavPath;
   Insets insetsArg;
   std::string momentArg;
@@ -92,6 +94,9 @@ int main(int argc, char** argv) {
     else if (a == "--weather") weatherArg = next();                    // rain|snow|ash|fog|clear
     else if (a == "--insets") std::sscanf(next(), "%f,%f,%f,%f", &insetsArg.l, &insetsArg.t, &insetsArg.r, &insetsArg.b);  // márgenes seguros en px
     else if (a == "--touch") touchArg = true;  // dibuja los controles táctiles (vista previa de Android)
+    else if (a == "--hudedit") { screenArg = "hudedit"; hudSel = std::atoi(next()); touchArg = true; }  // editor de controles con un elemento elegido (-1 = ninguno)
+    else if (a == "--hudcfg") hudCfg = next();                          // ajustes de los controles táctiles (texto de la clave hud=)
+    else if (a == "--crouch") crouchArg = true;                         // agachado (capturas)
     else if (a == "--menu") screenArg = "menu";                          // capturas de las pantallas de menú
     else if (a == "--maps") screenArg = "maps";
     else if (a == "--settings") screenArg = "settings";
@@ -219,9 +224,11 @@ int main(int argc, char** argv) {
     if (c != std::string::npos) { port = std::atoi(ip.c_str() + c + 1); ip.resize(c); }
     if (!game.netJoin(ip, port, err)) { std::fprintf(stderr, "No se pudo conectar: %s\n", err.c_str()); return 1; }
   }
+  if (!hudCfg.empty()) game.setTouchConfig(hudCfg);
   if (multiPage >= 0) game.openMulti(multiPage, ipArg);
   if (!screenArg.empty()) {  // capturas de menús
     if (screenArg == "results") game.debugScores();
+    else if (screenArg == "hudedit") { game.setScreen(Game::Screen::Paused); game.openHudEdit(hudSel); }
     else if (screenArg == "custom") game.openCustomize(customCat);
     else if (screenArg == "armory") game.openArmory(armoryWeapon, armorySlot);
     else game.setScreen(screenArg == "menu" ? Game::Screen::Menu : screenArg == "maps" ? Game::Screen::Maps : screenArg == "settings" ? Game::Screen::Settings : Game::Screen::Paused);
@@ -229,7 +236,7 @@ int main(int argc, char** argv) {
   InputState in;
   if (touchArg) {  // misma disposición que en Android (game/touch_layout.cpp); --insets l,t,r,b simula una muesca
     in.insets = insetsArg;
-    layoutTouchHud(in.touch, (float)W, (float)H, in.insets);
+    layoutTouchHud(in.touch, (float)W, (float)H, in.insets, game.touchConfig());
   }
   bool keys[SDL_NUM_SCANCODES] = {false};
   if (!shot) SDL_SetRelativeMouseMode(SDL_TRUE);
@@ -288,6 +295,7 @@ int main(int argc, char** argv) {
     if (shot) {  // guion de captura
       in.fire = frame >= fireFrom && frame < fireFrames;
       in.ads = adsArg;
+      if (touchArg) { in.crouch = crouchArg; in.touch.btn[BtnCrouch].on = crouchArg; in.touch.btn[BtnAds].on = adsArg; in.touch.btn[BtnFire].down = in.fire; }
       if (frame == reloadFrame) in.reloadPress = true;
       if (frame == grenadeFrame) in.grenadePress = true;
       if (dragArg) {

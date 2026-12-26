@@ -19,6 +19,7 @@ void clampSettings(Settings& s) {
   if (s.name.empty()) s.name = "Soldado";
   if (s.loP.size() > 16) s.loP.clear();
   if (s.loS.size() > 16) s.loS.clear();
+  if (s.hud.size() > 600) s.hud.clear();
   if (s.lastIp.size() > 21) s.lastIp.resize(21);
   for (char& c : s.lastIp) if (!((c >= '0' && c <= '9') || c == '.' || c == ':')) c = '.';
   for (char& c : s.name) if (c == '\n' || c == '\r' || c == '"' || c == '\\') c = '_';
@@ -46,6 +47,7 @@ bool loadSettings(const std::string& path, Settings& s) {
     else if (!std::strcmp(line, "ws")) s.loS = v;
     else if (!std::strcmp(line, "name")) s.name = v;
     else if (!std::strcmp(line, "ip")) s.lastIp = v;
+    else if (!std::strcmp(line, "hud")) s.hud = v;
   }
   std::fclose(f);
   clampSettings(s);
@@ -58,6 +60,7 @@ bool saveSettings(const std::string& path, const Settings& s) {
   std::fprintf(f, "quality=%d\nqa=%d\nsens=%.2f\nvol=%d\nfps=%d\nmap=%s\nname=%s\n", s.quality, s.qAuto ? 1 : 0, (double)s.sens, s.vol, s.fpsCap, s.map.c_str(), s.name.c_str());
   if (!s.loJson.empty()) std::fprintf(f, "lo=%s\n", s.loJson.c_str());
   if (!s.lastIp.empty()) std::fprintf(f, "ip=%s\n", s.lastIp.c_str());
+  if (!s.hud.empty()) std::fprintf(f, "hud=%s\n", s.hud.c_str());
   if (!s.armJson.empty()) std::fprintf(f, "arm=%s\n", s.armJson.c_str());
   if (!s.loP.empty()) std::fprintf(f, "wp=%s\n", s.loP.c_str());
   if (!s.loS.empty()) std::fprintf(f, "ws=%s\n", s.loS.c_str());

@@ -26,6 +26,7 @@
 #include "renderer.h"
 #include "rules.h"
 #include "settings.h"
+#include "touch_layout.h"
 #include "weapon.h"
 #include "weather.h"
 #include "lan.h"
@@ -135,7 +136,7 @@ class Game {
   const Loadout& loadoutOf(int id) const { return id == kPlayerId ? lo_ : bots_[(size_t)(id - 1)].lo; }
 
   // --- menús y partida (game/menu.cpp) ---
-  enum class Screen { Playing, Menu, Maps, Settings, Paused, Results, Customize, Armory, Multi };
+  enum class Screen { Playing, Menu, Maps, Settings, Paused, Results, Customize, Armory, Multi, HudEdit };
   static constexpr int kKillLimit = 15;  // límite de bajas de la web (rules.js)
   Screen screen() const { return screen_; }
   void setScreen(Screen s) { screen_ = s; }
@@ -152,6 +153,10 @@ class Game {
   void debugScores();
   void debugMoment(const char* kind);   // capturas: cuenta | baja | muerte | protegido
   void drawTeamResults(float k);
+  /// Editor de los controles táctiles (game/menu_touch.cpp): se abre desde Ajustes y desde la pausa.
+  void openHudEdit(int selected = -1);
+  void setTouchConfig(const std::string& text);   // capturas y pruebas
+  const TouchConfig& touchConfig() const { return touchCfg_; }
   /// true cuando se pidió salir (atrás en el menú principal).
   bool wantsQuit() const { return quit_; }
   const std::string& mapId() const { return map_.id; }
@@ -402,6 +407,18 @@ class Game {
   void simIdle(float dt);
   bool loadMapFor(const std::string& id);
   bool startMatchOn(const std::string& id);
+  TouchConfig touchCfg_;            // controles táctiles del jugador (Settings::hud)
+  Screen hudBack_ = Screen::Settings;
+  Insets insets_;
+  TouchHud ed_;                     // disposición que enseña el editor
+  int edSel_ = -1;                  // elemento elegido (TouchBtn o kTouchJoy; -1 = todos)
+  bool edDrag_ = false, edMoved_ = false;
+  float edDX_ = 0, edDY_ = 0, edX0_ = 0, edY0_ = 0;
+  void layoutHudEdit();  // menu_touch.cpp
+  void drawHudEdit();
+  void hudEditInput(const InputState& in);
+  bool hudEditAction(int id);
+  void saveTouchConfig();
   void layoutMulti();    // menu_net.cpp
   void drawMulti();
   void drawRoomTeams(float k, float y0);

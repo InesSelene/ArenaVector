@@ -699,10 +699,13 @@ void Game::simIdle(float dt) {  // en red la partida sigue corriendo con el men�
 void Game::update(float dt, InputState& in) {
   if (dt > 1e-4f) fps_ += (1.0f / dt - fps_) * 0.05f;
   netUpdate(dt);
+  if (in.touch.enabled && renderer_.width() > 0) layoutTouchHud(in.touch, (float)renderer_.width(), (float)renderer_.height(), in.insets, touchCfg_);
+  insets_ = in.insets;
   if (screen_ != Screen::Playing) {  // menús: la simulación está en pausa; el fondo es la escena congelada con la cámara girando despacio
     menuT_ += dt;
     amb_.update(dt > 0.1f ? 0.1f : dt);
-    const bool live = nrole_ != NetRole::Off && nStarted_ && (screen_ == Screen::Paused || screen_ == Screen::Results || (screen_ == Screen::Settings && settingsBack_ == Screen::Paused));
+    const bool live = nrole_ != NetRole::Off && nStarted_ && (screen_ == Screen::Paused || screen_ == Screen::Results || ((screen_ == Screen::Settings || (screen_ == Screen::HudEdit && hudBack_ == Screen::Settings)) && settingsBack_ == Screen::Paused) ||
+                                                                 (screen_ == Screen::HudEdit && hudBack_ == Screen::Paused));
     if (live) simIdle(dt); else time_ += dt > 0.1f ? 0.1f : dt;
     if (screen_ == Screen::Customize || screen_ == Screen::Armory) player_.yaw += dt * 0.12f;
     layoutUi();
@@ -724,6 +727,7 @@ void Game::update(float dt, InputState& in) {
         }
       }
     };
+    if (screen_ == Screen::HudEdit) hudEditInput(in);
     // Personalizar: la fila de pestañas se arrastra con el dedo (o el ratón); un toque sin mover elige la pestaña al soltar
     const float dtc = dt > 0.1f ? 0.1f : dt, kk = uiDesignH((float)renderer_.width(), (float)renderer_.height()) / 720.0f;
     const bool strip = screen_ == Screen::Customize && tabMax_ > 0 && in.uiX >= tabStrip_[0] && in.uiX <= tabStrip_[2] && in.uiY >= tabStrip_[1] && in.uiY <= tabStrip_[3];
@@ -751,6 +755,10 @@ void Game::update(float dt, InputState& in) {
     return;
   }
   if (in.backPress) { in.backPress = false; handleBack(); return; }
+  if (in.touch.enabled && pv_.dead) {  // al caer se sueltan los interruptores: se reaparece de pie y sin apuntar
+    in.ads = in.crouch = false;
+    in.touch.btn[BtnAds].on = in.touch.btn[BtnCrouch].on = false;
+  }
   // Vista: se aplica por fotograma (menor latencia) y se consume. Con zoom la sensibilidad baja en proporción.
   amb_.update(dt > 0.1f ? 0.1f : dt);
   const float sens = lookSensitivity * set_.sens * (fov_ / kBaseFov);
