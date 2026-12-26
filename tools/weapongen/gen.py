@@ -34,9 +34,9 @@ MATS = {
     'tcPrev': dict(base=(0.01, 0.07, 0.34)),     # color del equipo (lo sustituye el motor)
     'wGlass': dict(base=(0.06, 0.12, 0.16)),  # cristal de las miras
     'gShell': dict(base=(0.62, 0.16, 0.12)),     # cartucho de escopeta
-    'hGlove': dict(base=(0.045, 0.047, 0.045)),  # guante tactico (tela y cuero sintetico)
-    'hPad': dict(base=(0.11, 0.115, 0.11)),      # protector de nudillos
-    'hCuff': dict(base=(0.06, 0.065, 0.06)),     # puno elastico de la manga
+    'hGlove': dict(base=(0.085, 0.075, 0.058)),  # guante tactico (tela y cuero sintetico)
+    'hPad': dict(base=(0.035, 0.035, 0.035)),      # protector de nudillos
+    'hCuff': dict(base=(0.04, 0.042, 0.04)),     # puno elastico de la manga
     'hSleeve': dict(base=(0.085, 0.095, 0.075)), # manga del traje
 }
 MAT_ORDER = ['wAnod', 'wSteel', 'wPoly', 'tcPrev', 'wVoid', 'gEm', 'wLite', 'wGlass', 'gShell', 'hGlove', 'hPad', 'hCuff', 'hSleeve']

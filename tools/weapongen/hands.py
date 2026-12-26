@@ -85,6 +85,12 @@ def _arc(c, rx, rz, a0, a1, n, y=0.0, dy=0.0, grow=0.0):
 FR = 0.0088  # radio de un dedo con guante
 
 
+def knuckles(n, r):
+    """Radios a lo largo de un dedo: nudillos algo mas gruesos y punta mas fina."""
+    base = [1.08, 1.0, 1.07, 0.96, 1.04, 0.95, 0.92, 0.88, 0.85]
+    return [r * base[min(i, len(base) - 1)] for i in range(n)]
+
+
 def hand_right(lod=False):
     """Agarre de la empunadura (inclinada hacia atras 0.28 rad como pistol_grip)."""
     p = Part()
@@ -95,7 +101,7 @@ def hand_right(lod=False):
     for i, y in enumerate((-0.012, -0.034, -0.055)):
         r = FR * (1 - 0.07 * i)
         pts = [(0.034, y + 0.004, -0.004)] + _arc((0, y, 0.004), 0.027, 0.033, -10, 205, 7)
-        tube(g, 'hGlove', pts, r, seg)
+        tube(g, 'hGlove', pts, knuckles(len(pts), r), seg)
     # dedo indice: por el lado derecho hasta el gatillo y doblado sobre el
     tube(g, 'hGlove', [(0.034, 0.012, 0.0), (0.03, 0.018, 0.035), (0.018, 0.022, 0.058), (0.004, 0.012, 0.07)], FR, seg)
     # dorso de la mano (lado derecho) con protector de nudillos
@@ -108,6 +114,7 @@ def hand_right(lod=False):
     p.merge(g.transformed(rot(rx=0.28)))
     # muneca, puno de la manga y antebrazo (salen hacia la camara: atras, abajo y a la derecha)
     tube(p, 'hGlove', [(0.026, -0.05, -0.05), (0.034, -0.075, -0.09)], [0.026, 0.026], seg, caps=False)
+    tube(p, 'hPad', [(0.029, -0.059, -0.064), (0.031, -0.065, -0.074)], [0.0285, 0.0285], seg, caps=False)  # correa
     tube(p, 'hCuff', [(0.034, -0.073, -0.086), (0.038, -0.085, -0.11), (0.042, -0.094, -0.13)], [0.031, 0.034, 0.034], 10 if not lod else 7, caps=False)
     tube(p, 'tcPrev', [(0.042, -0.094, -0.13), (0.044, -0.098, -0.14)], [0.0345, 0.0345], 10 if not lod else 7, caps=False)
     tube(p, 'hSleeve', [(0.044, -0.098, -0.14), (0.07, -0.15, -0.26), (0.1, -0.21, -0.42)], [0.036, 0.041, 0.047], 10 if not lod else 7, caps=False)
@@ -130,7 +137,7 @@ def hand_left_vert(lod=False):
     for i, y in enumerate((0.012, -0.012, -0.034, -0.055)):
         r = FR * (1 - 0.06 * i)
         pts = [(0.03, y + 0.004, -0.004)] + _arc((0, y, 0.0), 0.022, 0.024, -10, 205, 7)
-        tube(g, 'hGlove', pts, r, seg)
+        tube(g, 'hGlove', pts, knuckles(len(pts), r), seg)
     box(g, 'hGlove', (0.032, -0.02, -0.014), (0.022, 0.085, 0.06), bevel=0.009)
     box(g, 'hPad', (0.042, -0.016, -0.006), (0.006, 0.06, 0.03), bevel=0.0025)
     box(g, 'hGlove', (0.01, -0.024, -0.03), (0.045, 0.08, 0.022), bevel=0.01)
@@ -154,7 +161,7 @@ def _hand_left(lod=False):
     for i, z in enumerate((0.036, 0.014, -0.008, -0.028)):
         r = FR * (1 - 0.05 * abs(i - 1))
         pts = [(-0.012, -0.012, z - 0.012), (0.012, -0.012, z - 0.004), (0.03, 0.002, z), (0.034, 0.024, z), (0.03, 0.04, z)]
-        tube(p, 'hGlove', pts, r, seg)
+        tube(p, 'hGlove', pts, knuckles(len(pts), r), seg)
     # palma bajo el guardamanos
     box(p, 'hGlove', (-0.012, -0.022, -0.004), (0.05, 0.026, 0.085), bevel=0.011)
     # dorso (lado izquierdo, abajo) con protector
@@ -164,6 +171,7 @@ def _hand_left(lod=False):
     tube(p, 'hGlove', [(-0.03, -0.02, -0.04), (-0.036, 0.0, -0.02), (-0.034, 0.016, 0.01), (-0.03, 0.022, 0.034)], [0.011, 0.0105, 0.0095, 0.009], seg)
     # muneca y antebrazo hacia atras, abajo y a la izquierda
     tube(p, 'hGlove', [(-0.026, -0.03, -0.05), (-0.04, -0.05, -0.09)], [0.025, 0.025], seg, caps=False)
+    tube(p, 'hPad', [(-0.03, -0.036, -0.062), (-0.034, -0.042, -0.073)], [0.0275, 0.0275], seg, caps=False)  # correa
     tube(p, 'hCuff', [(-0.038, -0.048, -0.086), (-0.046, -0.058, -0.11), (-0.052, -0.066, -0.13)], [0.03, 0.033, 0.033], 10 if not lod else 7, caps=False)
     tube(p, 'tcPrev', [(-0.052, -0.066, -0.13), (-0.055, -0.07, -0.14)], [0.0335, 0.0335], 10 if not lod else 7, caps=False)
     tube(p, 'hSleeve', [(-0.055, -0.07, -0.14), (-0.13, -0.11, -0.25), (-0.24, -0.16, -0.4)], [0.035, 0.04, 0.046], 10 if not lod else 7, caps=False)

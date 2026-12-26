@@ -482,7 +482,7 @@ void Game::netHostMsg(int conn, const json& j) {
         Vec3 q;
         const json tmp = json{{"q", (*ea)[i]}};
         if (!v3(tmp, "q", q)) continue;
-        fx_.tracer(o, q, def->rgb(), def->pellets > 1 ? 0.016f : 0.025f, 0.07f);
+        if (def->type == "beam" || def->key == "rail") fx_.tracer(o, q, def->rgb(), 0.03f, 0.05f); else fx_.bullet(o, q, 0.011f);
         fe.push_back(wire(q));
       }
       b.muzzle = 0.06f; lastShot_[id] = time_;
@@ -647,7 +647,7 @@ void Game::netClientMsg(const json& j) {
     for (size_t i = 0; i < ea->size() && i < 8; ++i) {
       Vec3 q;
       const json tmp = json{{"q", (*ea)[i]}};
-      if (v3(tmp, "q", q)) fx_.tracer(o, q, def->rgb(), def->pellets > 1 ? 0.016f : 0.025f, 0.07f);
+      if (v3(tmp, "q", q)) { if (def->type == "beam" || def->key == "rail") fx_.tracer(o, q, def->rgb(), 0.03f, 0.05f); else fx_.bullet(o, q, 0.011f); }
     }
     if (a > 0) bots_[(size_t)(a - 1)].muzzle = 0.06f;
     shotSound(*def, volAt(a > 0 ? bots_[(size_t)(a - 1)].ps.pos : o), num(j, "sp") > 0.5f);

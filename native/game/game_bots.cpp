@@ -522,8 +522,9 @@ void Game::botShoot(Bot& b, int id) {
     const float dist = h.kind == RayResult::None ? std::min(def.range, 120.0f) : h.dist;
     const Vec3 end = eye + d * dist;
     if (nEnds < 8) ends[nEnds++] = end;
-    fx_.tracer(eye + d * 0.7f + Vec3{0, -0.25f, 0}, end, col, def.pellets > 1 ? 0.016f : 0.025f, 0.07f);
-    if (h.kind == RayResult::World) fx_.impact(end, h.normal, col, 2, p < 3);
+    if (def.type == "beam" || def.key == "rail") fx_.tracer(eye + d * 0.7f + Vec3{0, -0.25f, 0}, end, col, 0.03f, 0.05f);
+    else if (tracerN_++ % 3 == 0) fx_.bullet(eye + d * 0.7f + Vec3{0, -0.25f, 0}, end, 0.011f);
+    if (h.kind == RayResult::World) fx_.impact(end, h.normal, def.type == "beam" || def.key == "rail" ? col : Vec3{1.0f, 0.75f, 0.42f}, 2, p < 3);
     else if (h.kind == RayResult::Actor && h.actor >= 0 && h.actor < kMaxActors) {
       acc[h.actor] += def.dmg * D.dmg * (h.head ? def.head : 1.0f);
       hd[h.actor] |= h.head;

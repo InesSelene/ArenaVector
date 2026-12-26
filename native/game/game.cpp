@@ -328,7 +328,9 @@ void Game::fireShot() {
   if (d.hasProjectile) { spawnProjectile(o, wpn_.jitter(dir, sp)); shotSound(d, 1.0f, false); return; }
   const Vec3 col = d.rgb();
   const bool beam = d.type == "beam", rail = d.key == "rail";
-  const float width = beam ? 0.04f : (rail ? 0.07f : (d.pellets > 1 ? 0.016f : 0.025f)), life = rail ? 0.25f : (beam ? 0.05f : 0.07f);
+  const float width = beam ? 0.022f : 0.035f, life = rail ? 0.18f : 0.05f;  // solo armas de energía; las balas usan Fx::bullet
+  const Vec3 spk = beam || rail ? col : Vec3{1.0f, 0.75f, 0.42f};  // chispas: color del arma solo en armas de energía
+  const bool showTr = beam || rail || (d.pellets > 1 ? true : (tracerN_++ % 3 == 0));  // trazadora 1 de cada 3 balas
   float acc[kMaxDummies] = {};
   bool headAcc[kMaxDummies] = {};
   float accA[kMaxActors] = {};
@@ -345,8 +347,9 @@ void Game::fireShot() {
     const float dist = h.kind == RayResult::None ? std::min(d.range, 120.0f) : h.dist;
     const Vec3 end = o + dd * dist;
     if (shotEndN_ < 8) shotEnd_[shotEndN_++] = end;
-    fx_.tracer(muzzle_, end, col, width, life);
-    if (h.kind == RayResult::World) fx_.impact(end, h.normal, col, beam ? 2 : (p < 3 ? 5 : 2), !beam && p < 3);
+    if (beam || rail) fx_.tracer(muzzle_, end, col, width, life);
+    else if (showTr && p < 3) fx_.bullet(muzzle_, end, d.pellets > 1 ? 0.008f : 0.011f);
+    if (h.kind == RayResult::World) fx_.impact(end, h.normal, spk, beam ? 2 : (p < 3 ? 5 : 2), !beam && p < 3);
     else if (h.kind == RayResult::Actor && h.actor >= 0 && h.actor < kMaxActors) {
       accA[h.actor] += d.dmg * (h.head ? d.head : 1.0f);
       headA[h.actor] |= h.head;
