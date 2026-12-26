@@ -806,7 +806,7 @@ void Game::fillPal(ModelPal pal[8], const Loadout& lo, int team) const {
   pal[2] = {0.212f, 0.235f, 0.267f, 0};
   pal[3] = {0.169f, 0.188f, 0.216f, 0};
   pal[4] = {vz.x, vz.y, vz.z, 1.0f};
-  pal[5] = {vz.x * 0.75f, vz.y * 0.75f, vz.z * 0.75f, 1.0f};
+  pal[5] = {vz.x * 0.6f, vz.y * 0.6f, vz.z * 0.6f, 0.38f};  // visor: cristal tintado con brillo propio a medias (antes una franja plana de neón) y reflejos del entorno
   pal[6] = {ec.x, ec.y, ec.z, 1.0f};
   pal[7] = pal[0];
 }

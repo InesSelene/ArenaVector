@@ -194,8 +194,19 @@ void Game::layoutUi() {
       row(0, "JUGAR PRÁCTICA", Play, menuSel_ == 0);
       row(1, "MULTIJUGADOR", OpenMulti, menuSel_ == 1);
       row(2, "MAPA", PickMap, menuSel_ == 2, mapLbl);
-      row(3, "ARMADURA", OpenCustom, menuSel_ == 3);
-      row(4, "ARMERO", OpenArmory, menuSel_ == 4);
+      // resumen de lo que lleva el jugador junto a cada fila (como el mapa): se ve de un vistazo sin entrar
+      static char armLbl[48], wpnLbl[64];
+      std::snprintf(armLbl, sizeof armLbl, "%s", (size_t)lo_.helmet < cdata_.helmets.size() ? ui::upper(cdata_.helmets[(size_t)lo_.helmet].c_str()) : "");
+      {
+        const WeaponDef* w0 = pw_.find(loadoutKey(0));
+        const WeaponDef* w1 = pw_.find(loadoutKey(1));
+        std::string a0 = w0 ? ui::upper(w0->shortName.c_str()) : "";
+        const std::string a1 = w1 ? ui::upper(w1->shortName.c_str()) : "";
+        if (!a1.empty()) a0 += (a0.empty() ? "" : " + ") + a1;
+        std::snprintf(wpnLbl, sizeof wpnLbl, "%s", a0.c_str());
+      }
+      row(3, "ARMADURA", OpenCustom, menuSel_ == 3, armLbl);
+      row(4, "ARMERO", OpenArmory, menuSel_ == 4, wpnLbl);
       row(5, "AJUSTES", OpenSettings, menuSel_ == 5);
       break;
     }
@@ -434,7 +445,11 @@ void Game::drawUi() {
     ui::textIn(ui::Reg, 20 * k, px + 92 * k, 300 * k, py + 62 * k, "SOLDADO  |  NIVEL 1", ui::col::dim, ui::Left, 3 * k, true);
     ui::textIn(ui::Semi, 28 * k, px + pw - 190 * k, 150 * k, py + 28 * k, "0", ui::col::ink, ui::Right, 0, false);
     ui::textIn(ui::Reg, 17 * k, px + pw - 36 * k, 30 * k, py + 33 * k, "cR", ui::col::dim, ui::Left, 0, false);
-    ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 632 * k, "6 contra 6 con bots en el mapa elegido.", ui::col::dim, ui::Left, 0, true);
+    {  // la línea de ayuda describe la fila elegida
+      static const char* const kHelp[6] = {"6 contra 6 con bots en el mapa elegido.", "Partidas por Wi-Fi o por internet con otros jugadores.", "Elige dónde se juega (o uno al azar).",
+                                           "Casco, pecho, hombreras, emblema, colores y acabado.", "Armas principal y secundaria, miras y accesorios.", "Calidad gráfica, sensibilidad, volumen y FPS."};
+      ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 632 * k, kHelp[std::max(0, std::min(5, menuSel_))], ui::col::dim, ui::Left, 0, true);
+    }
     if (nErrT_ > 0 && !nErr_.empty()) ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 670 * k, ui::upper(nErr_.c_str()), ui::col::warm, ui::Left, 1 * k, true);
   }
   if (screen_ == Screen::Paused) ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 490 * k, "Partida en pausa.", ui::col::dim, ui::Left, 0, true);

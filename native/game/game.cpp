@@ -733,7 +733,18 @@ void Game::update(float dt, InputState& in) {
     const bool strip = screen_ == Screen::Customize && tabMax_ > 0 && in.uiX >= tabStrip_[0] && in.uiX <= tabStrip_[2] && in.uiY >= tabStrip_[1] && in.uiY <= tabStrip_[3];
     if (screen_ != Screen::Customize) { tabDrag_ = false; tabVel_ = 0; }
     if (in.uiTap && strip && !tabDrag_) { tabDrag_ = true; tabMoved_ = false; tabX0_ = tabLastX_ = in.uiX; tabY0_ = in.uiY; tabS0_ = tabScroll_; tabVel_ = 0; }
-    else if (in.uiTap && !tabDrag_) tapAt(in.uiX, in.uiY);
+    else if (in.uiTap && !tabDrag_ && screen_ == Screen::Customize && in.uiX < tabStrip_[0] && !spinDrag_) {
+      spinDrag_ = true; spinMoved_ = false; spinX0_ = spinLastX_ = in.uiX; spinY0_ = in.uiY; spin0_ = custSpin_; spinVel_ = 0;
+    } else if (in.uiTap && !tabDrag_) tapAt(in.uiX, in.uiY);
+    if (screen_ != Screen::Customize) spinDrag_ = false;
+    if (spinDrag_) {  // girar el soldado: 360° por cada ~1,4 anchos de pantalla de diseño
+      const float dx = in.uiX - spinX0_, kr = 6.2832f / (1800.0f * kk);
+      if (std::fabs(dx) > 8.0f * kk) spinMoved_ = true;
+      if (spinMoved_) { custSpin_ = spin0_ + dx * kr; spinVel_ += ((in.uiX - spinLastX_) * kr / std::max(dtc, 1e-3f) - spinVel_) * 0.5f; }
+      spinLastX_ = in.uiX;
+      if (!in.uiHeld || in.uiRelease) { spinDrag_ = false; if (!spinMoved_) { spinVel_ = 0; tapAt(spinX0_, spinY0_); } }
+    } else if (std::fabs(spinVel_) > 0.05f) { custSpin_ += spinVel_ * dtc; spinVel_ *= std::exp(-4.0f * dtc); }
+    else spinVel_ = 0;
     if (tabDrag_) {
       const float dx = in.uiX - tabX0_;
       if (std::fabs(dx) > 10.0f * kk) tabMoved_ = true;
@@ -817,7 +828,7 @@ void Game::menuCamera(CameraView& cam) {
     static const float kR[4] = {1.6f, 2.1f, 2.3f, 4.3f}, kY[4] = {1.62f, 1.2f, 0.45f, 0.9f};
     const int v = kView[std::max(0, std::min(7, custCat_))];
     tr = kR[v]; ty = kY[v]; tx = (touch ? -1.5f : -1.0f) * (tr / 4.3f);
-    alpha = 1.5708f - 0.45f + std::sin(menuT_ * 0.35f) * 0.25f;
+    alpha = 1.5708f - 0.45f + std::sin(menuT_ * 0.35f) * 0.25f - custSpin_;  // custSpin_: giro con el dedo
   }
   const float dt = std::max(0.0f, std::min(0.1f, menuT_ - camT_));
   camT_ = menuT_;
