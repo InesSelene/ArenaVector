@@ -81,6 +81,11 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
     WeaponModel lod;  // versión ligera para tercera persona (bots, jugadores remotos y armas del suelo); opcional
     if (loadGlbModel("weapons/lod/" + d.key + ".glb", d.key, lod, e2)) wlods_.push_back(std::move(lod));
   }
+  if (hands_[0].v.empty()) for (int i = 0; i < 3; ++i) {
+    static const char* kHand[3] = {"hand_r", "hand_l", "hand_lv"};
+    std::string e2;
+    if (!loadGlbModel(std::string("weapons/hands/") + kHand[i] + ".glb", kHand[i], hands_[i], e2)) std::printf("[arena] aviso: %s\n", e2.c_str());
+  }
   if (!att_.loaded) { std::string e2; if (!loadWeaponAtt(att_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str()); }
   if (shop_.v.empty()) { std::string e2; if (!loadGlbModel("ui/workshop.glb", "workshop", shop_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str());
     else { const size_t n = shop_.idx.size(); shop_.idx.reserve(n * 2); for (size_t i = 0; i + 2 < n; i += 3) { shop_.idx.push_back(shop_.idx[i]); shop_.idx.push_back(shop_.idx[i + 2]); shop_.idx.push_back(shop_.idx[i + 1]); } } }  // doble cara: la sala y la mesa se ven desde cualquier lado
@@ -190,6 +195,7 @@ void Game::uploadModels() {
   wcache_.clear();  // los modelos de accesorios se vuelven a componer y subir bajo demanda
   for (WeaponModel& w : wmods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
   for (WeaponModel& w : wlods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
+  for (WeaponModel& h : hands_) if (!h.v.empty()) h.gpu = renderer_.createModel(h.v.data(), (int)h.v.size(), h.idx.data(), (int)h.idx.size());
   if (!shop_.v.empty()) shop_.gpu = renderer_.createModel(shop_.v.data(), (int)shop_.v.size(), shop_.idx.data(), (int)shop_.idx.size());
   if (soldierOk_) {
     soldier_.gpu = renderer_.createModel(soldier_.v.data(), (int)soldier_.v.size(), nullptr, 0);
@@ -322,7 +328,9 @@ void Game::fireShot() {
   if (d.hasProjectile) { spawnProjectile(o, wpn_.jitter(dir, sp)); shotSound(d, 1.0f, false); return; }
   const Vec3 col = d.rgb();
   const bool beam = d.type == "beam", rail = d.key == "rail";
-  const float width = beam ? 0.04f : (rail ? 0.07f : (d.pellets > 1 ? 0.016f : 0.025f)), life = rail ? 0.25f : (beam ? 0.05f : 0.07f);
+  const float width = beam ? 0.022f : 0.035f, life = rail ? 0.18f : 0.05f;  // solo armas de energía; las balas usan Fx::bullet
+  const Vec3 spk = beam || rail ? col : Vec3{1.0f, 0.75f, 0.42f};  // chispas: color del arma solo en armas de energía
+  const bool showTr = beam || rail || (d.pellets > 1 ? true : (tracerN_++ % 3 == 0));  // trazadora 1 de cada 3 balas
   float acc[kMaxDummies] = {};
   bool headAcc[kMaxDummies] = {};
   float accA[kMaxActors] = {};
@@ -339,8 +347,9 @@ void Game::fireShot() {
     const float dist = h.kind == RayResult::None ? std::min(d.range, 120.0f) : h.dist;
     const Vec3 end = o + dd * dist;
     if (shotEndN_ < 8) shotEnd_[shotEndN_++] = end;
-    fx_.tracer(muzzle_, end, col, width, life);
-    if (h.kind == RayResult::World) fx_.impact(end, h.normal, col, beam ? 2 : (p < 3 ? 5 : 2), !beam && p < 3);
+    if (beam || rail) fx_.tracer(muzzle_, end, col, width, life);
+    else if (showTr && p < 3) fx_.bullet(muzzle_, end, d.pellets > 1 ? 0.008f : 0.011f);
+    if (h.kind == RayResult::World) fx_.impact(end, h.normal, spk, beam ? 2 : (p < 3 ? 5 : 2), !beam && p < 3);
     else if (h.kind == RayResult::Actor && h.actor >= 0 && h.actor < kMaxActors) {
       accA[h.actor] += d.dmg * (h.head ? d.head : 1.0f);
       headA[h.actor] |= h.head;
@@ -990,7 +999,8 @@ void Game::renderFrame(const InputState& in) {
     vp.speed = std::sqrt(player_.vel.x * player_.vel.x + player_.vel.z * player_.vel.z); vp.time = time_; vp.grounded = player_.grounded;
     vp.melee = meleeT_ > 0 ? meleeT_ / 0.55f : 0;
     vp.wm = wmodelPlayer(vp.def); vp.flash = flashT_ / 0.06f; vp.flashRot = flashRot_; vp.heat = wpn_.cur().heat; vp.empty = wpn_.cur().ammo <= 0;
-    if (vp.def) { const AttachCfg ac = armoryCfg(vp.def->key); const auto dop = adata_.defOptic.find(vp.def->key); vp.ocular = (!ac.opt[0].empty() ? ac.opt[0] : (dop != adata_.defOptic.end() ? dop->second : std::string())) == "acog"; }
+    for (int i = 0; i < 3; ++i) vp.hands[i] = hands_[i].gpu >= 0 ? &hands_[i] : nullptr;
+    if (vp.def) { const AttachCfg ac = armoryCfg(vp.def->key); const auto dop = adata_.defOptic.find(vp.def->key); vp.ocular = (!ac.opt[0].empty() ? ac.opt[0] : (dop != adata_.defOptic.end() ? dop->second : std::string())) == "acog"; vp.vgrip = ac.opt[4] == "vert" || ac.opt[4] == "angled"; }
     renderer_.beginViewmodel(cam, kViewmodelFov, 0.02f, 6.0f);
     muzzle_ = drawViewmodel(renderer_, camToWorldMatrix(cam.eye, cam.yaw, cam.pitch), vp);
     renderer_.flushViewmodel();

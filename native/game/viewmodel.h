@@ -26,6 +26,8 @@ struct ViewmodelParams {
   bool empty = false;  // cargador vacío (la pistola deja la corredera atrás)
   bool ocular = false;  // mira con ocular (ACOG): al apuntar del todo se oculta el arma y el HUD dibuja el ocular
   const WeaponModel* wm = nullptr;  // modelo .glb del arma (si falta se usa el procedural)
+  const WeaponModel* hands[3] = {nullptr, nullptr, nullptr};  // manos con guante y manga (data/weapons/hands/hand_r, hand_l, hand_lv)
+  bool vgrip = false;  // empuñadura vertical montada: la mano izquierda la agarra (hand_lv)
 };
 
 /// Dibuja un arma .glb. `base` = modelo (espacio de Babylon, +z = cañón) -> mundo SIN el espejo en z (se añade aquí).

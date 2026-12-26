@@ -19,6 +19,11 @@ void Fx::tracer(const Vec3& a, const Vec3& b, const Vec3& col, float width, floa
   t = Tracer{a, b, col, width, life, 0, true};
 }
 
+void Fx::bullet(const Vec3& a, const Vec3& b, float width) {
+  Tracer& t = tr_[trN_++ % kTracers];
+  t = Tracer{a, b, {1.0f, 0.78f, 0.45f}, width, length(b - a) / kBulletSpeed + 0.02f, 0, true, true};
+}
+
 void Fx::spark(const Vec3& p, const Vec3& v, const Vec3& col, float life, float size) {
   Spark& s = sp_[spN_++ % kSparks];
   s = Spark{p, v, col, 0, life, size, true};
@@ -38,7 +43,7 @@ void Fx::impact(const Vec3& p, const Vec3& n, const Vec3& col, int spark_, bool 
     const Vec3 r{rng_.uni() - 0.5f, rng_.uni() - 0.2f, rng_.uni() - 0.5f};
     spark(p + n * 0.02f, (n * 2.2f + r * 3.0f) * (0.6f + rng_.uni() * 0.8f), col, 0.18f + rng_.uni() * 0.16f, 0.022f);
   }
-  glow(p + n * 0.03f, col, 0.09f, 0.16f);
+  glow(p + n * 0.03f, col, 0.07f, 0.1f);
 }
 
 void Fx::hitSpark(const Vec3& p, const Vec3& back, const Vec3& col, int spark_) {
@@ -104,16 +109,27 @@ void Fx::draw(Renderer& r, const Vec3& eye) {
     const Vec3 ab = t.b - t.a;
     const float len = length(ab);
     if (len < 0.05f) continue;
-    const Vec3 dir = ab * (1.0f / len), mid = (t.a + t.b) * 0.5f;
+    const Vec3 dir = ab * (1.0f / len);
+    Vec3 pa = t.a, pb = t.b;
+    float aTail, aHead;
+    if (t.streak) {  // trazo corto (2.5 m) que avanza a kBulletSpeed
+      const float head = std::min(len, t.t * kBulletSpeed), tail = std::max(0.0f, head - 2.5f);
+      if (head - tail < 0.05f) continue;
+      pa = t.a + dir * tail; pb = t.a + dir * head;
+      aTail = 0.0f; aHead = head >= len ? 0.0f : 0.75f;
+    } else {
+      const float f = 1.0f - t.t / t.life;
+      aTail = 0.2f * f; aHead = 0.8f * f;
+    }
+    const Vec3 mid = (pa + pb) * 0.5f;
     Vec3 side = cross(dir, mid - eye);
     if (length(side) < 1e-5f) continue;
     side = normalize(side);
-    const float f = 1.0f - t.t / t.life;
-    const float wa = std::max(t.width, length(t.a - eye) * 0.0035f) * 0.5f, wb = std::max(t.width, length(t.b - eye) * 0.0035f) * 0.5f;
-    const float aTail = 0.25f * f, aHead = 1.0f * f;
+    const float grow = t.streak ? 0.0012f : 0.002f;
+    const float wa = std::max(t.width, length(pa - eye) * grow) * 0.5f, wb = std::max(t.width, length(pb - eye) * grow) * 0.5f;
     const Vec3 c = t.col, w{c.x * 0.5f + 0.5f, c.y * 0.5f + 0.5f, c.z * 0.5f + 0.5f};
-    r.fxVertex(true, t.a + side * wa, c.x, c.y, c.z, aTail); r.fxVertex(true, t.a - side * wa, c.x, c.y, c.z, aTail); r.fxVertex(true, t.b + side * wb, w.x, w.y, w.z, aHead);
-    r.fxVertex(true, t.b + side * wb, w.x, w.y, w.z, aHead); r.fxVertex(true, t.a - side * wa, c.x, c.y, c.z, aTail); r.fxVertex(true, t.b - side * wb, w.x, w.y, w.z, aHead);
+    r.fxVertex(true, pa + side * wa, c.x, c.y, c.z, aTail); r.fxVertex(true, pa - side * wa, c.x, c.y, c.z, aTail); r.fxVertex(true, pb + side * wb, w.x, w.y, w.z, aHead);
+    r.fxVertex(true, pb + side * wb, w.x, w.y, w.z, aHead); r.fxVertex(true, pa - side * wa, c.x, c.y, c.z, aTail); r.fxVertex(true, pb - side * wb, w.x, w.y, w.z, aHead);
   }
   // chispas: cuadrados orientados a la cámara
   for (const auto& s : sp_) {
