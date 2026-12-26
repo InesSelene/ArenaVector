@@ -500,9 +500,9 @@ void Game::pickConsumed(int idx) {
 /// Anfitrión: concede un arma a un jugador remoto si sigue disponible y está cerca (`grant` de Game.js) y le envía `got`.
 void Game::netGrantPick(int actor, int conn, const nlohmann::json& j) {
   Bot& b = bots_[(size_t)(actor - 1)];
-  const std::string kind = j.value("kind", std::string());
+  const std::string kind = net::jstr(j, "kind");
   int idx = -1;
-  if (kind == "spawn") { const int i = j.contains("id") && j["id"].is_number() ? j["id"].get<int>() : -1; if (i >= 0 && (size_t)i < mapPickCount_) idx = i; }
+  if (kind == "spawn") { const int i = net::jint(j, "id", -1); if (i >= 0 && (size_t)i < mapPickCount_) idx = i; }
   else if (kind == "drop" && j.contains("id") && j["id"].is_string()) {
     const std::string id = j["id"].get<std::string>();
     for (size_t i = mapPickCount_; i < picks_.size(); ++i) if (picks_[i].on && id == picks_[i].did) idx = (int)i;
@@ -516,9 +516,9 @@ void Game::netGrantPick(int actor, int conn, const nlohmann::json& j) {
   pickConsumed(idx);
   const nlohmann::json* cw = j.contains("cw") && j["cw"].is_object() ? &j["cw"] : nullptr;
   if (cw) {
-    const WeaponDef* cd = weapons_.find(cw->value("k", std::string()));
+    const WeaponDef* cd = weapons_.find(net::jstr(*cw, "k"));
     if (cd && cd != def) {
-      WeaponSlot ws; ws.def = cd; ws.ammo = std::min(cd->mag, cw->value("a", 0)); ws.reserve = std::min(WeaponState::ammoCap(*cd), cw->value("r", 0));
+      WeaponSlot ws; ws.def = cd; ws.ammo = std::max(0, std::min(cd->mag, net::jint(*cw, "a"))); ws.reserve = std::max(0, std::min(WeaponState::ammoCap(*cd), net::jint(*cw, "r")));
       const Vec3 f = forwardFromAngles(b.ps.yaw, 0);
       spawnDropAt(ws, {b.ps.pos.x + f.x * 2.4f, b.ps.pos.y, b.ps.pos.z + f.z * 2.4f});
     }

@@ -3,9 +3,10 @@
 // Sobre el UDP hay una secuencia fiable mínima (ventana deslizante con reenvío) y un «puente» por 127.0.0.1: el anfitrión conecta cada
 // par remoto a su propio `LanHost` y el cliente ofrece un puerto local al que se conecta su `LanClient`. Así el juego habla el mismo
 // protocolo de líneas JSON que por Wi-Fi sin cambios. Sin relé: si el NAT es simétrico en ambos lados no hay conexión (no se intenta).
-// Todo avanza con poll() desde el bucle del juego (sin hilos); la resolución DNS es bloqueante.
+// Todo avanza con poll() desde el bucle del juego (sin hilos), salvo la resolución de nombres (Dns), que espera en un hilo aparte: sin cobertura puede tardar muchos segundos.
 // Variables de entorno (pruebas): AV_MQTT="host:puerto[,host:puerto...]" y AV_STUN="host:puerto" sustituyen a los servidores públicos.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -15,12 +16,28 @@
 
 namespace av::net {
 
+/// Resolución de nombres sin parar el juego: `getaddrinfo` corre en un hilo suelto que solo comparte el resultado.
+class Dns {
+ public:
+  void start(const std::string& host);
+  void reset() { r_.reset(); }
+  bool started() const { return r_ != nullptr; }
+  bool done() const { return r_ && r_->done.load(std::memory_order_acquire); }
+  uint32_t ip() const { return done() ? r_->ip : 0; }  // IPv4 en orden de host; 0 si no se resolvió
+
+ private:
+  struct Res { std::atomic<bool> done{false}; uint32_t ip = 0; };
+  std::shared_ptr<Res> r_;
+};
+
 /// Cliente MQTT 3.1.1 mínimo (QoS 0): conectar, suscribirse, publicar y recibir. No bloqueante, con reserva de brokers.
 class Mqtt {
  public:
   ~Mqtt() { close(); }
   bool start(const std::vector<std::string>& brokers, const std::string& clientId);
   void close();
+  /// Vuelve a conectar desde el primer broker con las mismas suscripciones (se cayó la conexión con la sala abierta).
+  bool reconnect(double now);
   void poll(double now);
   bool ready() const { return st_ == Ready; }
   bool failed() const { return st_ == Failed; }
@@ -30,8 +47,9 @@ class Mqtt {
   const std::string& broker() const { return cur_; }
 
  private:
-  enum St { Idle, Connecting, WaitAck, Ready, Failed };
+  enum St { Idle, Resolving, Connecting, WaitAck, Ready, Failed };
   void tryBroker(double now);
+  bool connectTo(uint32_t ip, double now);
   void sendSub(const std::string& t);
   void put(const std::string& pkt) { out_ += pkt; }
   void flush();
@@ -40,6 +58,8 @@ class Mqtt {
   std::string cur_, id_, in_, out_;
   std::vector<std::string> subs_;
   std::deque<std::pair<std::string, std::string>> msgs_;
+  Dns dns_;
+  int port_ = 0;
   int fd_ = -1;
   St st_ = Idle;
   double t0_ = 0, lastPing_ = 0;
@@ -58,6 +78,7 @@ class Stun {
 
  private:
   int fd_ = -1;
+  Dns dns_;
   std::string server_, ep_;
   uint8_t tx_[12] = {0};
   double last_ = 0, t0_ = 0;
@@ -116,6 +137,7 @@ class InetHost {
   void onMsg(const std::string& payload, double now);
   State st_ = Idle;
   int lanPort_ = 0;
+  double retryT_ = 0;  // próximo intento de volver al servidor de salas
   std::string code_, status_, name_;
   Mqtt mq_;
   std::vector<std::unique_ptr<Peer>> peers_;
