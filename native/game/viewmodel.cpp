@@ -226,6 +226,20 @@ void drawWeaponGlb(Renderer& r, const WeaponModel& w, const Mat4& base, const Ve
   r.setModelSpec(0.3f);
 }
 
+// Mano con guante (origen del modelo = punto de agarre) en el espacio del arma: misma escala y giro que el arma.
+void drawHandGlb(Renderer& r, const WeaponModel& h, const Mat4& base, const Vec3& at, const Vec3& team) {
+  if (h.gpu < 0) return;
+  Mat4 Z = Mat4::identity(); Z.m[10] = -1;
+  const Mat4 B = mul(mul(base, makeTRS({at.x, at.y, -at.z}, 0, 0, 0, 1)), Z);
+  Mat4 bones[4] = {B, B, B, B};
+  ModelPal pal[8];
+  for (int i = 0; i < 8; ++i) pal[i] = h.pal[i];
+  if (h.teamSlot >= 0) { pal[h.teamSlot].r = team.x; pal[h.teamSlot].g = team.y; pal[h.teamSlot].b = team.z; }
+  r.setModelSpec(0.12f);  // tela y cuero: casi sin brillo
+  r.drawModel(h.gpu, bones, 4, pal, 8, {0, 0, 0}, 0);
+  r.setModelSpec(0.3f);
+}
+
 namespace {
 // Etapas de la recarga por arma (fracción de la recarga): el cargador sale en `out`, entra y queda asentado en `in`, se monta en `rack`.
 // Mismos valores que kRl de game_sound.cpp (los sonidos caen justo en el gesto).
@@ -315,7 +329,19 @@ static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p)
     WeaponPose pose;
     weaponPose(def.key, p.reloadP, p.kick, p.empty, pose);
     drawWeaponGlb(r, wm, base, def.rgb(), pose, def.hasHeat ? p.heat * 0.5f : 0.0f);
-    if (p.ads < 0.5f) {  // manos (guantes) en la empuñadura y el guardamanos
+    // manos: la derecha en la empuñadura; la izquierda en el guardamanos (sigue al corredor de la escopeta y va al cargador al recargar)
+    Vec3 fore = wm.fore;
+    if (def.key == "shotgun") fore.z += pose.boltZ;
+    if (p.reloadP > 0 && wm.hasMag && !pose.magHide) {
+      const Vec3 mg = wm.magRest + pose.mag;
+      const float k = std::sin(clampf(p.reloadP, 0, 1) * kPi);
+      const float kk = clampf(k * 1.6f, 0, 1);
+      fore = fore + (Vec3{mg.x - 0.02f, mg.y - 0.04f, mg.z} - fore) * kk;
+    }
+    if (p.hands[0] && p.hands[1]) {
+      drawHandGlb(r, *p.hands[0], base, wm.grip, def.rgb());
+      drawHandGlb(r, *p.hands[p.vgrip && p.hands[2] ? 2 : 1], base, fore, def.rgb());
+    } else if (p.ads < 0.5f) {  // reserva: guantes en caja
       const Vec3 glove{0.10f, 0.11f, 0.13f};
       Mat4 hm = mul(c2w, makeTRS(pos, rx, ry, rz, 1.0f));
       auto hand = [&](const Vec3& pt, float hx, float hy, float hz) {
@@ -324,7 +350,7 @@ static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p)
         r.objBox(m, {hx, hy, hz}, glove, 0);
       };
       hand({wm.grip.x, wm.grip.y - 0.02f, wm.grip.z}, 0.03f, 0.05f, 0.035f);
-      hand({wm.fore.x - 0.01f, wm.fore.y - 0.03f, wm.fore.z}, 0.04f, 0.035f, 0.055f);
+      hand({fore.x - 0.01f, fore.y - 0.03f, fore.z}, 0.04f, 0.035f, 0.055f);
     }
     if (p.flash > 0) {
       const float k = (def.key == "shotgun" ? 0.7f : 0.5f) * (0.85f + 0.3f * std::fabs(std::sin(p.flashRot * 12.9f))) * (1 - ads * 0.45f) * 0.5f;

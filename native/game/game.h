@@ -440,6 +440,7 @@ class Game {
   std::vector<WeaponModel> wmods_;
   std::vector<WeaponModel> wlods_;  // data/weapons/lod/*.glb (tercera persona)
   WeaponModel shop_;  // taller del Armero (data/ui/workshop.glb)
+  WeaponModel hands_[3];  // manos de la vista en primera persona (data/weapons/hands/*.glb)
   SoldierModel soldier_;
   bool soldierOk_ = false;
   SoldierRig rigs_[kMaxBots];

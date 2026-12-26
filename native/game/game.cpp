@@ -81,6 +81,11 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
     WeaponModel lod;  // versión ligera para tercera persona (bots, jugadores remotos y armas del suelo); opcional
     if (loadGlbModel("weapons/lod/" + d.key + ".glb", d.key, lod, e2)) wlods_.push_back(std::move(lod));
   }
+  if (hands_[0].v.empty()) for (int i = 0; i < 3; ++i) {
+    static const char* kHand[3] = {"hand_r", "hand_l", "hand_lv"};
+    std::string e2;
+    if (!loadGlbModel(std::string("weapons/hands/") + kHand[i] + ".glb", kHand[i], hands_[i], e2)) std::printf("[arena] aviso: %s\n", e2.c_str());
+  }
   if (!att_.loaded) { std::string e2; if (!loadWeaponAtt(att_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str()); }
   if (shop_.v.empty()) { std::string e2; if (!loadGlbModel("ui/workshop.glb", "workshop", shop_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str());
     else { const size_t n = shop_.idx.size(); shop_.idx.reserve(n * 2); for (size_t i = 0; i + 2 < n; i += 3) { shop_.idx.push_back(shop_.idx[i]); shop_.idx.push_back(shop_.idx[i + 2]); shop_.idx.push_back(shop_.idx[i + 1]); } } }  // doble cara: la sala y la mesa se ven desde cualquier lado
@@ -190,6 +195,7 @@ void Game::uploadModels() {
   wcache_.clear();  // los modelos de accesorios se vuelven a componer y subir bajo demanda
   for (WeaponModel& w : wmods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
   for (WeaponModel& w : wlods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
+  for (WeaponModel& h : hands_) if (!h.v.empty()) h.gpu = renderer_.createModel(h.v.data(), (int)h.v.size(), h.idx.data(), (int)h.idx.size());
   if (!shop_.v.empty()) shop_.gpu = renderer_.createModel(shop_.v.data(), (int)shop_.v.size(), shop_.idx.data(), (int)shop_.idx.size());
   if (soldierOk_) {
     soldier_.gpu = renderer_.createModel(soldier_.v.data(), (int)soldier_.v.size(), nullptr, 0);
@@ -925,7 +931,8 @@ void Game::render(const InputState& in) {
     vp.speed = std::sqrt(player_.vel.x * player_.vel.x + player_.vel.z * player_.vel.z); vp.time = time_; vp.grounded = player_.grounded;
     vp.melee = meleeT_ > 0 ? meleeT_ / 0.55f : 0;
     vp.wm = wmodelPlayer(vp.def); vp.flash = flashT_ / 0.06f; vp.flashRot = flashRot_; vp.heat = wpn_.cur().heat; vp.empty = wpn_.cur().ammo <= 0;
-    if (vp.def) { const AttachCfg ac = armoryCfg(vp.def->key); const auto dop = adata_.defOptic.find(vp.def->key); vp.ocular = (!ac.opt[0].empty() ? ac.opt[0] : (dop != adata_.defOptic.end() ? dop->second : std::string())) == "acog"; }
+    for (int i = 0; i < 3; ++i) vp.hands[i] = hands_[i].gpu >= 0 ? &hands_[i] : nullptr;
+    if (vp.def) { const AttachCfg ac = armoryCfg(vp.def->key); const auto dop = adata_.defOptic.find(vp.def->key); vp.ocular = (!ac.opt[0].empty() ? ac.opt[0] : (dop != adata_.defOptic.end() ? dop->second : std::string())) == "acog"; vp.vgrip = ac.opt[4] == "vert" || ac.opt[4] == "angled"; }
     renderer_.beginViewmodel(cam, kViewmodelFov, 0.02f, 6.0f);
     muzzle_ = drawViewmodel(renderer_, camToWorldMatrix(cam.eye, cam.yaw, cam.pitch), vp);
     renderer_.flushViewmodel();
