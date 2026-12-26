@@ -177,6 +177,15 @@ Todas las partidas son de dos equipos de 6 (azul y rojo); los bots ocupan los pu
 - **Ritmo** (`game/game_match.cpp`): cuenta atrás de 3 s (`begin.cd`/`reset.cd`), 1,5 s de protección al reaparecer (se pierde al disparar), asistencias (≥ 40 de daño en 8 s; `kill.as` y columna 7 de `ps`), medallas, quién te eliminó y avisos del marcador.
 - **Pruebas**: `red_calidad_suave|perdida|juego|reglas`. Capturas: `arena_pc --play --moment cuenta|baja|muerte|protegido`.
 
+## Hecho (N14: errores y rendimiento)
+
+- **Red**: ningún mensaje roto o malicioso cierra el juego (antes bastaba un paquete mal formado en la Wi-Fi). Los números y textos que llegan se leen siempre con `jnum`/`jint`/`jstr` (`net/lan.h`) y se envían con `jdump`; no usar `value()`/`get<>()` directos con datos de la red. Prueba `red_basura_*`.
+- **Internet**: si se cae el servidor de salas la partida en curso sigue y el anfitrión se vuelve a registrar solo; el DNS se resuelve en otro hilo (no congela el juego).
+- **Bots**: `botSetGoal` solo se salta el primer nodo del camino si puede ir andando al segundo (`Nav::walkable`). Antes se quedaban empujando la esquina de un pilar en Fundición. Prueba en `bots_movilidad`.
+- **Movimiento suave**: la simulación va a 60 pasos por segundo y `Game::render` interpola entre los dos últimos (`savePrev`, `swapInterp`). Cualquier posición nueva que se dibuje y se mueva en `stepFixed` debe añadirse a `Prev`.
+- **Dibujo**: el mapa se corta en celdas de 20 m por material y solo se dibujan las que entran en cuadro; igual los modelos (`Renderer::inView`). Un soldado fuera de cuadro pero cercano solo dibuja su sombra. `arena_pc --shot` imprime llamadas y triángulos.
+- **Android**: se pide a la pantalla la frecuencia elegida (Android 11+) y un limitador propio la respeta en pantallas de 90/120 Hz; si el audio no puede reabrirse al cambiar de salida (Bluetooth) pasa a OpenSL ES; `ajustes.txt` se guarda de forma atómica.
+
 ## Siguientes pasos
 
 - Internet con relé para NAT simétricos (hoy solo hole punching).
@@ -202,3 +211,11 @@ Sustituye a lo que dicen los apartados anteriores sobre luz, texturas y cielo de
 - **Fluidez**: `Renderer::adaptResolution` baja la resolución de render (hasta el 60 %) cuando el fotograma no llega al objetivo y la recupera después; el HUD va siempre a resolución nativa. MSAA resuelto en la memoria de la GPU (`EXT_multisampled_render_to_texture`) y profundidad descartada. Ya no hay bucle de luces de punto por píxel.
 - **Sombra de soldados**: el mapa dinámico sigue a la cámara (60 m) en vez de cubrir todo el mapa.
 - **Menú**: el soldado posa en un sitio despejado del mapa (`clearShowcase`). La visión nocturna ya no tiñe la imagen de verde.
+
+## Hecho (HUD cómodo para móvil)
+
+- **Disposición** (`game/touch_layout.*`): ya no copia la web. FUEGO va donde descansa el pulgar derecho, con MIRA, SALTO, AGACHAR, RECARGA, GRANADA y GOLPE en anillo y ARMA/RECOGER en un segundo arco; el joystick en reposo es un aro tenue. Medidas en unidades de diseño (pantalla = 400 de alto).
+- **Toques** (`game/touch_input.*`, sin dependencias de Android): gana el botón más cercano, se puede girar la cámara arrastrando desde cualquier botón de combate, el joystick sigue al dedo y no tiene salto en la zona muerta, SALTO pone de pie, y la sensibilidad es proporcional a la pantalla (no a los píxeles). Al morir se sueltan MIRA y AGACHAR.
+- **Información** (`game/hud.cpp`): en táctil el radar va en la esquina y el arma en una tarjeta baja a su lado; el aro de RECARGA es el cargador, GRANADA lleva el número y ARMA muestra la silueta y las balas de la otra arma. En PC el panel no cambia.
+- **Editor** (`game/menu_touch.cpp`, `Screen::HudEdit`): Ajustes o Pausa > CONTROLES. Posición y tamaño (70-150 %) de cada control, opacidad, FUEGO izquierdo y MIRA tocar/mantener; se guarda en `ajustes.txt` (`hud=`).
+- Prueba `controles_tactiles`. Capturas: `--touch`, `--crouch`, `--hudedit N`, `--hudcfg "1;85;1;0"`.

@@ -226,6 +226,20 @@ void drawWeaponGlb(Renderer& r, const WeaponModel& w, const Mat4& base, const Ve
   r.setModelSpec(0.3f);
 }
 
+// Mano con guante (origen del modelo = punto de agarre) en el espacio del arma: misma escala y giro que el arma.
+void drawHandGlb(Renderer& r, const WeaponModel& h, const Mat4& base, const Vec3& at, const Vec3& team) {
+  if (h.gpu < 0) return;
+  Mat4 Z = Mat4::identity(); Z.m[10] = -1;
+  const Mat4 B = mul(mul(base, makeTRS({at.x, at.y, -at.z}, 0, 0, 0, 1)), Z);
+  Mat4 bones[4] = {B, B, B, B};
+  ModelPal pal[8];
+  for (int i = 0; i < 8; ++i) pal[i] = h.pal[i];
+  if (h.teamSlot >= 0) { pal[h.teamSlot].r = team.x; pal[h.teamSlot].g = team.y; pal[h.teamSlot].b = team.z; }
+  r.setModelSpec(0.12f);  // tela y cuero: casi sin brillo
+  r.drawModel(h.gpu, bones, 4, pal, 8, {0, 0, 0}, 0);
+  r.setModelSpec(0.3f);
+}
+
 namespace {
 // Etapas de la recarga por arma (fracción de la recarga): el cargador sale en `out`, entra y queda asentado en `in`, se monta en `rack`.
 // Mismos valores que kRl de game_sound.cpp (los sonidos caen justo en el gesto).
@@ -285,6 +299,47 @@ void weaponPose(const std::string& key, float t, float kick, bool empty, WeaponP
   else o.boltZ = -0.06f * rk;
 }
 
+// Mano izquierda durante la recarga, propia de cada arma: saca el cargador y lo acompaña, trae uno nuevo y lo golpea,
+// monta el cerrojo o la corredera; en la escopeta mete cartucho a cartucho; en el lanzador empuja el tambor; en el arco abre la ventila.
+static Vec3 reloadHand(const std::string& key, float t, const WeaponModel& wm, const WeaponPose& ps, const Vec3& fore) {
+  auto mix3 = [](const Vec3& a, const Vec3& b, float u) { u = smooth(clampf(u, 0, 1)); return a + (b - a) * u; };
+  const Vec3 mag = wm.magRest + ps.mag;
+  const Vec3 pouch = fore + Vec3{-0.06f, -0.34f, -0.12f};  // fuera de la pantalla: el portacargadores del chaleco
+  if (key == "shotgun") {
+    if (t >= 0.86f) return mix3(pouch, fore, seg01(t, 0.86f, 0.92f));
+    const float c = std::fmod(t / 0.86f * 5.0f, 1.0f);
+    const Vec3 shell = mag + Vec3{-0.015f, -0.035f, 0.0f};
+    const Vec3 low = fore + Vec3{-0.05f, -0.16f, -0.08f};  // coge el siguiente cartucho de la cartuchera
+    if (t < 0.05f) return mix3(fore, shell, t / 0.05f);
+    if (c < 0.62f) return shell;
+    return c < 0.8f ? mix3(shell, low, seg01(c, 0.62f, 0.8f)) : mix3(low, shell, seg01(c, 0.8f, 1.0f));
+  }
+  if (key == "arc") {  // abre la ventila con la mano encima del depósito
+    const Vec3 vent = wm.charge + Vec3{-0.035f, 0.01f, 0.0f};
+    return mix3(mix3(fore, vent, seg01(t, 0.0f, 0.14f)), fore, seg01(t, 0.84f, 0.98f));
+  }
+  RlAnim a{"", 0.3f, 0.77f, 0.93f};
+  for (const RlAnim& q : kRlAnim) if (key == q.key) a = q;
+  const Vec3 grab = mag + Vec3{-0.03f, -0.06f, 0.0f};
+  if (key == "launcher") {  // empuja el tambor hacia fuera, lo gira y lo cierra con la palma
+    const Vec3 drum = mag + Vec3{-0.07f, -0.01f, 0.0f};
+    if (t < a.out) return mix3(fore, drum, seg01(t, a.out - 0.2f, a.out - 0.05f));
+    if (t < a.in + 0.04f) return drum;
+    return mix3(drum, fore, seg01(t, a.in + 0.04f, a.in + 0.14f));
+  }
+  if (!wm.hasMag) return fore;
+  const bool pistol = key == "pistol";
+  // 1) baja al cargador; 2) lo acompaña al caer y se va al chaleco; 3) sube con el nuevo y lo golpea
+  if (t < a.out) return mix3(fore, grab, seg01(t, a.out - 0.16f, a.out - 0.02f));
+  if (t < a.in - 0.2f) return ps.magHide ? mix3(grab, pouch, 1.0f) : grab;
+  if (t < a.in + 0.05f) return grab + Vec3{0, 0.012f * bump(t, a.in - 0.02f, a.in + 0.05f), 0};
+  // 4) monta: cerrojo (rifles) o corredera (pistola) atrás y suelta; 5) vuelve al guardamanos
+  const Vec3 ch = pistol ? Vec3{wm.charge.x - 0.03f, wm.charge.y + 0.01f, wm.charge.z - 0.03f} : Vec3{wm.charge.x - 0.035f, wm.charge.y - 0.01f, wm.charge.z};
+  const Vec3 pull = ch + Vec3{0, 0, pistol ? ps.slideZ - 0.02f * bump(t, a.rack - 0.05f, a.rack + 0.05f) : ps.boltZ};
+  if (t < a.rack + 0.05f) return mix3(grab, pull, seg01(t, a.in + 0.05f, a.rack - 0.05f));
+  return mix3(pull, fore, seg01(t, a.rack + 0.05f, std::min(1.0f, a.rack + 0.15f)));
+}
+
 static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p) {
   const WeaponDef& def = *p.def;
   const WeaponModel& wm = *p.wm;
@@ -292,7 +347,7 @@ static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p)
   const float ads = smooth(p.ads);
   const float spd = clampf(p.speed / 7.2f, 0, 1) * (1 - ads * 0.85f) * (p.grounded ? 1.0f : 0.4f);
   const float bob = p.time * (6 + p.speed * 0.9f);
-  const Vec3 hip{0.17f, -0.17f, -0.42f};
+  const Vec3 hip{0.165f, -0.158f, -0.41f};  // algo más alto: la mano derecha se ve en la empuñadura
   const Vec3 adsP{0, -SC * wm.eye.y, SC * wm.eye.z};  // el ojo de la mira (optic_eye) queda sobre el eje de la cámara
   Vec3 pos{hip.x + (adsP.x - hip.x) * ads, hip.y + (adsP.y - hip.y) * ads, hip.z + (adsP.z - hip.z) * ads};
   pos.x += std::sin(p.time * 0.9f) * 0.0007f * ads + std::sin(p.time * 2.3f) * 0.0003f * ads + std::sin(bob) * 0.01f * spd;
@@ -315,7 +370,14 @@ static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p)
     WeaponPose pose;
     weaponPose(def.key, p.reloadP, p.kick, p.empty, pose);
     drawWeaponGlb(r, wm, base, def.rgb(), pose, def.hasHeat ? p.heat * 0.5f : 0.0f);
-    if (p.ads < 0.5f) {  // manos (guantes) en la empuñadura y el guardamanos
+    // manos: la derecha en la empuñadura; la izquierda en el guardamanos (sigue al corredor de la escopeta y va al cargador al recargar)
+    Vec3 fore = wm.fore;
+    if (def.key == "shotgun") fore.z += pose.boltZ;
+    if (p.reloadP > 0) fore = reloadHand(def.key, p.reloadP, wm, pose, fore);
+    if (p.hands[0] && p.hands[1]) {
+      drawHandGlb(r, *p.hands[0], base, wm.grip, def.rgb());
+      drawHandGlb(r, *p.hands[p.vgrip && p.hands[2] ? 2 : 1], base, fore, def.rgb());
+    } else if (p.ads < 0.5f) {  // reserva: guantes en caja
       const Vec3 glove{0.10f, 0.11f, 0.13f};
       Mat4 hm = mul(c2w, makeTRS(pos, rx, ry, rz, 1.0f));
       auto hand = [&](const Vec3& pt, float hx, float hy, float hz) {
@@ -324,19 +386,22 @@ static Vec3 viewmodelGlb(Renderer& r, const Mat4& c2w, const ViewmodelParams& p)
         r.objBox(m, {hx, hy, hz}, glove, 0);
       };
       hand({wm.grip.x, wm.grip.y - 0.02f, wm.grip.z}, 0.03f, 0.05f, 0.035f);
-      hand({wm.fore.x - 0.01f, wm.fore.y - 0.03f, wm.fore.z}, 0.04f, 0.035f, 0.055f);
+      hand({fore.x - 0.01f, fore.y - 0.03f, fore.z}, 0.04f, 0.035f, 0.055f);
     }
     if (p.flash > 0) {
-      const float k = (def.key == "shotgun" ? 0.7f : 0.5f) * (0.85f + 0.3f * std::fabs(std::sin(p.flashRot * 12.9f))) * (1 - ads * 0.45f) * 0.5f;
+      // fogonazo: pequeño, cálido y de forma irregular (armas de energía: su color)
+      const bool energy = def.type == "beam" || def.key == "rail" || def.key == "arc";
+      const float k = (def.key == "shotgun" ? 0.55f : 0.36f) * (0.7f + 0.6f * std::fabs(std::sin(p.flashRot * 12.9f))) * (1 - ads * 0.6f) * 0.5f;
       const Vec3 R{c2w.m[0], c2w.m[1], c2w.m[2]}, U{c2w.m[4], c2w.m[5], c2w.m[6]};
-      const Vec3 col = def.rgb();
-      const Vec3 hot{col.x * 0.5f + 0.5f, col.y * 0.5f + 0.5f, col.z * 0.5f + 0.5f};
+      const Vec3 col = energy ? def.rgb() : Vec3{1.0f, 0.55f, 0.18f};
+      const Vec3 hot = energy ? Vec3{col.x * 0.5f + 0.5f, col.y * 0.5f + 0.5f, col.z * 0.5f + 0.5f} : Vec3{1.0f, 0.92f, 0.7f};
       const float a = p.flashRot * 6.28f, fade = clampf(p.flash, 0, 1);
       for (int i = 0; i < 8; ++i) {
         const float a0 = a + 2 * kPi * (float)i / 8.0f, a1 = a + 2 * kPi * ((float)i + 0.5f) / 8.0f;
-        const float len = k * (i % 2 ? 0.55f : 1.0f) * 0.4f;
-        const Vec3 d0 = (R * std::cos(a0) + U * std::sin(a0)) * len, d1 = (R * std::cos(a1) + U * std::sin(a1)) * (k * 0.12f);
-        r.fxVertex(true, mzWorld, hot.x, hot.y, hot.z, fade);
+        const float rnd = std::fabs(std::sin((float)i * 7.31f + p.flashRot * 91.7f));
+        const float len = k * (i % 2 ? 0.5f : 1.0f) * (0.45f + 0.75f * rnd) * 0.36f;
+        const Vec3 d0 = (R * std::cos(a0) + U * std::sin(a0)) * len, d1 = (R * std::cos(a1) + U * std::sin(a1)) * (k * 0.1f);
+        r.fxVertex(true, mzWorld, hot.x, hot.y, hot.z, fade * 0.85f);
         r.fxVertex(true, mzWorld + d0, col.x, col.y, col.z, 0);
         r.fxVertex(true, mzWorld + d1, col.x, col.y, col.z, fade * 0.5f);
       }

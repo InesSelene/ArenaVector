@@ -646,17 +646,37 @@ void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
       const bool idx32 = nv > 65535;
       std::vector<uint8_t> vb, ib(ni * (idx32 ? 4 : 2));
       vb.reserve(nv * 28);
-      size_t io = 0, base = 0;
+      size_t base = 0;
+      std::vector<uint32_t> all;
+      all.reserve(ni);
       for (const Mesh* g : group) {
         vb.insert(vb.end(), g->vb.begin(), g->vb.end());
-        for (uint32_t k : g->idx) {
-          uint32_t id = (uint32_t)base + k;
-          if (idx32) std::memcpy(&ib[io * 4], &id, 4); else { uint16_t s16 = (uint16_t)id; std::memcpy(&ib[io * 2], &s16, 2); }
-          ++io;
-        }
+        for (uint32_t k : g->idx) all.push_back((uint32_t)base + k);
         base += g->vb.size() / 28;
       }
       Batch b;
+      // triángulos agrupados por casilla en planta (el cristal no: su orden de dibujo se ve en la mezcla)
+      auto pos = [&](uint32_t v) { Vec3 q; std::memcpy(&q, &vb[(size_t)v * 28], 12); return q; };
+      std::map<std::pair<int, int>, std::vector<uint32_t>> cells;
+      for (size_t t = 0; t + 2 < all.size(); t += 3) {
+        const Vec3 c = (pos(all[t]) + pos(all[t + 1]) + pos(all[t + 2])) * (1.0f / 3.0f);
+        const std::pair<int, int> key = rmats_[(size_t)m].blend ? std::pair<int, int>{0, 0} : std::pair<int, int>{(int)std::floor(c.x / kChunk), (int)std::floor(c.z / kChunk)};
+        cells[key].insert(cells[key].end(), &all[t], &all[t] + 3);
+      }
+      size_t io = 0;
+      for (const auto& [key, list3] : cells) {
+        Chunk c;
+        c.first = (int)io; c.count = (int)list3.size();
+        c.lo = {1e9f, 1e9f, 1e9f}; c.hi = {-1e9f, -1e9f, -1e9f};
+        for (uint32_t id : list3) {
+          const Vec3 q = pos(id);
+          c.lo = {std::min(c.lo.x, q.x), std::min(c.lo.y, q.y), std::min(c.lo.z, q.z)};
+          c.hi = {std::max(c.hi.x, q.x), std::max(c.hi.y, q.y), std::max(c.hi.z, q.z)};
+          if (idx32) std::memcpy(&ib[io * 4], &id, 4); else { uint16_t s16 = (uint16_t)id; std::memcpy(&ib[io * 2], &s16, 2); }
+          ++io;
+        }
+        b.chunks.push_back(c);
+      }
       b.material = m; b.count = (int)ni; b.idx32 = idx32;
       b.vao = vaoNew(); glGenBuffers(1, &b.vbo); glGenBuffers(1, &b.ibo);
       vaoBind(b.vao);
@@ -668,7 +688,7 @@ void Renderer::uploadMap(const GltfScene& scene, const MapData& map) {
       vaoAttrib(1, 4, GL_BYTE, true, 28, 12);
       vaoAttrib(2, 2, GL_FLOAT, false, 28, 16);
       vaoAttrib(3, 2, GL_UNSIGNED_SHORT, true, 28, 24);
-      batches_.push_back(b);
+      batches_.push_back(std::move(b));
     }
   }
   vaoBind(0);
@@ -819,6 +839,14 @@ void Renderer::drawBatches(bool blendPass) {
   for (const Batch& b : batches_) {
     const RMat& m = rmats_[b.material];
     if (m.blend != blendPass) continue;
+    // tramos visibles; los seguidos en el búfer, o con un hueco de pocos triángulos, van en una sola llamada (cada llamada cuesta más que ese hueco)
+    runs_.clear();
+    for (const Chunk& c : b.chunks) {
+      if (!boxInView(c.lo, c.hi)) continue;
+      if (!runs_.empty() && c.first - runs_.back().first - runs_.back().second <= 3 * 400) runs_.back().second = c.first + c.count - runs_.back().first;
+      else runs_.emplace_back(c.first, c.count);
+    }
+    if (runs_.empty()) continue;
     Vec3 em = m.emit * (m.glow ? glowK_ : 1.0f);
     if (m.pulse[2] > 0) { const float k = m.pulse[0] + m.pulse[1] * std::sin(timeSeconds * 1000.0f / m.pulse[2]); em = em * k; }
     glUniform3f(uBase_, m.base.x, m.base.y, m.base.z);
@@ -834,8 +862,34 @@ void Renderer::drawBatches(bool blendPass) {
     }
     if (m.doubleSided) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
     vaoBind(b.vao);
-    glDrawElements(GL_TRIANGLES, b.count, b.idx32 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, nullptr);
+    for (const auto& [first, count] : runs_) {
+      glDrawElements(GL_TRIANGLES, count, b.idx32 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, (const void*)((size_t)first * (b.idx32 ? 4 : 2)));
+      ++stats_.mapDraws; stats_.mapTris += count / 3;
+    }
   }
+}
+
+void Renderer::setFrustum(const Mat4& vp) {
+  const float* m = vp.m;
+  for (int i = 0; i < 5; ++i) {
+    const int row = i / 2;
+    const float s = i & 1 ? -1.0f : 1.0f;
+    float* p = planes_[i];
+    for (int c = 0; c < 4; ++c) p[c] = m[c * 4 + 3] + s * m[c * 4 + row];
+    const float l = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+    for (int c = 0; c < 4 && l > 0; ++c) p[c] /= l;
+  }
+}
+
+bool Renderer::boxInView(const Vec3& lo, const Vec3& hi) const {
+  for (const auto& p : planes_)  // el vértice de la caja más hacia dentro de cada plano
+    if (p[0] * (p[0] > 0 ? hi.x : lo.x) + p[1] * (p[1] > 0 ? hi.y : lo.y) + p[2] * (p[2] > 0 ? hi.z : lo.z) + p[3] < 0) return false;
+  return true;
+}
+
+bool Renderer::inView(const Vec3& c, float r) const {
+  for (const auto& p : planes_) if (p[0] * c.x + p[1] * c.y + p[2] * c.z + p[3] < -r) return false;
+  return true;
 }
 
 static float maxc(const Vec3& c) { return std::max(1e-5f, std::max(c.x, std::max(c.y, c.z))); }
@@ -863,23 +917,26 @@ void Renderer::setupLight() {
 void Renderer::applyLit(int i, const Mat4& vp, float fogDen, bool shadows, const ProbeSample& pr) {
   const LitLoc& l = lit_[i];
   const MapEnv& e = look_.env;
-  glUniformMatrix4fv(l.vp, 1, GL_FALSE, vp.m);
-  glUniformMatrix4fv(l.shVP, 1, GL_FALSE, shadowVP_.m);
-  glUniform3f(l.eye, eye_.x, eye_.y, eye_.z);
-  glUniform3f(l.fogCol, fogL_.x, fogL_.y, fogL_.z);
-  glUniform3f(l.sunCol, sunL_.x, sunL_.y, sunL_.z);
-  glUniform3f(l.sunDir, e.sunDir.x, e.sunDir.y, e.sunDir.z);
-  glUniform3f(l.hemiS, skyL_.x, skyL_.y, skyL_.z);
-  glUniform3f(l.hemiG, gndL_.x, gndL_.y, gndL_.z);
-  glUniform4f(l.fog, fogDen, expo_, 0.045f, 0);
-  glUniform1i(l.shTex, 1);
-  glUniform1i(l.dyTex, 2);
   const bool st = shadows && shadowSize_ > 0;
-  glUniform2f(l.shCfg, st ? (quality_ == Quality::Ultra ? 2.2f : 1.2f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
-  glUniform4f(l.dyXf, dynXf_[0], dynXf_[1], dynXf_[2], dynXf_[3]);
-  glUniform2f(l.dyCfg, shadows && dynFbo_ ? 1.0f : 0.0f, dynSize_ ? 1.0f / (float)dynSize_ : 0.0f);
-  glUniform1i(l.sky, 4);
-  glUniform4f(l.skyK, skyRefK_.x, skyRefK_.y, skyRefK_.z, skyRot_);
+  if (i != 2 || !litSame_) {  // los modelos comparten todo menos la sonda: se envía una vez por pasada
+    litSame_ = i == 2 || litSame_;
+    glUniformMatrix4fv(l.vp, 1, GL_FALSE, vp.m);
+    glUniformMatrix4fv(l.shVP, 1, GL_FALSE, shadowVP_.m);
+    glUniform3f(l.eye, eye_.x, eye_.y, eye_.z);
+    glUniform3f(l.fogCol, fogL_.x, fogL_.y, fogL_.z);
+    glUniform3f(l.sunCol, sunL_.x, sunL_.y, sunL_.z);
+    glUniform3f(l.sunDir, e.sunDir.x, e.sunDir.y, e.sunDir.z);
+    glUniform3f(l.hemiS, skyL_.x, skyL_.y, skyL_.z);
+    glUniform3f(l.hemiG, gndL_.x, gndL_.y, gndL_.z);
+    glUniform4f(l.fog, fogDen, expo_, 0.045f, 0);
+    glUniform1i(l.shTex, 1);
+    glUniform1i(l.dyTex, 2);
+    glUniform2f(l.shCfg, st ? (quality_ == Quality::Ultra ? 2.2f : 1.2f) : 0.0f, shadowSize_ ? 1.0f / (float)shadowSize_ : 0.0f);
+    glUniform4f(l.dyXf, dynXf_[0], dynXf_[1], dynXf_[2], dynXf_[3]);
+    glUniform2f(l.dyCfg, shadows && dynFbo_ ? 1.0f : 0.0f, dynSize_ ? 1.0f / (float)dynSize_ : 0.0f);
+    glUniform1i(l.sky, 4);
+    glUniform4f(l.skyK, skyRefK_.x, skyRefK_.y, skyRefK_.z, skyRot_);
+  }
   // los modelos con mapa de sombras no necesitan además el sol de la sonda (es más tosco)
   glUniform4f(l.pr, pr.sky, pr.bounce, st ? 1.0f : pr.sun, 0);
   if (l.prD >= 0) glUniform3f(l.prD, pr.dir.x, pr.dir.y, pr.dir.z);
@@ -953,6 +1010,7 @@ void Renderer::drawSky(const CameraView& cam, float aspect) {
 
 void Renderer::beginFrame(const CameraView& cam) {
   hudCount_ = 0; objN_ = fxAN_ = fxBN_ = 0;
+  litSame_ = casterOnly_ = false; stats_ = Stats{};
   {
     Vec3 f = forwardFromAngles(cam.yaw, cam.pitch);
     camR_ = normalize(cross(f, Vec3{0, 1, 0}));
@@ -978,6 +1036,7 @@ void Renderer::beginFrame(const CameraView& cam) {
   vp_ = mul(perspective(cam.fovY, aspect, 0.08f, 600.0f), viewFromAngles(cam.eye, cam.yaw, cam.pitch));
   glUseProgram(progScene_);
   worldVP_ = vp_;
+  setFrustum(vp_);
   curVP_ = vp_; curFog_ = env.density; curShadows_ = true;
   setupLight();
   eyeProbe_ = probeAt(cam.eye - Vec3{0, 0.4f, 0});
@@ -1184,7 +1243,7 @@ void Renderer::beginViewmodel(const CameraView& cam, float fovY, float zn, float
   glClear(GL_DEPTH_BUFFER_BIT);
   float aspect = h_ > 0 ? (float)w_ / (float)h_ : 1.0f;
   vp_ = mul(perspective(fovY, aspect, zn, zf), viewFromAngles(cam.eye, cam.yaw, cam.pitch));
-  curVP_ = vp_; curFog_ = 0.0f; curShadows_ = false;
+  curVP_ = vp_; curFog_ = 0.0f; curShadows_ = false; litSame_ = false;
 }
 
 void Renderer::flushViewmodel() {
@@ -1292,6 +1351,14 @@ void Renderer::setModelIndices(int id, const uint32_t* idx, int ni) {
 void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* pal, int nPal, const Vec3& tint, float tintAmt) {
   if (!mapReady_ || id < 0 || id >= (int)models_.size() || !models_[(size_t)id].count) return;
   const GpuModel& m = models_[(size_t)id];
+  if (dynFbo_ && curShadows_ && casters_.size() < 24 && tintAmt < 1.0f) {  // proyecta sombra al fotograma siguiente
+    casters_.emplace_back();
+    DynCaster& c = casters_.back();
+    c.id = id; c.n = nBones < 16 ? nBones : 16;
+    for (int i = 0; i < c.n; ++i) c.bones[i] = bones[i];
+  }
+  if (casterOnly_) return;
+  ++stats_.modelDraws; stats_.modelTris += m.count / 3;
   glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glEnable(GL_CULL_FACE);
   glUseProgram(progMod_);
   ProbeSample pr = eyeProbe_;
@@ -1317,12 +1384,6 @@ void Renderer::drawModel(int id, const Mat4* bones, int nBones, const ModelPal* 
   vaoBind(m.vao);
   glDrawElements(GL_TRIANGLES, m.count, m.idx16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, nullptr);
   vaoBind(0);
-  if (dynFbo_ && curShadows_ && casters_.size() < 24 && tintAmt < 1.0f) {  // proyecta sombra al fotograma siguiente
-    casters_.emplace_back();
-    DynCaster& c = casters_.back();
-    c.id = id; c.n = nBones < 16 ? nBones : 16;
-    for (int i = 0; i < c.n; ++i) c.bones[i] = bones[i];
-  }
 }
 
 bool Renderer::project(const Vec3& p, float& sx, float& sy) const {

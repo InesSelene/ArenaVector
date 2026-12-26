@@ -7,6 +7,7 @@
 
 #include "assets.h"
 #include "rules.h"
+#include "touch_layout.h"
 #include "ui.h"
 
 namespace av {
@@ -173,6 +174,44 @@ void weaponPanel(const Metrics& m, const HudState& h, const WeaponState& w) {
   text(BoldI, 10.6f * s, gx + 31.2f * s, baseline(BoldI, 10.6f * s, ry + 1 * s, 15.4f * s), b, col::warm, 0, 1.0f);
 }
 
+/// Versión táctil del panel de arma: una tarjeta baja junto al radar, para dejar libre la columna izquierda. La otra arma y las granadas se leen en sus botones.
+void weaponCard(const Metrics& m, const WeaponState& w) {
+  const float s = m.s;
+  const WeaponSlot& sl = w.cur();
+  const WeaponDef& d = *sl.def;
+  const float x = m.sl + 84 * s, y = m.st, pw = std::min(142.0f * s, m.W * 0.5f - 102 * s - x), ph = 52 * s;
+  if (pw < 60 * s) return;
+  Shape sh = box(x, y, pw, ph, 4.4f * s);
+  sh.cut[1] = 9 * s;
+  fill(sh, hex(0x0a1a2c, 0.62f), hex(0x06101e, 0.5f));
+  rect(x, y + 3 * s, 2.2f * s, ph - 6 * s, col::neon);
+  const float ix = x + 9 * s, iw = pw - 17 * s;
+  char b[40];
+  std::snprintf(b, sizeof b, "w_%s", d.key.c_str());
+  const float icw = std::min(44 * s, iw * 0.36f);
+  icon(b, ix + iw - icw, y + 5 * s, icw, 19 * s, hex(0xffffff, 0.92f));
+  textIn(Semi, 8 * s, ix + iw * 0.5f, iw * 0.5f, y + 32 * s, upper(d.shortName.c_str()), hex(0x8fe9ff), Right, 0.4f * s, true, 1.0f);
+  const float big = 27 * s, cy = y + 18 * s;
+  if (d.hasHeat) {
+    const float hp = clampf(sl.heat, 0, 1);
+    std::snprintf(b, sizeof b, "%d%%", (int)std::lround(hp * 100));
+    textIn(BoldI, big * 0.8f, ix, iw * 0.6f, cy, b, hp > 0.7f ? col::bad : col::white, Left, 0, true, 1.0f);
+    rect(ix, y + 42 * s, iw, 4 * s, hex(0xffffff, 0.18f));
+    rect(ix, y + 42 * s, iw * hp, 4 * s, hp > 0.7f ? col::bad : col::white);
+    return;
+  }
+  const bool low = sl.ammo * 4 < std::max(1, d.mag);
+  const Color c = low && !w.reloading() ? hex(0xff6a5a) : col::white;
+  if (w.reloading()) std::snprintf(b, sizeof b, "···"); else std::snprintf(b, sizeof b, "%d", sl.ammo);
+  const float base = cy + capHeight(BoldI, big) * 0.5f, aw = text(BoldI, big, ix, base, b, c, 0, 1.0f);
+  std::snprintf(b, sizeof b, "/%d", sl.reserve);
+  text(RegI, 13 * s, ix + aw + 4 * s, base, b, hex(0xcfdbe3), 0, 1.0f);
+  // una marca por bala mientras quepan; con cargadores grandes, una por cada dos o tres
+  const int mag = std::max(1, d.mag), grp = (mag + 39) / 40, n = (mag + grp - 1) / grp, on = (sl.ammo + grp - 1) / grp;
+  const float cw = iw / (float)n, tw = std::min(cw * 0.62f, 7 * s);
+  for (int i = 0; i < n; ++i) rect(ix + (float)i * cw, y + 41 * s, tw, 6 * s, i < on ? c : hex(0xffffff, 0.16f));
+}
+
 // ---------- escudo y vida (#vitals) ----------
 void vitals(const Metrics& m, const HudState& h) {
   const float s = m.s, em = m.em, W = 187.5f * s, x0 = m.W * 0.5f - W * 0.5f, y0 = m.st;
@@ -271,7 +310,7 @@ void topPanel(const Metrics& m, const HudState& h) {
 
 // ---------- rastreador de movimiento (#radar) ----------
 void radar(const Metrics& m, const HudState& h) {
-  const float s = m.s, S = 75.0f * s / 160.0f, cx = m.sl + 37.5f * s, cy = m.st + 118.75f * s + 37.5f * s;
+  const float s = m.s, S = 75.0f * s / 160.0f, cx = m.sl + 37.5f * s, cy = m.st + (h.touch ? 0.0f : 118.75f * s) + 37.5f * s;  // en táctil, en la esquina
   const float R = 25.0f, rr = 70.0f;
   glow(box(cx - 77 * S, cy - 77 * S, 154 * S, 154 * S, 77 * S), 7 * S, alpha(col::neon, 0.3f));
   disc(cx, cy, 77 * S, hex(0x060e14, 0.66f), hex(0x060e14, 0.66f));
@@ -305,75 +344,103 @@ void radar(const Metrics& m, const HudState& h) {
 }
 
 // ---------- capa táctil ----------
-void chevron(float cx, float cy, float k, int dir) {
-  // flechas del joystick (svg 100x100: trazos de 14 unidades de largo en cada lado)
-  const float P[4][3][2] = {{{43, 12}, {50, 5}, {57, 12}}, {{43, 88}, {50, 95}, {57, 88}}, {{12, 43}, {5, 50}, {12, 57}}, {{88, 43}, {95, 50}, {88, 57}}};
-  for (int i = 0; i < 2; ++i) {
-    const float x0 = cx + (P[dir][i][0] - 50) * k, y0 = cy + (P[dir][i][1] - 50) * k, x1 = cx + (P[dir][i + 1][0] - 50) * k, y1 = cy + (P[dir][i + 1][1] - 50) * k;
-    line(x0, y0, x1, y1, 4.4f * k, hex(0xe8fbff));
-  }
-  disc(cx + (P[dir][1][0] - 50) * k, cy + (P[dir][1][1] - 50) * k, 2.2f * k, hex(0xe8fbff), hex(0xe8fbff));
-  disc(cx + (P[dir][0][0] - 50) * k, cy + (P[dir][0][1] - 50) * k, 2.2f * k, hex(0xe8fbff), hex(0xe8fbff));
-  disc(cx + (P[dir][2][0] - 50) * k, cy + (P[dir][2][1] - 50) * k, 2.2f * k, hex(0xe8fbff), hex(0xe8fbff));
-}
-
+/// Joystick: en reposo solo un aro tenue que marca dónde apoyar el pulgar; al tocar aparece completo bajo el dedo.
 void joystick(const Metrics& m, const TouchHud& t) {
   const float s = m.s;
   const bool act = t.joyActive;
-  const float bx = act ? t.joyBaseX : t.hintX, by = act ? t.joyBaseY : t.hintY, R = act ? 65.0f * s : 59.0f * s;
-  ring(bx, by, R, R + 12 * s, hex(0x3fe0ff, 0.3f), hex(0x3fe0ff, 0));
-  disc(bx, by, R, hex(0x1e466e, 0.5f), hex(0x06101e, 0.5f), 1.0f);
-  ring(bx, by, R - 12 * s, R, hex(0x3fe0ff, 0), hex(0x3fe0ff, 0.2f));
-  ring(bx, by, R - 2 * s, R, hex(0x3fe0ff, act ? 0.75f : 0.6f), hex(0x3fe0ff, act ? 0.75f : 0.6f));
+  const float bx = act ? t.joyBaseX : t.hintX, by = act ? t.joyBaseY : t.hintY, R = t.joyRadius, on = act ? 1.0f : 0.6f;
+  disc(bx, by, R, hex(0x1e466e, 0.3f * on), hex(0x06101e, 0.36f * on), 1.0f);
+  ring(bx, by, R - 9 * s, R, hex(0x3fe0ff, 0), hex(0x3fe0ff, 0.18f * on));
+  ring(bx, by, R - 1.6f * s, R, hex(0x3fe0ff, 0.75f * on), hex(0x3fe0ff, 0.75f * on));
   const float k = R * 2.0f / 100.0f * 0.87f;
-  for (int d = 0; d < 4; ++d) chevron(bx, by, k, d);
-  if (act) {
-    const float kr = 28 * s;
-    ring(t.joyKnobX, t.joyKnobY, kr, kr + 10 * s, hex(0x3fe0ff, 0.55f), hex(0x3fe0ff, 0));
-    disc(t.joyKnobX, t.joyKnobY, kr, hex(0x96e1ff, 0.85f), hex(0x2878b4, 0.8f), 1.0f, -0.1f);
+  for (int d = 0; d < 4; ++d) {
+    const float P[4][3][2] = {{{44, 11}, {50, 5}, {56, 11}}, {{44, 89}, {50, 95}, {56, 89}}, {{11, 44}, {5, 50}, {11, 56}}, {{89, 44}, {95, 50}, {89, 56}}};
+    for (int i = 0; i < 2; ++i) line(bx + (P[d][i][0] - 50) * k, by + (P[d][i][1] - 50) * k, bx + (P[d][i + 1][0] - 50) * k, by + (P[d][i + 1][1] - 50) * k, 3.0f * k, hex(0xe8fbff, 0.85f * on));
   }
+  const float kx = act ? t.joyKnobX : bx, ky = act ? t.joyKnobY : by, kr = R * 0.42f;
+  if (act) ring(kx, ky, kr, kr + 8 * s, hex(0x3fe0ff, 0.45f), hex(0x3fe0ff, 0));
+  disc(kx, ky, kr, hex(0x96e1ff, act ? 0.85f : 0.28f), hex(0x2878b4, act ? 0.8f : 0.22f), 1.0f, -0.1f);
 }
 
-void touchButton(const Metrics& m, const TouchButton& b, const char* icn, bool fire, bool square, bool warmTint, float iconFrac) {
+/// Botón redondo: fondo translúcido para que se vea el escenario; brilla solo al pulsarlo o con el interruptor activo. `dim` = no disponible.
+void touchButton(const Metrics& m, const TouchButton& b, const char* icn, bool fire, bool warmTint, float iconFrac, bool dim = false) {
   if (!b.visible || b.r <= 0) return;
-  const float s = m.s, lit = b.down || b.on;
-  const Color rimC = warmTint ? col::warm : col::neon;
-  if (square) {
-    Shape sh = box(b.x - b.r, b.y - b.r, 2 * b.r, 2 * b.r, 6.25f * s);
-    glow(sh, 10 * s, alpha(rimC, 0.4f));
-    fill(sh, lit ? hex(0x3fe0ff, 0.55f) : hex(0x1e466e, 0.75f), lit ? hex(0x0a2846, 0.8f) : hex(0x06101e, 0.78f));
-    glowIn(sh, 10 * s, alpha(rimC, 0.25f));
-    stroke(sh, 2 * s, hex(0x3fe0ff, 0.75f));
+  const float s = m.s, R = b.r, lit = b.down || b.on, av = dim ? 0.45f : 1.0f;
+  const Color rim = warmTint ? col::warm : col::neon;
+  if (lit) {
+    ring(b.x, b.y, R, R + 9 * s, alpha(rim, 0.5f), alpha(rim, 0));
+    disc(b.x, b.y, R, alpha(rim, 0.6f), hex(0x0a2846, 0.75f), 1.0f);
   } else {
-    const float R = b.r;
-    ring(b.x, b.y, R, R + (fire ? 22 : 10) * s, alpha(rimC, fire ? 0.5f : 0.42f), alpha(rimC, 0));
-    if (fire) ring(b.x, b.y, R, R + 6 * s, hex(0x3fe0ff, 0.12f), hex(0x3fe0ff, 0.12f));
-    if (lit) disc(b.x, b.y, R, hex(0x3fe0ff, 0.55f), hex(0x0a2846, 0.8f), 1.0f);
-    else disc(b.x, b.y, R, fire ? hex(0x1e5082, 0.8f) : hex(0x1e466e, 0.75f), fire ? hex(0x06101e, 0.85f) : hex(0x06101e, 0.78f), fire ? 0.68f : 0.7f, -0.2f);
-    ring(b.x, b.y, R - (fire ? 14 : 10) * s, R, alpha(rimC, 0), alpha(rimC, fire ? 0.3f : 0.28f));
-    const float bw = (fire ? 3.0f : 2.0f) * s;
-    ring(b.x, b.y, R - bw, R, alpha(warmTint ? col::warm : hex(0x3fe0ff), fire || lit ? 1.0f : 0.78f), alpha(warmTint ? col::warm : hex(0x3fe0ff), fire || lit ? 1.0f : 0.78f));
+    disc(b.x, b.y, R, fire ? hex(0x1e5082, 0.6f) : hex(0x1a3c5e, 0.5f * av), fire ? hex(0x06101e, 0.62f) : hex(0x06101e, 0.55f * av), 0.8f, -0.2f);
+    ring(b.x, b.y, R - 7 * s, R, alpha(rim, 0), alpha(rim, 0.2f * av));
   }
-  const float is = (square ? 2 * b.r : 2 * b.r) * iconFrac;
-  iconCentered(icn, b.x + 0.6f * s, b.y + 1.0f * s, is, hex(0x000000, 0.55f));
-  iconCentered(icn, b.x, b.y, is, col::white);
+  ring(b.x, b.y, R - (fire ? 2.4f : 1.6f) * s, R, alpha(rim, lit ? 1.0f : 0.72f * av), alpha(rim, lit ? 1.0f : 0.72f * av));
+  if (!icn) return;
+  const float is = 2 * R * iconFrac;
+  iconCentered(icn, b.x + 0.6f * s, b.y + 1.0f * s, is, hex(0x000000, 0.55f * av));
+  iconCentered(icn, b.x, b.y, is, hex(0xffffff, dim ? 0.5f : 1.0f));
 }
 
-void touchLayer(const Metrics& m, const InputState& in) {
-  const TouchHud& t = in.touch;
+/// Cuadrados de la esquina (PAUSA y MARCADOR).
+void squareButton(const Metrics& m, const TouchButton& b, const char* icn) {
+  const float s = m.s, lit = b.down || b.on, q = b.r - 4 * s;  // se dibuja algo menor que la zona de toque
+  const Shape sh = box(b.x - q, b.y - q, 2 * q, 2 * q, 6 * s);
+  fill(sh, lit ? hex(0x3fe0ff, 0.55f) : hex(0x1a3c5e, 0.5f), hex(0x06101e, 0.55f));
+  stroke(sh, 1.6f * s, hex(0x3fe0ff, lit ? 1.0f : 0.6f));
+  iconCentered(icn, b.x, b.y, 2 * q * 0.58f, col::white);
+}
+
+/// Número pequeño en el borde del botón (granadas).
+void badge(const Metrics& m, const TouchButton& b, int n) {
+  const float s = m.s, r = 9 * s, x = b.x + b.r * 0.72f, y = b.y - b.r * 0.72f;
+  char t[8];
+  std::snprintf(t, sizeof t, "%d", n);
+  disc(x, y, r, hex(0x07121e, 0.92f), hex(0x07121e, 0.92f));
+  ring(x, y, r - 1.3f * s, r, n > 0 ? col::warm : hex(0x8a97a2), n > 0 ? col::warm : hex(0x8a97a2));
+  textIn(Bold, 11.5f * s, x - r, 2 * r, y, t, n > 0 ? col::warm : hex(0xb8c2ca), Center, 0, false);
+}
+
+/// Controles táctiles. `h` = estado de la partida (munición, granadas, otra arma); nulo en el editor de controles.
+void touchLayer(const Metrics& m, const TouchHud& t, const HudState* h) {
   if (!t.enabled) return;
+  const float s = m.s;
+  const WeaponState* w = h ? h->wpn : nullptr;
+  setAlpha(t.opacity);
   joystick(m, t);
-  touchButton(m, t.btn[BtnFire], "fire", true, false, false, 0.62f);
-  touchButton(m, t.btn[BtnJump], "jump", false, false, false, 0.68f);
-  touchButton(m, t.btn[BtnReload], "reload", false, false, false, 0.68f);
-  touchButton(m, t.btn[BtnAds], "aim", false, false, false, 0.68f);
-  touchButton(m, t.btn[BtnSwitch], "swap", false, false, false, 0.68f);
-  touchButton(m, t.btn[BtnGrenade], "grenade", false, false, false, 0.68f);
-  touchButton(m, t.btn[BtnMelee], "melee", false, false, false, 0.68f);
-  touchButton(m, t.btn[BtnCrouch], "crouch", false, false, false, 0.68f);
-  touchButton(m, t.btn[BtnPickup], "use", false, false, true, 0.68f);
-  touchButton(m, t.btn[BtnBoard], "board", false, true, false, 0.58f);
-  touchButton(m, t.btn[BtnPause], "pause", false, true, false, 0.58f);
+  for (int i : {(int)BtnFire, (int)BtnFireL}) touchButton(m, t.btn[i], "fire", true, false, 0.6f);
+  touchButton(m, t.btn[BtnJump], "jump", false, false, 0.68f);
+  touchButton(m, t.btn[BtnAds], "aim", false, false, 0.7f);
+  touchButton(m, t.btn[BtnMelee], "melee", false, false, 0.66f);
+  touchButton(m, t.btn[BtnCrouch], "crouch", false, false, 0.68f);
+  touchButton(m, t.btn[BtnPickup], "use", false, true, 0.68f);
+  touchButton(m, t.btn[BtnGrenade], "grenade", false, false, 0.66f, h && h->grenades <= 0);
+  if (h) badge(m, t.btn[BtnGrenade], h->grenades);
+  // RECARGA: el aro es el cargador (se vacía con los disparos) y se pone naranja cuando queda poco: se lee sin apartar la vista de la mira
+  const TouchButton& rl = t.btn[BtnReload];
+  const WeaponSlot* cur = w ? &w->cur() : nullptr;
+  const bool mag = cur && cur->def && !cur->def->hasHeat;
+  const float f = mag ? (w->reloading() ? w->reloadProgress() : clampf((float)cur->ammo / (float)std::max(1, cur->def->mag), 0, 1)) : 1.0f;
+  const bool low = mag && !w->reloading() && f < 0.25f && cur->reserve > 0;
+  touchButton(m, rl, "reload", false, low, 0.62f, mag && !w->reloading() && (f >= 1 || cur->reserve <= 0));
+  if (mag && f > 0 && f < 1) {
+    const Color rc = low ? col::warm : hex(0xffffff, 0.85f);
+    ring(rl.x, rl.y, rl.r - 3.4f * s, rl.r - 0.2f * s, rc, rc, -1.5708f, -1.5708f + 6.2832f * f);
+  }
+  // ARMA: silueta y balas del arma a la que se cambia
+  const TouchButton& sw = t.btn[BtnSwitch];
+  const WeaponSlot* o = w ? &w->other() : nullptr;
+  char key[32];
+  if (o && o->def) std::snprintf(key, sizeof key, "w_%s", o->def->key.c_str());
+  if (o && o->def) {
+    touchButton(m, sw, nullptr, false, false, 0);
+    const float iw = sw.r * 1.45f;
+    icon(key, sw.x - iw * 0.5f, sw.y - sw.r * 0.62f, iw, iw * 0.5f, col::white);
+    if (o->def->hasHeat) std::snprintf(key, sizeof key, "%d%%", (int)std::lround(clampf(o->heat, 0, 1) * 100)); else std::snprintf(key, sizeof key, "%d", o->ammo);
+    textIn(Bold, 12 * s * (sw.r / (27 * s)), sw.x - sw.r, 2 * sw.r, sw.y + sw.r * 0.42f, key, hex(0xcfeff7), Center, 0, false, 1.0f);
+  } else touchButton(m, sw, "swap", false, false, 0.68f);
+  squareButton(m, t.btn[BtnBoard], "board");
+  squareButton(m, t.btn[BtnPause], "pause");
+  setAlpha(1);
 }
 
 // marco de visor (esquinas), #visor: 2,6 em a 5 px con borde de 2 px al 30 % efectivo
@@ -442,6 +509,18 @@ void board(const Metrics& m, const HudState& h) {
 }
 
 }  // namespace
+
+void drawTouchControls(Renderer& r, const TouchHud& t, int selected) {
+  ui::begin(r);
+  const Metrics m = metricsOf(r, Insets{});
+  TouchHud q = t;
+  q.btn[BtnPickup].visible = true;
+  touchLayer(m, q, nullptr);
+  if (selected < 0 || selected > BtnCount) return;
+  const bool joy = selected == kTouchJoy;
+  const float x = joy ? t.hintX : t.btn[selected].x, y = joy ? t.hintY : t.btn[selected].y, rad = joy ? t.hintR : t.btn[selected].r;
+  ring(x, y, rad + 3 * m.s, rad + 5.5f * m.s, col::warm, col::warm);
+}
 
 void drawHud(Renderer& r, const HudState& h, const InputState& in) {
   ui::begin(r);
@@ -546,7 +625,7 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
   }
   if (!w.reloading()) {
     if (w.overheated()) centerText(m, Semi, 15.6f, cy - 34 * s - 8 * s, "SOBRECALENTADO", col::bad, 0.12f);
-    else if (!d.hasHeat && sl.ammo <= 0) centerText(m, Semi, 15.6f, cy - 34 * s - 8 * s, sl.reserve > 0 ? "PULSA R" : "SIN MUNICI\xC3\x93N", sl.reserve > 0 ? warm : col::bad, 0.12f);
+    else if (!d.hasHeat && sl.ammo <= 0) centerText(m, Semi, 15.6f, cy - 34 * s - 8 * s, sl.reserve > 0 ? (h.touch ? "PULSA RECARGA" : "PULSA R") : "SIN MUNICI\xC3\x93N", sl.reserve > 0 ? warm : col::bad, 0.12f);
   }
 
   // destello rojo al recibir daño y viñeta con la vida baja
@@ -563,7 +642,7 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
   }
 
   visorCorners(m);
-  weaponPanel(m, h, w);
+  if (h.touch) weaponCard(m, w); else weaponPanel(m, h, w);
   vitals(m, h);
   topPanel(m, h);
   radar(m, h);
@@ -650,7 +729,7 @@ void drawHud(Renderer& r, const HudState& h, const InputState& in) {
   }
   if (h.tip && h.tipT > 0) centerText(m, Reg, 13.75f, cy + 78 * s, h.tip, hex(0xbff3ff, clampf(h.tipT * 2, 0, 1)));
 
-  touchLayer(m, in);
+  touchLayer(m, in.touch, &h);
   if (h.showBoard) board(m, h);
 }
 

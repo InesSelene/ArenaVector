@@ -12,6 +12,9 @@ class Fx {
   void clear();
   /// Trazador de `a` a `b` (tinte del arma). width en metros (se ensancha con la distancia para verse a cualquier rango).
   void tracer(const Vec3& a, const Vec3& b, const Vec3& col, float width, float life);
+  /// Bala trazadora realista: un trazo corto y fino de color cálido que viaja del cañón al impacto (no una línea entera).
+  void bullet(const Vec3& a, const Vec3& b, float width = 0.012f);
+  static constexpr float kBulletSpeed = 340.0f;  // m/s visuales (más lento que una bala real para que se vea)
   /// Impacto en superficie: marca oscura + chispas + destello. `spark` = cantidad de chispas.
   void impact(const Vec3& p, const Vec3& n, const Vec3& col, int spark, bool decal);
   /// Impacto en un objetivo (sin marca): chispas de color + destello.
@@ -27,7 +30,7 @@ class Fx {
   const DmgNum* nums() const { return nums_; }
 
  private:
-  struct Tracer { Vec3 a, b, col; float width = 0, life = 0, t = 0; bool on = false; };
+  struct Tracer { Vec3 a, b, col; float width = 0, life = 0, t = 0; bool on = false, streak = false; };
   struct Decal { Vec3 p, n; float t = 0, size = 0; bool on = false; };
   struct Spark { Vec3 p, v, col; float t = 0, life = 0, size = 0; bool on = false; };
   struct Glow { Vec3 p, col; float t = 0, life = 0, size = 0; bool on = false; };

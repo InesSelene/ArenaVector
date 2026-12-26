@@ -30,6 +30,8 @@ class NavGraph {
   int pickNode(int i) const { return i >= 0 && i < (int)pickNode_.size() ? pickNode_[(size_t)i] : -1; }
   float dist(int a, int b) const { return length(nodes_[(size_t)a] - nodes_[(size_t)b]); }
 
+  /// ¿Cabe un cuerpo andando en línea recta de `a` a `b` (pies), con suelo debajo?
+  bool walkable(const Vec3& a, const Vec3& b) const { return edgeOk(a, b); }
  private:
   float ground(float x, float y, float z) const;  // altura del suelo bajo (x,y); -1e9 si no hay
   bool blocked(const Vec3& o, const Vec3& d, float len) const;

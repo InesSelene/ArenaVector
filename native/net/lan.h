@@ -13,6 +13,27 @@ namespace av::net {
 constexpr int kTcpPort = 27961, kBeaconPort = 27962, kMaxPlayers = 12, kMaxClients = kMaxPlayers;  // una conexión de sobra: el que no cabe recibe `full`
 constexpr size_t kMaxLine = 64 * 1024;
 
+// Lectura segura de lo que llega por la red: un campo que falta, de otro tipo o con un valor absurdo da el valor por defecto, nunca una excepción
+// (`json::value()` y `get<>()` las lanzan, y sin capturar cierran el juego).
+inline std::string jstr(const nlohmann::json& j, const char* k, const char* d = "") {
+  if (!j.is_object()) return d;
+  const auto it = j.find(k);
+  return it != j.end() && it->is_string() ? it->get<std::string>() : std::string(d);
+}
+inline double jnum(const nlohmann::json& j, const char* k, double d = 0) {
+  if (!j.is_object()) return d;
+  const auto it = j.find(k);
+  if (it == j.end() || !it->is_number()) return d;
+  const double v = it->get<double>();
+  return v > -1e15 && v < 1e15 ? v : d;
+}
+inline int jint(const nlohmann::json& j, const char* k, int d = 0) {
+  const double v = jnum(j, k, d);
+  return v > 1e9 ? 1000000000 : v < -1e9 ? -1000000000 : (int)v;
+}
+/// `dump()` que sustituye los bytes que no son UTF-8 en vez de lanzar.
+inline std::string jdump(const nlohmann::json& j) { return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace); }
+
 /// Conexión TCP con búfer de líneas (entrada y salida).
 struct Line {
   int fd = -1;

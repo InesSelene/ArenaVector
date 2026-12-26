@@ -9,6 +9,7 @@
 #include "diag.h"
 #include "game.h"
 #include "hud.h"
+#include "menu_touch.h"
 #include "ui.h"
 
 namespace av {
@@ -50,6 +51,7 @@ void Game::setRecommendedQuality(int q) {
 
 void Game::applySettings(bool save) {
   clampSettings(set_);
+  touchCfg_ = touchConfigFromString(set_.hud);
   audio().setVolume((float)set_.vol / 100.0f);
   renderer_.setQuality(qualityFromInt(set_.quality));
   if (save && !prefFile_.empty()) saveSettings(prefFile_, set_);
@@ -60,6 +62,7 @@ bool Game::handleBack() {
     case Screen::Playing: screen_ = Screen::Paused; return true;
     case Screen::Paused: screen_ = Screen::Playing; return true;
     case Screen::Settings: screen_ = settingsBack_; applySettings(true); return true;
+    case Screen::HudEdit: screen_ = hudBack_; return true;
     case Screen::Maps: screen_ = Screen::Menu; return true;
     case Screen::Results: netLeave(); screen_ = Screen::Menu; return true;
     case Screen::Armory: if (armView_ != 0) { armView_ = 0; return true; } screen_ = Screen::Menu; return true;
@@ -167,6 +170,7 @@ void Game::drawTeamResults(float k) {
 void Game::layoutUi() {
   if (screen_ == Screen::Customize || screen_ == Screen::Armory) { layoutCustom(); return; }
   if (screen_ == Screen::Multi) { layoutMulti(); return; }
+  if (screen_ == Screen::HudEdit) { layoutHudEdit(); return; }
   const float W = (float)renderer_.width(), H = (float)renderer_.height(), k = uiDesignH(W, H) / 720.0f;
   uiN_ = 0;
   // lista de filas a la izquierda como el menú web: x 115, ancho 665, filas de 79 px
@@ -190,8 +194,19 @@ void Game::layoutUi() {
       row(0, "JUGAR PRÁCTICA", Play, menuSel_ == 0);
       row(1, "MULTIJUGADOR", OpenMulti, menuSel_ == 1);
       row(2, "MAPA", PickMap, menuSel_ == 2, mapLbl);
-      row(3, "ARMADURA", OpenCustom, menuSel_ == 3);
-      row(4, "ARMERO", OpenArmory, menuSel_ == 4);
+      // resumen de lo que lleva el jugador junto a cada fila (como el mapa): se ve de un vistazo sin entrar
+      static char armLbl[48], wpnLbl[64];
+      std::snprintf(armLbl, sizeof armLbl, "%s", (size_t)lo_.helmet < cdata_.helmets.size() ? ui::upper(cdata_.helmets[(size_t)lo_.helmet].c_str()) : "");
+      {
+        const WeaponDef* w0 = pw_.find(loadoutKey(0));
+        const WeaponDef* w1 = pw_.find(loadoutKey(1));
+        std::string a0 = w0 ? ui::upper(w0->shortName.c_str()) : "";
+        const std::string a1 = w1 ? ui::upper(w1->shortName.c_str()) : "";
+        if (!a1.empty()) a0 += (a0.empty() ? "" : " + ") + a1;
+        std::snprintf(wpnLbl, sizeof wpnLbl, "%s", a0.c_str());
+      }
+      row(3, "ARMADURA", OpenCustom, menuSel_ == 3, armLbl);
+      row(4, "ARMERO", OpenArmory, menuSel_ == 4, wpnLbl);
       row(5, "AJUSTES", OpenSettings, menuSel_ == 5);
       break;
     }
@@ -201,27 +216,27 @@ void Game::layoutUi() {
       row(kMapCount + 1, "VOLVER", Back);
       break;
     case Screen::Settings: {
-      row(0, "CALIDAD", 0); row(1, "SENSIBILIDAD", 0); row(2, "VOLUMEN", 0); row(3, "LÍMITE DE FPS", 0); row(4, "VOLVER", Back);
-      box(rx + 59 * k, ry + 5.0f * rp + 25 * k, 118 * k, 50 * k, "AUTO", QAuto, set_.qAuto, KChip);  // calidad según el equipo
+      row(0, "CALIDAD", 0); row(1, "SENSIBILIDAD", 0); row(2, "VOLUMEN", 0); row(3, "LÍMITE DE FPS", 0); row(4, "CONTROLES", kOpenHudEdit, false, "MOVER Y AJUSTAR"); row(5, "VOLVER", Back);
+      box(rx + 59 * k, ry + 6.0f * rp + 25 * k, 118 * k, 50 * k, "AUTO", QAuto, set_.qAuto, KChip);  // calidad según el equipo
       ui_[0].kind = ui_[1].kind = ui_[2].kind = ui_[3].kind = KText; ui_[0].sub = ui_[1].sub = ui_[2].sub = ui_[3].sub = "l";
       const float cw = 118 * k, ch = 50 * k, g = 8 * k, x0 = rx + rw - 3 * cw - 2 * g - 12 * k;
       for (int r = 0; r < 4; ++r) {
         const float cy = ry + (float)r * rp + rh * 0.5f;
-        static char sv[16];
+        static char sens[16], vol[16];  // uno por fila: las etiquetas se guardan por puntero
         if (r == 0) {  // cuatro botones en el mismo ancho que los tres de las otras filas
           static const char* qn[4] = {"BAJA", "MEDIA", "ALTA", "ULTRA"};
           static const int qi[4] = {QLow, QMid, QHigh, QUltra};
           const float qw = (3 * cw - g) / 4;
           for (int i = 0; i < 4; ++i) box(x0 + qw * (i + 0.5f) + g * i, cy, qw, ch, qn[i], qi[i], set_.quality == i, KChip);
         }
-        else if (r == 1) { std::snprintf(sv, sizeof sv, "%.1f", (double)set_.sens); box(x0 + cw * 0.5f, cy, cw, ch, "−", SensDown, false, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "+", SensUp, false, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, sv, 0, false, KText); }
-        else if (r == 2) { std::snprintf(sv, sizeof sv, "%d", set_.vol); box(x0 + cw * 0.5f, cy, cw, ch, "−", VolDown, false, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "+", VolUp, false, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, sv, 0, false, KText); }
+        else if (r == 1) { std::snprintf(sens, sizeof sens, "%.1f", (double)set_.sens); box(x0 + cw * 0.5f, cy, cw, ch, "−", SensDown, false, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "+", SensUp, false, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, sens, 0, false, KText); }
+        else if (r == 2) { std::snprintf(vol, sizeof vol, "%d", set_.vol); box(x0 + cw * 0.5f, cy, cw, ch, "−", VolDown, false, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "+", VolUp, false, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, vol, 0, false, KText); }
         else { box(x0 + cw * 0.5f, cy, cw, ch, "30", Fps30, set_.fpsCap == 30, KChip); box(x0 + cw * 1.5f + g, cy, cw, ch, "60", Fps60, set_.fpsCap == 60, KChip); box(x0 + cw * 2.5f + 2 * g, cy, cw, ch, "MAX", FpsMax, set_.fpsCap == 0, KChip); }
       }
       break;
     }
     case Screen::Paused:
-      row(0, "REANUDAR", Resume, true); row(1, "AJUSTES", OpenSettings); row(2, "SALIR AL MENÚ", ToMenu);
+      row(0, "REANUDAR", Resume, true); row(1, "CONTROLES", kOpenHudEdit); row(2, "AJUSTES", OpenSettings); row(3, "SALIR AL MENÚ", ToMenu);
       break;
     case Screen::Results:
       if (netActive()) { box(W * 0.5f, H - 60 * k, 320 * k, 56 * k, "SALIR", ToMenu, false, KGhost); break; }   // en red la ronda nueva empieza sola
@@ -233,7 +248,7 @@ void Game::layoutUi() {
 }
 
 void Game::uiAction(int id) {
-  if (customAction(id) || multiAction(id)) return;
+  if (customAction(id) || multiAction(id) || hudEditAction(id)) return;
   switch (id) {
     case OpenCustom: screen_ = Screen::Customize; break;
     case OpenArmory: screen_ = Screen::Armory; armView_ = 0; break;
@@ -348,6 +363,7 @@ void Game::drawUi() {
   if (screen_ != lastScr_) { lastScr_ = screen_; scrT0_ = menuT_; }
   const float dtU = std::max(0.0f, std::min(0.1f, menuT_ - lastDrawT_));
   lastDrawT_ = menuT_;
+  if (screen_ == Screen::HudEdit) { drawHudEdit(); return; }
   const float tt = std::max(0.0f, std::min(1.0f, (menuT_ - scrT0_) / 0.25f)), fade = tt * tt * (3.0f - 2.0f * tt);
   if (screen_ == Screen::Customize) {  // body[data-screen=customize] #ui::before: el mismo velo, girado (el panel está a la derecha)
     ui::setAlpha(fade);
@@ -429,10 +445,14 @@ void Game::drawUi() {
     ui::textIn(ui::Reg, 20 * k, px + 92 * k, 300 * k, py + 62 * k, "SOLDADO  |  NIVEL 1", ui::col::dim, ui::Left, 3 * k, true);
     ui::textIn(ui::Semi, 28 * k, px + pw - 190 * k, 150 * k, py + 28 * k, "0", ui::col::ink, ui::Right, 0, false);
     ui::textIn(ui::Reg, 17 * k, px + pw - 36 * k, 30 * k, py + 33 * k, "cR", ui::col::dim, ui::Left, 0, false);
-    ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 632 * k, "6 contra 6 con bots en el mapa elegido.", ui::col::dim, ui::Left, 0, true);
+    {  // la línea de ayuda describe la fila elegida
+      static const char* const kHelp[6] = {"6 contra 6 con bots en el mapa elegido.", "Partidas por Wi-Fi o por internet con otros jugadores.", "Elige dónde se juega (o uno al azar).",
+                                           "Casco, pecho, hombreras, emblema, colores y acabado.", "Armas principal y secundaria, miras y accesorios.", "Calidad gráfica, sensibilidad, volumen y FPS."};
+      ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 632 * k, kHelp[std::max(0, std::min(5, menuSel_))], ui::col::dim, ui::Left, 0, true);
+    }
     if (nErrT_ > 0 && !nErr_.empty()) ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 670 * k, ui::upper(nErr_.c_str()), ui::col::warm, ui::Left, 1 * k, true);
   }
-  if (screen_ == Screen::Paused) ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 470 * k, "Partida en pausa.", ui::col::dim, ui::Left, 0, true);
+  if (screen_ == Screen::Paused) ui::textIn(ui::Reg, 20 * k, 137 * k, 640 * k, 490 * k, "Partida en pausa.", ui::col::dim, ui::Left, 0, true);
   if (screen_ == Screen::Results && netActive() && nStarted_) {
     char b[40];
     std::snprintf(b, sizeof b, "NUEVA RONDA EN %d", (int)std::ceil(std::max(0.0f, nEndT_)));
@@ -471,7 +491,7 @@ void Game::drawUi() {
   }
   if (screen_ == Screen::Settings) {
     // datos del equipo bajo la lista (para que los testers puedan mandar una captura): teléfono, chip, RAM, Android, GPU y API
-    const float tx = 115 * k + 130 * k, ty = 137 * k + 5.0f * 79 * k + 12 * k;
+    const float tx = 115 * k + 130 * k, ty = 137 * k + 6.0f * 79 * k + 12 * k;
     static char ql[96];
     std::snprintf(ql, sizeof ql, "CALIDAD %s%s", set_.qAuto ? "AUTOMÁTICA" : "MANUAL",
                   recQuality_ >= 0 ? (recQuality_ == 0 ? "  |  RECOMENDADA BAJA" : (recQuality_ == 1 ? "  |  RECOMENDADA MEDIA" : (recQuality_ == 2 ? "  |  RECOMENDADA ALTA" : "  |  RECOMENDADA ULTRA"))) : "");

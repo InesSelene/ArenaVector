@@ -24,8 +24,12 @@ double r3(float x) { return std::round((double)x * 1000.0) / 1000.0; }
 json wire(const Vec3& p) { return json::array({r2(p.x), r2(p.y), r2(-p.z)}); }
 
 const json* field(const json& j, const char* k) { const auto it = j.find(k); return it == j.end() ? nullptr : &*it; }
-std::string str(const json& j, const char* k) { const json* v = field(j, k); return v && v->is_string() ? v->get<std::string>() : std::string(); }
-float num(const json& j, const char* k, float d = 0) { const json* v = field(j, k); return v && v->is_number() ? v->get<float>() : d; }
+std::string str(const json& j, const char* k) { return net::jstr(j, k); }
+/// Número dentro de ±1e9 (se convierte a entero sin peligro) o `d` si falta o no es un número.
+float num(const json& v) { const double x = v.is_number() ? v.get<double>() : 0.0; return x > -1e9 && x < 1e9 ? (float)x : 0.0f; }
+float num(const json& j, const char* k, float d = 0) { const json* v = field(j, k); return v && v->is_number() ? num(*v) : d; }
+/// Hora del emisor (`ms`) en segundos; `d` si no la manda.
+double sentAt(const json& j, double d) { const double ms = net::jnum(j, "ms", -1e12); return ms > -1e10 && ms < 1e10 ? ms * 0.001 : d; }
 
 bool v3(const json& j, const char* k, Vec3& out) {
   const json* a = field(j, k);
@@ -47,7 +51,7 @@ std::string cleanName(const std::string& s) {
   return o.empty() ? std::string("Soldado") : o;
 }
 /// Entero de 32 bits sin perder precisión (num() devuelve float: las semillas del ambiente no caben).
-uint32_t u32(const json& j, const char* k) { const json* v = field(j, k); return v && v->is_number() ? (uint32_t)v->get<double>() : 0u; }
+uint32_t u32(const json& j, const char* k) { const json* v = field(j, k); return v && v->is_number() ? (uint32_t)(int64_t)net::jnum(j, k) : 0u; }
 }  // namespace
 
 /* ---------- altas y bajas ---------- */
@@ -482,7 +486,7 @@ void Game::netHostMsg(int conn, const json& j) {
         Vec3 q;
         const json tmp = json{{"q", (*ea)[i]}};
         if (!v3(tmp, "q", q)) continue;
-        fx_.tracer(o, q, def->rgb(), def->pellets > 1 ? 0.016f : 0.025f, 0.07f);
+        if (def->type == "beam" || def->key == "rail") fx_.tracer(o, q, def->rgb(), 0.03f, 0.05f); else fx_.bullet(o, q, 0.011f);
         fe.push_back(wire(q));
       }
       b.muzzle = 0.06f; lastShot_[id] = time_;
@@ -537,7 +541,7 @@ void Game::netHostMsg(int conn, const json& j) {
 
 void Game::netTeamScore(const json& j) {
   const json* ts = field(j, "ts");
-  if (ts && ts->is_array() && ts->size() == 2 && (*ts)[0].is_number() && (*ts)[1].is_number()) { teamScore_[0] = (*ts)[0].get<int>(); teamScore_[1] = (*ts)[1].get<int>(); }
+  if (ts && ts->is_array() && ts->size() == 2 && (*ts)[0].is_number() && (*ts)[1].is_number()) { teamScore_[0] = (int)num((*ts)[0]); teamScore_[1] = (int)num((*ts)[1]); }
 }
 
 void Game::netClientMsg(const json& j) {
@@ -607,8 +611,7 @@ void Game::netClientMsg(const json& j) {
   } else if (t == "sn") {
     const json* l = field(j, "l");
     if (!l || !l->is_array()) return;
-    const json* ms = field(j, "ms");
-    const double sent = ms && ms->is_number() ? ms->get<double>() * 0.001 : (double)time_;
+    const double sent = sentAt(j, time_);
     hostClock_.push(sent, time_);
     for (const json& e : *l) {
       if (!e.is_array() || e.size() < 8 || !e[0].is_string() || !e[7].is_string()) continue;
@@ -647,7 +650,7 @@ void Game::netClientMsg(const json& j) {
     for (size_t i = 0; i < ea->size() && i < 8; ++i) {
       Vec3 q;
       const json tmp = json{{"q", (*ea)[i]}};
-      if (v3(tmp, "q", q)) fx_.tracer(o, q, def->rgb(), def->pellets > 1 ? 0.016f : 0.025f, 0.07f);
+      if (v3(tmp, "q", q)) { if (def->type == "beam" || def->key == "rail") fx_.tracer(o, q, def->rgb(), 0.03f, 0.05f); else fx_.bullet(o, q, 0.011f); }
     }
     if (a > 0) bots_[(size_t)(a - 1)].muzzle = 0.06f;
     shotSound(*def, volAt(a > 0 ? bots_[(size_t)(a - 1)].ps.pos : o), num(j, "sp") > 0.5f);
@@ -663,8 +666,8 @@ void Game::netClientMsg(const json& j) {
       Vitals& v = vitalsOf(a);
       const bool wasDead = v.dead;
       const float prevHp = v.hp + v.sh;
-      v.hp = e[1].get<float>(); v.sh = e[2].get<float>(); v.dead = e[3].get<float>() > 0.5f; v.kills = (int)e[4].get<float>(); v.deaths = (int)e[5].get<float>();
-      if (e.size() >= 8 && e[6].is_number() && e[7].is_number()) { if (a != kPlayerId) bots_[(size_t)(a - 1)].ping = (int)e[6].get<float>(); v.assists = (int)e[7].get<float>(); }
+      v.hp = num(e[1]); v.sh = num(e[2]); v.dead = num(e[3]) > 0.5f; v.kills = (int)num(e[4]); v.deaths = (int)num(e[5]);
+      if (e.size() >= 8 && e[6].is_number() && e[7].is_number()) { if (a != kPlayerId) bots_[(size_t)(a - 1)].ping = (int)num(e[6]); v.assists = (int)num(e[7]); }
       if (a != kPlayerId && !v.dead && v.hp + v.sh < prevHp - 0.5f) { Bot& hb = bots_[(size_t)(a - 1)]; hb.flash = 0.12f; hb.hitSide = ((int)(time_ * 13.0f) & 1) ? 1.0f : -1.0f; }  // reacción al golpe en el cliente
       if (v.dead && !wasDead) { v.respawnAt = time_ + kRespawnDelay; if (a == kPlayerId) deadT_ = 0; }
     }
@@ -729,7 +732,7 @@ void Game::netClientMsg(const json& j) {
   } else if (t == "dmg") {
     const json* fa = field(j, "f");
     if (fa && fa->is_array() && fa->size() == 2 && (*fa)[0].is_number() && (*fa)[1].is_number()) {
-      const Vec3 f{(*fa)[0].get<float>(), 0, -(*fa)[1].get<float>()};
+      const Vec3 f{num((*fa)[0]), 0, -num((*fa)[1])};
       hurtFlash_ = 0.16f;
       audio().play(Snd::Hurt, 0.8f);
       HitInd& h = hitInd_[hitIndN_ & 3];
@@ -771,14 +774,14 @@ void Game::netPickMsg(const std::string& t, const json& j) {
     const std::string id = str(j, "id").substr(0, 19);
     if (!def || !v3(j, "p", p) || id.empty()) return;
     for (size_t i = mapPickCount_; i < picks_.size(); ++i) if (picks_[i].on && id == picks_[i].did) return;  // ya la tenemos
-    addDrop(def, (int)num(j, "a"), (int)num(j, "r"), p, id.c_str());
+    addDrop(def, std::max(0, (int)num(j, "a")), std::max(0, (int)num(j, "r")), p, id.c_str());
   } else if (t == "dropgone") {
     const std::string id = str(j, "id");
     for (size_t i = mapPickCount_; i < picks_.size(); ++i) if (picks_[i].on && id == picks_[i].did) picks_[i].on = false;
   } else if (t == "got") {
     const WeaponDef* def = pdef(weapons_.find(str(j, "w")));
     if (!def) return;
-    const int a = (int)num(j, "a"), r = (int)num(j, "r");
+    const int a = std::max(0, (int)num(j, "a")), r = std::max(0, (int)num(j, "r"));
     audio().play(Snd::Pick);
     if (wpn_.cur().def == def || wpn_.other().def == def) {
       wpn_.addAmmo(def, a + r);
@@ -795,8 +798,7 @@ void Game::netPickMsg(const std::string& t, const json& j) {
 
 /// Guarda el estado recién leído (`b.tp`, `b.tyaw`...) con la hora del emisor (`ms`); los clientes antiguos y la web no la mandan: vale la de llegada.
 void Game::netSnap(Bot& b, NetClock& clk, const json& j) {
-  const json* ms = field(j, "ms");
-  const double sent = ms && ms->is_number() ? ms->get<double>() * 0.001 : (double)time_;
+  const double sent = sentAt(j, time_);
   clk.push(sent, time_);
   b.snaps.push({sent, b.tp, b.tyaw, b.tpitch, b.tair});
 }

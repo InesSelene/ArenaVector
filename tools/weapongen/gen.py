@@ -26,16 +26,20 @@ GROUP_ORDER = ['body', 'barrel', 'stock', 'optic', 'grip', 'mag', 'bolt', 'slide
 
 # Paleta comun (color base lineal como glTF; los emisivos van en gamma, como siempre). Mismo aspecto en todas las armas.
 MATS = {
-    'wAnod': dict(base=(0.040, 0.044, 0.050)),   # aluminio anodizado negro
-    'wSteel': dict(base=(0.085, 0.090, 0.098)),  # acero pavonado
-    'wPoly': dict(base=(0.060, 0.062, 0.056)),   # polimero gris oscuro
-    'wLite': dict(base=(0.26, 0.27, 0.28)),      # acero claro (tornillos, palancas)
-    'wVoid': dict(base=(0.0008, 0.0009, 0.0011)),
+    'wAnod': dict(base=(0.075, 0.08, 0.09)),   # aluminio anodizado negro
+    'wSteel': dict(base=(0.12, 0.125, 0.135)),  # acero pavonado
+    'wPoly': dict(base=(0.095, 0.097, 0.09)),   # polimero gris oscuro
+    'wLite': dict(base=(0.36, 0.37, 0.39)),      # acero claro (tornillos, palancas)
+    'wVoid': dict(base=(0.03, 0.03, 0.035)),
     'tcPrev': dict(base=(0.01, 0.07, 0.34)),     # color del equipo (lo sustituye el motor)
-    'wGlass': dict(base=(0.006, 0.020, 0.030)),  # cristal de las miras
-    'gShell': dict(base=(0.30, 0.04, 0.03)),     # cartucho de escopeta
+    'wGlass': dict(base=(0.06, 0.12, 0.16)),  # cristal de las miras
+    'gShell': dict(base=(0.62, 0.16, 0.12)),     # cartucho de escopeta
+    'hGlove': dict(base=(0.085, 0.075, 0.058)),  # guante tactico (tela y cuero sintetico)
+    'hPad': dict(base=(0.035, 0.035, 0.035)),      # protector de nudillos
+    'hCuff': dict(base=(0.04, 0.042, 0.04)),     # puno elastico de la manga
+    'hSleeve': dict(base=(0.085, 0.095, 0.075)), # manga del traje
 }
-MAT_ORDER = ['wAnod', 'wSteel', 'wPoly', 'tcPrev', 'wVoid', 'gEm', 'wLite', 'wGlass', 'gShell']
+MAT_ORDER = ['wAnod', 'wSteel', 'wPoly', 'tcPrev', 'wVoid', 'gEm', 'wLite', 'wGlass', 'gShell', 'hGlove', 'hPad', 'hCuff', 'hSleeve']
 
 
 def load_json(rel):
@@ -194,7 +198,7 @@ def r6(v):
 
 def gen(key):
     W.LOD = False
-    b = W.BUILDERS[key]()
+    b = fit_fore(W.BUILDERS[key]())
     os.makedirs(os.path.join(OUT, key), exist_ok=True)
     for f in os.listdir(os.path.join(OUT, key)):
         if f.startswith('att_') and f.endswith('.glb'):
@@ -226,11 +230,42 @@ def gen(key):
             slots[slot][oid] = e
     # version ligera
     W.LOD = True
-    bl = W.BUILDERS[key]()
+    bl = fit_fore(W.BUILDERS[key]())
     W.LOD = False
     os.makedirs(os.path.join(OUT, 'lod'), exist_ok=True)
     _, lodTris = write_weapon(bl, os.path.join(OUT, 'lod', key + '.glb'))
     return {'factoryTris': factory, 'lodTris': lodTris, 'defaults': defaults, 'slots': slots, 'pairs': []}
+
+
+# altura de la cara inferior del guardamanos bajo el nodo fore (la palma de la mano izquierda se apoya ahi)
+FORE_Y = {'rifle': -0.042, 'carbine': -0.042, 'smg': -0.039, 'shotgun': -0.0325, 'rail': -0.0226, 'arc': -0.044, 'launcher': -0.116}
+
+
+def fit_fore(b):
+    """Sube el nodo fore a la superficie del guardamanos; las empunaduras verticales conservan su punto absoluto."""
+    y = FORE_Y.get(b.key)
+    if y is None:
+        return b
+    f = b.nodes['fore']
+    lift = y - f[1]
+    b.nodes['fore'] = (f[0], y, f[2])
+    for o in b.opts.values():
+        if 'fore' in o['d']:
+            d = o['d']['fore']
+            o['d']['fore'] = (d[0], d[1] - lift, d[2])
+    return b
+
+
+def write_hands():
+    """data/weapons/hands/hand_r.glb y hand_l.glb: manos de la vista en primera persona (origen = nodo grip / fore)."""
+    import hands as H
+    os.makedirs(os.path.join(OUT, 'hands'), exist_ok=True)
+    for name, fn in (('hand_r', H.hand_right), ('hand_l', H.hand_left), ('hand_lv', H.hand_left_vert)):
+        b = W.Build(name)
+        b.groups['body'] = fn()
+        b.bone['body'] = None
+        _, n = write_weapon(b, os.path.join(OUT, 'hands', name + '.glb'), names=False)
+        print(f"{name:9s} {n:5d} tri")
 
 
 def main():
@@ -247,6 +282,7 @@ def main():
         w = data['weapons'][k]
         print(f"{k:9s} fabrica {w['factoryTris']:5d} tri   lod {w['lodTris']:5d} tri")
     data['weapons'] = {k: data['weapons'][k] for k in W.BUILDERS if k in data['weapons']}
+    write_hands()
     with open(path, 'w') as f:
         json.dump(data, f, indent=1)
         f.write('\n')

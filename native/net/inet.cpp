@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstring>
 #include <random>
+#include <thread>
 
 #include "lan.h"
 #include "nlohmann/json.hpp"
@@ -147,6 +148,20 @@ bool bridge(int& tfd, Rudp& r, std::string& tcpOut) {
 
 }  // namespace
 
+void Dns::start(const std::string& host) {
+  r_ = std::make_shared<Res>();
+  in_addr a{};
+  if (inet_pton(AF_INET, host.c_str(), &a) == 1) {  // ya es una dirección
+    r_->ip = ntohl(a.s_addr);
+    r_->done.store(true, std::memory_order_release);
+    return;
+  }
+  std::thread([r = r_, host] {
+    r->ip = resolve4(host);
+    r->done.store(true, std::memory_order_release);
+  }).detach();
+}
+
 std::vector<std::string> inetBrokers() {
   std::vector<std::string> v;
   if (const char* e = std::getenv("AV_MQTT")) {
@@ -206,6 +221,15 @@ void Mqtt::close() {
   in_.clear();
   out_.clear();
   msgs_.clear();
+  subs_.clear();
+  dns_.reset();
+}
+
+bool Mqtt::reconnect(double now) {
+  msgs_.clear();
+  bi_ = 0;
+  tryBroker(now);
+  return st_ != Failed;
 }
 
 void Mqtt::tryBroker(double now) {
@@ -217,22 +241,28 @@ void Mqtt::tryBroker(double now) {
     std::string h;
     int p = 0;
     if (!splitHp(cur_, h, p)) continue;
-    uint32_t ip = resolve4(h);
-    if (!ip) continue;
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) continue;
-    setNb(fd);
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(ip);
-    a.sin_port = htons(static_cast<uint16_t>(p));
-    if (connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 && errno != EINPROGRESS) { ::close(fd); continue; }
-    fd_ = fd;
-    st_ = Connecting;
-    t0_ = now;
-    return;
+    port_ = p;
+    dns_.start(h);
+    if (!dns_.done()) { st_ = Resolving; t0_ = now; return; }  // sigue en poll()
+    if (connectTo(dns_.ip(), now)) return;
   }
   st_ = Failed;
+}
+
+bool Mqtt::connectTo(uint32_t ip, double now) {
+  if (!ip) return false;
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return false;
+  setNb(fd);
+  sockaddr_in a{};
+  a.sin_family = AF_INET;
+  a.sin_addr.s_addr = htonl(ip);
+  a.sin_port = htons(static_cast<uint16_t>(port_));
+  if (connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 && errno != EINPROGRESS) { ::close(fd); return false; }
+  fd_ = fd;
+  st_ = Connecting;
+  t0_ = now;
+  return true;
 }
 
 void Mqtt::sendSub(const std::string& t) {
@@ -270,6 +300,11 @@ void Mqtt::flush() {
 }
 
 void Mqtt::poll(double now) {
+  if (st_ == Resolving) {
+    if (!dns_.done() && now - t0_ < 6) return;
+    if (!connectTo(dns_.ip(), now)) tryBroker(now);
+    return;
+  }
   if (st_ == Idle || st_ == Failed || fd_ < 0) return;
   if (st_ == Connecting) {
     pollfd p{fd_, POLLOUT, 0};
@@ -312,6 +347,7 @@ void Mqtt::poll(double now) {
       mul *= 128;
       if (!(d & 128)) { ok = true; break; }
     }
+    if (len > kMaxLine || (!ok && i > 4)) { in_.clear(); closed = true; break; }  // nada de lo nuestro es tan largo
     if (!ok || in_.size() < i + len) break;
     uint8_t head = static_cast<uint8_t>(in_[0]);
     std::string body = in_.substr(i, len);
@@ -360,6 +396,9 @@ void Stun::start(int fd, const std::string& server, double now) {
   tries_ = 0;
   t0_ = now;
   last_ = -10;
+  std::string h;
+  int p = 0;
+  if (splitHp(server_, h, p)) dns_.start(h); else failed_ = true;
   for (uint8_t& b : tx_) b = static_cast<uint8_t>(rng()() & 255);
 }
 
@@ -367,9 +406,11 @@ void Stun::poll(double now) {
   if (done_ || failed_ || fd_ < 0) return;
   if (now - last_ < 0.5) return;
   if (tries_ >= 8) { failed_ = true; return; }
+  if (!dns_.done()) { if (now - t0_ > 8) failed_ = true; return; }
   std::string h;
   int p = 0;
-  uint32_t ip = splitHp(server_, h, p) ? resolve4(h) : 0;
+  splitHp(server_, h, p);
+  const uint32_t ip = dns_.ip();
   if (!ip) { failed_ = true; return; }
   uint8_t m[20] = {0, 1, 0, 0, 0x21, 0x12, 0xA4, 0x42};
   std::memcpy(m + 8, tx_, 12);
@@ -561,11 +602,11 @@ int InetHost::peers() const {
 
 void InetHost::onMsg(const std::string& payload, double now) {
   json j = json::parse(payload, nullptr, false);
-  if (!j.is_object() || j.value("t", "") != "join") return;
-  std::string cid = j.value("cid", ""), ep = j.value("ep", "");
+  if (!j.is_object() || jstr(j, "t") != "join") return;
+  std::string cid = jstr(j, "cid"), ep = jstr(j, "ep");
   uint32_t ip = 0;
   uint16_t port = 0;
-  if (cid.empty() || cid.size() > 32 || !parseEp(ep, ip, port)) return;
+  if (cid.empty() || cid.size() > 32 || cid.find_first_not_of("0123456789abcdef") != std::string::npos || !parseEp(ep, ip, port)) return;
   for (auto& p : peers_)
     if (p->cid == cid) { p->okSent = false; return; }  // petición repetida: se reenvía el «ok»
   if (peers_.size() >= static_cast<size_t>(kMaxPlayers)) return;
@@ -582,7 +623,11 @@ void InetHost::onMsg(const std::string& payload, double now) {
 void InetHost::poll(double now) {
   if (st_ == Idle || st_ == Failed) return;
   mq_.poll(now);
-  if (mq_.failed()) { st_ = Failed; status_ = "Sin conexión con el servidor de salas"; return; }
+  if (mq_.failed()) {
+    if (st_ == Working) { st_ = Failed; status_ = "Sin conexión con el servidor de salas"; return; }
+    // sala ya abierta: quien juega va directo por UDP y no necesita el servidor; se vuelve a él para que puedan entrar más
+    if (now >= retryT_) { retryT_ = now + 5; mq_.reconnect(now); }
+  }
   if (st_ == Working && mq_.ready()) { st_ = Ready; status_ = "Sala abierta. Código " + code_; }
   std::string t, m;
   while (mq_.next(t, m)) onMsg(m, now);
@@ -598,9 +643,9 @@ void InetHost::poll(double now) {
       p.r.open(p.ufd, epStr(ip, 0).substr(0, epStr(ip, 0).rfind(':')), port, now);
       p.opened = true;
     }
-    if (p.stun.done() && !p.okSent) {
+    if (p.stun.done() && !p.okSent && mq_.ready()) {
       json o{{"t", "ok"}, {"ep", p.stun.endpoint()}, {"name", name_}};
-      mq_.publish(std::string(kRoomTopic) + code_ + "/out/" + p.cid, o.dump());
+      mq_.publish(std::string(kRoomTopic) + code_ + "/out/" + p.cid, jdump(o));
       p.okSent = true;
     }
     p.r.poll(now);
@@ -678,15 +723,15 @@ void InetClient::poll(double now) {
     st_ = Failed;
   };
   mq_.poll(now);
-  if (mq_.failed()) return fail("Sin conexión con el servidor de salas");
+  if (mq_.failed() && !punching_) return fail("Sin conexión con el servidor de salas");
   stun_.poll(now);
   drain(ufd_, stun_, r_, now);
   if (stun_.failed()) return fail("No se pudo averiguar la dirección pública (STUN)");
   std::string t, m;
   while (mq_.next(t, m)) {
     json j = json::parse(m, nullptr, false);
-    if (!j.is_object() || j.value("t", "") != "ok" || punching_) continue;
-    std::string ep = j.value("ep", "");
+    if (!j.is_object() || jstr(j, "t") != "ok" || punching_) continue;
+    std::string ep = jstr(j, "ep");
     uint32_t ip = 0;
     uint16_t port = 0;
     if (!parseEp(ep, ip, port)) continue;

@@ -99,11 +99,11 @@ bool Game::botThrowGrenade(Bot& b, int id, const Vec3& tgt, float, const Vec3& e
   return true;
 }
 
-void Game::drawGrenades(const Vec3& eye, const Vec3& fwd) {
+void Game::drawGrenades(const Vec3& eye) {
   for (const Grenade& g : gren_) {
     if (!g.on) continue;
     const Vec3 dv = g.pos - eye;
-    if (dot(dv, dv) > 80.0f * 80.0f || dot(dv, fwd) < -2.0f) continue;
+    if (dot(dv, dv) > 80.0f * 80.0f || !renderer_.inView(g.pos, 0.5f)) continue;
     const Mat4 M = makeTRS(g.pos, g.rot.x, g.rot.y, g.rot.z, 1.0f);
     renderer_.objPrism(M, 0.075f, 0.085f, 8, {0.23f, 0.27f, 0.32f}, 0);                            // cuerpo
     renderer_.objPrism(mul(M, makeTRS({0, 0, 0}, 0, 0, 0, 1)), 0.03f, 0.115f, 6, {0.66f, 0.7f, 0.75f}, 0);  // palanca/espoleta

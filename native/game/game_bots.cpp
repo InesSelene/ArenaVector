@@ -321,9 +321,9 @@ bool Game::botSetGoal(Bot& b, int gi) {
   const int from = botStartNode(b);
   b.plen = from >= 0 && gi >= 0 ? nav_.path(from, gi, b.path, Bot::kPath) : 0;
   b.pi = 0;
-  if (b.plen > 1) {  // si el segundo nodo queda más cerca que el primero, salta el primero
+  if (b.plen > 1) {  // si el segundo nodo queda más cerca que el primero y se llega en línea recta, salta el primero
     const Vec3 &a = nav_.node(b.path[0]), &c = nav_.node(b.path[1]), &p = b.ps.pos;
-    if (std::hypot(c.x - p.x, c.z - p.z) < std::hypot(c.x - a.x, c.z - a.z)) b.pi = 1;
+    if (std::hypot(c.x - p.x, c.z - p.z) < std::hypot(c.x - a.x, c.z - a.z) && nav_.walkable(p, c)) b.pi = 1;
   }
   b.goal = gi; b.goalT = 22.0f;
   return b.plen > 0;
@@ -522,8 +522,9 @@ void Game::botShoot(Bot& b, int id) {
     const float dist = h.kind == RayResult::None ? std::min(def.range, 120.0f) : h.dist;
     const Vec3 end = eye + d * dist;
     if (nEnds < 8) ends[nEnds++] = end;
-    fx_.tracer(eye + d * 0.7f + Vec3{0, -0.25f, 0}, end, col, def.pellets > 1 ? 0.016f : 0.025f, 0.07f);
-    if (h.kind == RayResult::World) fx_.impact(end, h.normal, col, 2, p < 3);
+    if (def.type == "beam" || def.key == "rail") fx_.tracer(eye + d * 0.7f + Vec3{0, -0.25f, 0}, end, col, 0.03f, 0.05f);
+    else if (tracerN_++ % 3 == 0) fx_.bullet(eye + d * 0.7f + Vec3{0, -0.25f, 0}, end, 0.011f);
+    if (h.kind == RayResult::World) fx_.impact(end, h.normal, def.type == "beam" || def.key == "rail" ? col : Vec3{1.0f, 0.75f, 0.42f}, 2, p < 3);
     else if (h.kind == RayResult::Actor && h.actor >= 0 && h.actor < kMaxActors) {
       acc[h.actor] += def.dmg * D.dmg * (h.head ? def.head : 1.0f);
       hd[h.actor] |= h.head;
@@ -603,6 +604,7 @@ void Game::botThink(Bot& b, int id, float dt) {
   float wx = 0, wz = 0, spd = 1;
   bool jump = false, wantReload = false, wantFace = false;
   float faceYaw = 0;
+  bool direct = false;    // persigue en línea recta, sin camino de nodos
   bool shooting = false;  // el bot quiere disparar si apunta
   // --- movimiento según el estado
   if (b.st == Bot::Cover) {
@@ -636,7 +638,7 @@ void Game::botThink(Bot& b, int id, float dt) {
     else if (b.gk == 1) { b.gk = 0; b.plen = 0; b.chaseT = std::max(b.chaseT, 5.0f); }  // en posición de flanqueo: ahora a por él
     else if (b.hasLast) {
       const float dx = ls.x - pos.x, dz = ls.z - pos.z, d = std::hypot(dx, dz);
-      if (d > 2.5f) { wx = dx / d; wz = dz / d; }
+      if (d > 2.5f) { wx = dx / d; wz = dz / d; direct = true; }
       else { b.lookT += dt; faceYaw = b.ps.yaw + std::sin(time_ * 2) * 2; wantFace = true; spd = 0.2f; if (b.lookT > 1.6f) b.chaseT = 0; }
     }
     if (b.chaseT <= 0) { b.st = Bot::Patrol; b.plen = 0; b.hasLast = false; b.lookT = 0; }
@@ -743,7 +745,7 @@ void Game::botThink(Bot& b, int id, float dt) {
       else {
         if (b.plen > 0 && b.pi < b.plen) { b.bad = b.path[b.pi]; b.badT = time_ + 5; }
         b.plen = 0; b.goalT = 0; b.gk = 0;
-        if (b.st == Bot::Chase && b.stuck >= 4) b.chaseT = 0;
+        if (b.st == Bot::Chase && (direct || b.stuck >= 3)) b.chaseT = 0;  // en línea recta hacia donde lo vio y hay un borde o una pared: no insistir
       }
       if (b.stuck >= 6) { b.stuck = 0; if (b.st != Bot::Combat && b.st != Bot::Cover) { b.st = Bot::Patrol; b.think = 0; b.hasWant = false; } }
     } else b.stuck = std::max(0, b.stuck - 1);
@@ -806,7 +808,7 @@ void Game::fillPal(ModelPal pal[8], const Loadout& lo, int team) const {
   pal[2] = {0.212f, 0.235f, 0.267f, 0};
   pal[3] = {0.169f, 0.188f, 0.216f, 0};
   pal[4] = {vz.x, vz.y, vz.z, 1.0f};
-  pal[5] = {vz.x * 0.75f, vz.y * 0.75f, vz.z * 0.75f, 1.0f};
+  pal[5] = {vz.x * 0.6f, vz.y * 0.6f, vz.z * 0.6f, 0.38f};  // visor: cristal tintado con brillo propio a medias (antes una franja plana de neón) y reflejos del entorno
   pal[6] = {ec.x, ec.y, ec.z, 1.0f};
   pal[7] = pal[0];
 }

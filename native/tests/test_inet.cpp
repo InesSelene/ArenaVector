@@ -26,7 +26,7 @@ using namespace av::net;
 static int g_fail = 0;
 #define CHECK(c, ...) do { if (!(c)) { ++g_fail; std::printf("FALLO %s:%d: %s -> ", __FILE__, __LINE__, #c); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
 
-static std::atomic<bool> g_stop{false};
+static std::atomic<bool> g_stop{false}, g_drop{false};
 
 // ---- broker MQTT falso ----
 struct FakeClient { int fd; std::string in; std::set<std::string> subs; };
@@ -34,6 +34,7 @@ struct FakeClient { int fd; std::string in; std::set<std::string> subs; };
 static void brokerThread(int lfd) {
   std::vector<FakeClient> cs;
   while (!g_stop) {
+    if (g_drop.exchange(false)) { for (auto& c : cs) ::close(c.fd); cs.clear(); }  // el servidor de salas echa a todos
     std::vector<pollfd> p{{lfd, POLLIN, 0}};
     for (auto& c : cs) p.push_back({c.fd, POLLIN, 0});
     if (::poll(p.data(), p.size(), 20) <= 0) continue;
@@ -173,6 +174,27 @@ int main() {
   CHECK(welcomed, "welcome llega al cliente por el puente");
   CHECK(bigOk, "20 mensajes de 30 KB en orden (%d)", bigRecv);
   CHECK(host.peers() == 1, "un par conectado");
+
+  // El servidor de salas corta a mitad de partida: quien juega va por UDP y no se entera, y el anfitrión vuelve a él (los diez de abajo entran después).
+  g_drop = true;
+  {
+    bool there = false, back = false;
+    const double t2 = nowSec();
+    double sentT = 0;
+    while (nowSec() - t2 < 3) {
+      const double now = nowSec();
+      host.poll(now); cli.poll(now); lh.poll(now); lc.poll();
+      if (now - t2 > 0.5 && now - sentT > 0.5) { sentT = now; lc.send({{"t", "after"}}); lh.send(bigConn, {{"t", "after"}}); }
+      LanHost::Event e;
+      while (lh.next(e)) there |= e.kind == LanHost::Event::Data && e.j.value("t", "") == "after";
+      nlohmann::json j;
+      while (lc.next(j)) back |= j.value("t", "") == "after";
+      if (there && back && now - t2 > 1) break;
+      usleep(1000);
+    }
+    CHECK(there && back && cli.state() == InetClient::Ready && host.peers() == 1, "la partida sigue sin el servidor de salas (ida %d, vuelta %d, cliente %d, pares %d)", there, back, (int)cli.state(), host.peers());
+    CHECK(host.state() == InetHost::Ready, "la sala sigue abierta");
+  }
 
   // Sala de 6 contra 6: diez personas más entran por el mismo código y cada una recibe 200 KB (con la primera, 11 pares a la vez).
   {

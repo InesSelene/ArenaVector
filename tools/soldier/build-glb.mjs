@@ -186,8 +186,8 @@ function crossStraps(zf = 0.2, w = 0.045) {
   rb('torso', 'A2', [0, 0.42, zf + 0.03], [0.06, 0.07, 0.024], 0.01); rb('torso', 'G', [0, 0.42, zf + 0.046], [0.026, 0.03, 0.01], 0.003); rb('torso', 'D', [0, 0.42, zf + 0.052], [0.008, 0.05, 0.004], 0.001, [0, 0, 0], { min: 2 });
 }
 const gorget = (hi = 0.075, rr = 0.14) => {
-  sh('torso', 'A2', [0, 0.7 + hi / 2 - 0.03, 0], { rx: rr, rz: rr * 0.88, h: hi, th: 0.022, a0: 0, a1: TAU, r0: 0.86, r1: 1.0, seg: 12 });
-  sh('torso', 'G', [0, 0.7 + hi - 0.025, 0], { rx: rr * 0.9, rz: rr * 0.8, h: 0.01, th: 0.008, a0: 0, a1: TAU, seg: 12 }, [0, 0, 0], { min: 1 });
+  sh('torso', 'A2', [0, 0.7 + hi / 2 - 0.03, 0], { rx: rr, rz: rr * 0.88, h: hi, th: 0.022, a0: 0, a1: TAU, r0: 0.86, r1: 1.0, seg: 20 }); // más tramos: con 7 en el LOD medio parecía de esquirlas
+  sh('torso', 'G', [0, 0.7 + hi - 0.025, 0], { rx: rr * 0.9, rz: rr * 0.8, h: 0.01, th: 0.008, a0: 0, a1: TAU, seg: 20 }, [0, 0, 0], { min: 1 });
 };
 const peto = (y = 0.47, h = 0.25, rx = 0.215, rz = 0.165, th = 0.036, extra = {}) => sh('torso', 'A', [0, y, 0], { rx, rz, h, th, a0: -1.3, a1: 1.3, r0: 0.93, r1: 0.88, bulge: 0.11, seg: 10, rows: 3, ...extra }, [-0.06, 0, 0]);
 const fauld = (n = 2) => { for (let i = 0; i < n; i++) sh('torso', i % 2 ? 'A' : 'A2', [0, 0.235 - i * 0.065, 0], { rx: 0.19 - i * 0.012, rz: 0.15 - i * 0.008, h: 0.075, th: 0.024, a0: -1.2, a1: 1.2, r0: 1, r1: 0.95, bulge: 0.04, seg: 8, rows: 1 }, [0.08, 0, 0]); };
@@ -244,20 +244,21 @@ function pads(i) {
   const B = 'shoulder_R';
   // arco: eje a lo largo de z (rot x 90 grados) y luego inclinado hacia fuera (post)
   const A_ = (slot, x, y, rx, rz, len, tilt, th, o = {}) => put(B, slot, (lod) => shell({ rx, rz, h: len, th, a0: PI - 1.0, a1: PI + 0.7, r0: 1, r1: 1, seg: Math.max(4, Math.round(8 * LF[lod])), rows: 1, inner: lod > 0, bevel: lod > 0, ends: lod > 0, ...o }), [x, y, 0], [PI / 2, 0, 0], [1, 1, 1], { post: [0, 0, tilt] }, 0);
+  const lam = (slot, x, y, w, hh, d, tilt) => sf(B, slot, [x + 0.045, y - 0.06, 0], [w * 0.84, hh * 0.62, d * 0.86], [0, 0, tilt - 0.22], { v0: -0.75, v1: PI / 2, n1: 0.75, n2: 0.9, q: 1.0 });
   const dome = (slot, x, y, w, hh, d, tilt, o = {}) => sf(B, slot, [x, y, 0], [w, hh, d], [0, 0, tilt], { v0: -0.25, v1: PI / 2, n1: 0.85, n2: 0.9, q: 1.2, ...o });
   if (i === 0) { // Estándar: cúpula y dos láminas bajo ella
-    dome('A', 0.04, 0.0, 0.27, 0.21, 0.28, -0.3); A_('A2', 0.085, -0.045, 0.125, 0.09, 0.25, -0.42, 0.026);
+    dome('A', 0.04, 0.0, 0.27, 0.21, 0.28, -0.3); lam('A2', 0.04, 0.0, 0.27, 0.21, 0.28, -0.3);
     ln(B, 'G', [0.04, 0.093, 0.14], [0.1, 0.01], [-0.1, 0, -0.3], { min: 1 });
     sf(B, 'D', [0.0, 0.1, 0], [0.07, 0.03, 0.07], [0, 0, -0.3], { min: 1 });
   } else if (i === 1) { // Pesadas: domo grande con aleta
-    dome('A', 0.05, 0.0, 0.34, 0.29, 0.37, -0.22); A_('A2', 0.1, -0.07, 0.15, 0.11, 0.34, -0.42, 0.03);
+    dome('A', 0.05, 0.0, 0.34, 0.29, 0.37, -0.22); lam('A2', 0.05, 0.0, 0.34, 0.29, 0.37, -0.22);
     rb(B, 'D', [0.02, 0.14, 0], [0.05, 0.03, 0.2], 0.014, [0, 0, -0.22], { min: 1 });
     ln(B, 'G', [0.06, 0.1, 0.185], [0.2, 0.02], [-0.1, 0, -0.22], { min: 0 });
   } else if (i === 2) { // Ligeras: cúpula baja y una lámina
-    dome('A', 0.03, 0.0, 0.21, 0.14, 0.24, -0.28); A_('A2', 0.07, -0.04, 0.115, 0.085, 0.21, -0.45, 0.018);
+    dome('A', 0.03, 0.0, 0.21, 0.14, 0.24, -0.28); lam('A2', 0.03, 0.0, 0.21, 0.14, 0.24, -0.28);
     ln(B, 'G', [0.03, 0.06, 0.12], [0.08, 0.01], [-0.1, 0, -0.28], { min: 1 });
   } else { // Tácticas: cúpula media, linterna y bolsa
-    dome('A', 0.03, 0.0, 0.24, 0.18, 0.26, -0.3); A_('A2', 0.08, -0.05, 0.125, 0.09, 0.23, -0.5, 0.022);
+    dome('A', 0.03, 0.0, 0.24, 0.18, 0.26, -0.3); lam('A2', 0.03, 0.0, 0.24, 0.18, 0.26, -0.3);
     rb(B, 'D', [0.1, 0.04, 0.115], [0.07, 0.065, 0.08], 0.02, [0, 0, -0.3]); cy(B, 'G', [0.1, 0.04, 0.17], [0.032, 0.036, 0.05], [PI / 2, 0, 0], { q: 0.9 }); cy(B, 'Vz', [0.1, 0.04, 0.196], [0.026, 0.026, 0.006], [PI / 2, 0, 0], { q: 0.9, min: 1 });
     rb(B, 'D', [0.1, 0.06, -0.14], [0.075, 0.09, 0.06], 0.02, [0, 0, -0.3]); rb(B, 'A2', [0.1, 0.11, -0.14], [0.08, 0.03, 0.066], 0.01, [0, 0, -0.3], { min: 1 });
   }
@@ -334,8 +335,8 @@ const HS = [0, -0.06, 0];
 const DM = { Rx: 0.135, Ry: 0.145, Rz: 0.16, zc: -0.01 };
 const drad = (y, out = 0) => { const f = Math.sqrt(Math.max(0.03, 1 - (y / DM.Ry) ** 2)); return [DM.Rx * f + out, DM.Rz * f + out]; };
 /** Banda curva que envuelve la cúpula: band(slot, y, alto, ángulo, resalte, grosor, rotX) */
-const band = (slot, y, h, wa, out = 0.008, th = 0.02, rx = 0, o = {}) => { const [a, b] = drad(y, out); sh('head', slot, [0, y, DM.zc], { rx: a, rz: b, h, th, a0: -wa, a1: wa, seg: 10, rows: 1 }, [rx, 0, 0], o); };
-const visorC = (y, h, wa, rx = 0) => { band('D', y, h + 0.018, wa + 0.12, 0.006, 0.012, rx); band('Vz', y, h, wa, 0.013, 0.022, rx); };
+const band = (slot, y, h, wa, out = 0.008, th = 0.02, rx = 0, o = {}, ex = {}) => { const [a, b] = drad(y, out); sh('head', slot, [0, y, DM.zc], { rx: a, rz: b, h, th, a0: -wa, a1: wa, seg: 10, rows: 1, ...ex }, [rx, 0, 0], o); };
+const visorC = (y, h, wa, rx = 0) => { const hv = h * 1.35, yv = y - h * 0.12; band('D', yv, hv + 0.018, wa + 0.1, 0.004, 0.012, rx, {}, { r0: 0.94, r1: 0.9, bulge: 0.09, rows: 3, seg: 12 }); band('Vz', yv, hv, wa, 0.014, 0.02, rx, {}, { r0: 0.94, r1: 0.9, bulge: 0.09, rows: 3, seg: 12 }); };
 const dome = (sx = 0.27, sy = 0.29, sz = 0.32) => { DM.Rx = sx / 2; DM.Ry = sy / 2; DM.Rz = sz / 2; sf('head', 'A', [0, 0, DM.zc], [sx, sy, sz], [0, 0, 0], { n1: 0.92, n2: 0.88, v0: -0.8, q: 1.12 }); };
 const jaw = (w = 0.2, o = {}) => { sf('head', 'D', [0, -0.085, 0.05], [w, 0.12, 0.2], [0.1, 0, 0], { n1: 0.9, min: 0 }); sf('head', 'A2', [0, -0.12, 0.105], [w * 0.7, 0.07, 0.11], [0.3, 0, 0], { min: 1, n1: 0.9 }); };
 const ears = (r = 0.045, z = -0.03) => both(() => { cy('head', 'D', [0.14, -0.005, z], [r, r, 0.05], [0, 0, PI / 2], { q: 1 }); cy('head', 'G', [0.168, -0.005, z], [r * 0.55, r * 0.55, 0.01], [0, 0, PI / 2], { q: 0.9, min: 1 }); });

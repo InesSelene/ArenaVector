@@ -15,7 +15,7 @@
 namespace av {
 
 namespace {
-enum Id { CardChange = 470, CardCustom = 472, PickBase = 480, EquipHere = 495, CatBase = 100, OptBase = 200, SwC1 = 300, SwC2 = 320, SwV = 340, SwE = 380, Rand = 360, Reset = 361, Done = 362, WpnBase = 400, SlotBase = 420, ArmOpt = 440, ArmReset = 460, ArmBack = 461 };
+enum Id { CardChange = 470, CardCustom = 472, PickBase = 480, EquipHere = 495, CatBase = 100, OptBase = 200, SwC1 = 300, SwC2 = 320, SwV = 340, SwE = 380, Rand = 360, Reset = 361, Done = 362, FinBase = 365, WpnBase = 400, SlotBase = 420, ArmOpt = 440, ArmReset = 460, ArmBack = 461 };
 constexpr int kCats = 8;
 const char* const kCatNames[kCats] = {"CASCO", "PECHO", "HOMBRO IZQ.", "HOMBRO DER.", "RODILLAS", "MOCHILA", "EMBLEMA", "COLORES"};
 char g_lbl[48][48];   // textos de botones de esta pantalla (copias: los búferes de ui::upper rotan)
@@ -173,6 +173,11 @@ void Game::layoutCustom() {
         grid(cdata_.colors, lo_.c1, SwC1, top + 28 * k);
         grid(cdata_.colors, lo_.c2, SwC2, top + gh + 28 * k);
         grid(cdata_.visors, lo_.visor, SwV, top + 2 * gh + 28 * k);
+        {  // acabado de la armadura (mate / satinado / metálico): ya lo usaba el sombreado, faltaba elegirlo
+          const size_t nf = std::min<size_t>(cdata_.finishes.size(), 3);
+          const float fw = (cw - 2 * 11 * k) / 3.0f;
+          for (size_t i = 0; i < nf; ++i) add(cx0 + (float)i * (fw + 11 * k), top + 2 * gh + 108 * k, fw, 50 * k, ascii(cdata_.finishes[i]), FinBase + (int)i, KBtn, (int)i == lo_.fin);
+        }
         break;
       }
     }
@@ -243,6 +248,7 @@ bool Game::customAction(int id) {
     if (id >= SwC2 && id < SwC2 + 20 && (size_t)(id - SwC2) < cdata_.colors.size()) { l.c2 = cdata_.colors[(size_t)(id - SwC2)].rgb; setLoadout(l); return true; }
     if (id >= SwV && id < SwV + 20 && (size_t)(id - SwV) < cdata_.visors.size()) { l.visor = l.ec = cdata_.visors[(size_t)(id - SwV)].rgb; setLoadout(l); return true; }
     if (id >= SwE && id < SwE + 20 && (size_t)(id - SwE) < cdata_.visors.size()) { l.ec = cdata_.visors[(size_t)(id - SwE)].rgb; setLoadout(l); return true; }
+    if (id >= FinBase && id < FinBase + 3 && (size_t)(id - FinBase) < cdata_.finishes.size()) { l.fin = id - FinBase; setLoadout(l); return true; }
     if (id == Rand) { l = randomLoadout(cdata_, brng_); setLoadout(l); return true; }
     if (id == Reset) { setLoadout(cdata_.defaults); return true; }
     if (id == Done) { screen_ = Screen::Menu; return true; }
@@ -305,11 +311,14 @@ void Game::drawCustom() {
     rect(px, 69 * k, pw, std::max(1.0f, 1.5f * k), alpha(col::ink, 0.3f));
     rect(px, 116 * k, pw, std::max(1.0f, k), alpha(col::ink, 0.22f));
     rect(px, 604 * k, pw, std::max(1.0f, k), alpha(col::ink, 0.22f));
+    if (!spinDrag_ && std::fabs(custSpin_) < 0.01f)  // pista hasta que se gira por primera vez
+      textIn(Semi, 17 * k, 0, px, 690 * k, "\xE2\x80\xB9  ARRASTRA PARA GIRAR  \xE2\x80\xBA", alpha(col::ink, 0.55f + 0.25f * std::sin(menuT_ * 2.0f)), Center, 3 * k, false);
     if (custCat_ == 7) {
       const float sz = 40 * k, g = 12 * k, top = 132 * k, gh = 30 * k + (float)(((int)cdata_.colors.size() + 8) / 9) * (sz + g) + 8 * k;
       textIn(Semi, 18 * k, px + 22 * k, 300 * k, top + 6 * k, "COLOR PRIMARIO", col::dim, Left, 3 * k, false);
       textIn(Semi, 18 * k, px + 22 * k, 300 * k, top + gh + 6 * k, "COLOR SECUNDARIO", col::dim, Left, 3 * k, false);
       textIn(Semi, 18 * k, px + 22 * k, 300 * k, top + 2 * gh + 6 * k, "COLOR DEL VISOR", col::dim, Left, 3 * k, false);
+      if (!cdata_.finishes.empty()) textIn(Semi, 18 * k, px + 22 * k, 300 * k, top + 2 * gh + 90 * k, "ACABADO", col::dim, Left, 3 * k, false);
     }
     return;
   }

@@ -26,6 +26,7 @@
 #include "renderer.h"
 #include "rules.h"
 #include "settings.h"
+#include "touch_layout.h"
 #include "weapon.h"
 #include "weather.h"
 #include "lan.h"
@@ -135,7 +136,7 @@ class Game {
   const Loadout& loadoutOf(int id) const { return id == kPlayerId ? lo_ : bots_[(size_t)(id - 1)].lo; }
 
   // --- menús y partida (game/menu.cpp) ---
-  enum class Screen { Playing, Menu, Maps, Settings, Paused, Results, Customize, Armory, Multi };
+  enum class Screen { Playing, Menu, Maps, Settings, Paused, Results, Customize, Armory, Multi, HudEdit };
   static constexpr int kKillLimit = 15;  // límite de bajas de la web (rules.js)
   Screen screen() const { return screen_; }
   void setScreen(Screen s) { screen_ = s; }
@@ -152,6 +153,10 @@ class Game {
   void debugScores();
   void debugMoment(const char* kind);   // capturas: cuenta | baja | muerte | protegido
   void drawTeamResults(float k);
+  /// Editor de los controles táctiles (game/menu_touch.cpp): se abre desde Ajustes y desde la pausa.
+  void openHudEdit(int selected = -1);
+  void setTouchConfig(const std::string& text);   // capturas y pruebas
+  const TouchConfig& touchConfig() const { return touchCfg_; }
   /// true cuando se pidió salir (atrás en el menú principal).
   bool wantsQuit() const { return quit_; }
   const std::string& mapId() const { return map_.id; }
@@ -213,6 +218,14 @@ class Game {
 
  private:
   void stepFixed(InputState& in, bool firstStep);
+  void renderFrame(const InputState& in);
+  // --- suavizado: la simulación va a 60 pasos fijos y la pantalla a su ritmo (60, 90, 120...): se dibuja entre los dos últimos pasos ---
+  struct Prev { Vec3 player, bot[kMaxBots], proj[kMaxProjectiles], gren[kMaxGrenades]; float crouch = 0, botYaw[kMaxBots] = {}; };
+  Prev prev_;                       // posiciones antes del último paso
+  void savePrev();
+  void swapInterp(bool on);         // on: pone las posiciones intermedias para dibujar; off: devuelve las reales
+  Prev real_;
+  float realTime_ = 0;
   void fireShot();
   void spawnProjectile(const Vec3& o, const Vec3& dir);
   void spawnProjectileImpl(int owner, const Vec3& o, const Vec3& dir, const WeaponDef* def);
@@ -232,7 +245,7 @@ class Game {
   void updateGrenades(float dt);
   void explodeGrenade(const Grenade& g);
   bool botThrowGrenade(Bot& b, int id, const Vec3& tgt, float td, const Vec3& eye);
-  void drawGrenades(const Vec3& eye, const Vec3& fwd);
+  void drawGrenades(const Vec3& eye);
   bool damageDummy(int i, float dmg, bool head);
   void updatePickups(float dt, InputState& in, bool pressPickup);
   void spawnDrop(const WeaponSlot& s);
@@ -402,6 +415,18 @@ class Game {
   void simIdle(float dt);
   bool loadMapFor(const std::string& id);
   bool startMatchOn(const std::string& id);
+  TouchConfig touchCfg_;            // controles táctiles del jugador (Settings::hud)
+  Screen hudBack_ = Screen::Settings;
+  Insets insets_;
+  TouchHud ed_;                     // disposición que enseña el editor
+  int edSel_ = -1;                  // elemento elegido (TouchBtn o kTouchJoy; -1 = todos)
+  bool edDrag_ = false, edMoved_ = false;
+  float edDX_ = 0, edDY_ = 0, edX0_ = 0, edY0_ = 0;
+  void layoutHudEdit();  // menu_touch.cpp
+  void drawHudEdit();
+  void hudEditInput(const InputState& in);
+  bool hudEditAction(int id);
+  void saveTouchConfig();
   void layoutMulti();    // menu_net.cpp
   void drawMulti();
   void drawRoomTeams(float k, float y0);
@@ -440,6 +465,8 @@ class Game {
   std::vector<WeaponModel> wmods_;
   std::vector<WeaponModel> wlods_;  // data/weapons/lod/*.glb (tercera persona)
   WeaponModel shop_;  // taller del Armero (data/ui/workshop.glb)
+  WeaponModel hands_[3];
+  int tracerN_ = 0;  // cuenta de balas para las trazadoras (1 de cada 3)  // manos de la vista en primera persona (data/weapons/hands/*.glb)
   SoldierModel soldier_;
   bool soldierOk_ = false;
   SoldierRig rigs_[kMaxBots];
@@ -476,6 +503,8 @@ class Game {
   // arrastre de la fila de pestañas con el dedo: franja de las pestañas (la escribe layoutUi), inicio, inercia y si ya se movió
   float tabX0_ = 0, tabY0_ = 0, tabS0_ = 0, tabMax_ = 0, tabVel_ = 0, tabLastX_ = 0;
   float tabStrip_[4] = {0, 0, 0, 0};      // x0, y0, x1, y1
+  // Personalizar: el soldado se gira arrastrando el dedo por su lado de la pantalla
+  bool spinDrag_ = false, spinMoved_ = false; float spinX0_ = 0, spinY0_ = 0, spin0_ = 0, custSpin_ = 0, spinVel_ = 0, spinLastX_ = 0;
   bool tabDrag_ = false, tabMoved_ = false, tabManual_ = false;
   std::string loadoutKey(int slot) const;  // arma elegida para la ranura 0 (principal) / 1 (secundaria)
   void refreshPlayerWeapons();

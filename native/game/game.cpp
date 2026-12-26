@@ -81,6 +81,11 @@ bool Game::loadData(const std::string& mapId, std::string& err) {
     WeaponModel lod;  // versión ligera para tercera persona (bots, jugadores remotos y armas del suelo); opcional
     if (loadGlbModel("weapons/lod/" + d.key + ".glb", d.key, lod, e2)) wlods_.push_back(std::move(lod));
   }
+  if (hands_[0].v.empty()) for (int i = 0; i < 3; ++i) {
+    static const char* kHand[3] = {"hand_r", "hand_l", "hand_lv"};
+    std::string e2;
+    if (!loadGlbModel(std::string("weapons/hands/") + kHand[i] + ".glb", kHand[i], hands_[i], e2)) std::printf("[arena] aviso: %s\n", e2.c_str());
+  }
   if (!att_.loaded) { std::string e2; if (!loadWeaponAtt(att_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str()); }
   if (shop_.v.empty()) { std::string e2; if (!loadGlbModel("ui/workshop.glb", "workshop", shop_, e2)) std::printf("[arena] aviso: %s\n", e2.c_str());
     else { const size_t n = shop_.idx.size(); shop_.idx.reserve(n * 2); for (size_t i = 0; i + 2 < n; i += 3) { shop_.idx.push_back(shop_.idx[i]); shop_.idx.push_back(shop_.idx[i + 2]); shop_.idx.push_back(shop_.idx[i + 1]); } } }  // doble cara: la sala y la mesa se ven desde cualquier lado
@@ -190,6 +195,7 @@ void Game::uploadModels() {
   wcache_.clear();  // los modelos de accesorios se vuelven a componer y subir bajo demanda
   for (WeaponModel& w : wmods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
   for (WeaponModel& w : wlods_) w.gpu = renderer_.createModel(w.v.data(), (int)w.v.size(), w.idx.data(), (int)w.idx.size());
+  for (WeaponModel& h : hands_) if (!h.v.empty()) h.gpu = renderer_.createModel(h.v.data(), (int)h.v.size(), h.idx.data(), (int)h.idx.size());
   if (!shop_.v.empty()) shop_.gpu = renderer_.createModel(shop_.v.data(), (int)shop_.v.size(), shop_.idx.data(), (int)shop_.idx.size());
   if (soldierOk_) {
     soldier_.gpu = renderer_.createModel(soldier_.v.data(), (int)soldier_.v.size(), nullptr, 0);
@@ -322,7 +328,9 @@ void Game::fireShot() {
   if (d.hasProjectile) { spawnProjectile(o, wpn_.jitter(dir, sp)); shotSound(d, 1.0f, false); return; }
   const Vec3 col = d.rgb();
   const bool beam = d.type == "beam", rail = d.key == "rail";
-  const float width = beam ? 0.04f : (rail ? 0.07f : (d.pellets > 1 ? 0.016f : 0.025f)), life = rail ? 0.25f : (beam ? 0.05f : 0.07f);
+  const float width = beam ? 0.022f : 0.035f, life = rail ? 0.18f : 0.05f;  // solo armas de energía; las balas usan Fx::bullet
+  const Vec3 spk = beam || rail ? col : Vec3{1.0f, 0.75f, 0.42f};  // chispas: color del arma solo en armas de energía
+  const bool showTr = beam || rail || (d.pellets > 1 ? true : (tracerN_++ % 3 == 0));  // trazadora 1 de cada 3 balas
   float acc[kMaxDummies] = {};
   bool headAcc[kMaxDummies] = {};
   float accA[kMaxActors] = {};
@@ -339,8 +347,9 @@ void Game::fireShot() {
     const float dist = h.kind == RayResult::None ? std::min(d.range, 120.0f) : h.dist;
     const Vec3 end = o + dd * dist;
     if (shotEndN_ < 8) shotEnd_[shotEndN_++] = end;
-    fx_.tracer(muzzle_, end, col, width, life);
-    if (h.kind == RayResult::World) fx_.impact(end, h.normal, col, beam ? 2 : (p < 3 ? 5 : 2), !beam && p < 3);
+    if (beam || rail) fx_.tracer(muzzle_, end, col, width, life);
+    else if (showTr && p < 3) fx_.bullet(muzzle_, end, d.pellets > 1 ? 0.008f : 0.011f);
+    if (h.kind == RayResult::World) fx_.impact(end, h.normal, spk, beam ? 2 : (p < 3 ? 5 : 2), !beam && p < 3);
     else if (h.kind == RayResult::Actor && h.actor >= 0 && h.actor < kMaxActors) {
       accA[h.actor] += d.dmg * (h.head ? d.head : 1.0f);
       headA[h.actor] |= h.head;
@@ -500,9 +509,9 @@ void Game::pickConsumed(int idx) {
 /// Anfitrión: concede un arma a un jugador remoto si sigue disponible y está cerca (`grant` de Game.js) y le envía `got`.
 void Game::netGrantPick(int actor, int conn, const nlohmann::json& j) {
   Bot& b = bots_[(size_t)(actor - 1)];
-  const std::string kind = j.value("kind", std::string());
+  const std::string kind = net::jstr(j, "kind");
   int idx = -1;
-  if (kind == "spawn") { const int i = j.contains("id") && j["id"].is_number() ? j["id"].get<int>() : -1; if (i >= 0 && (size_t)i < mapPickCount_) idx = i; }
+  if (kind == "spawn") { const int i = net::jint(j, "id", -1); if (i >= 0 && (size_t)i < mapPickCount_) idx = i; }
   else if (kind == "drop" && j.contains("id") && j["id"].is_string()) {
     const std::string id = j["id"].get<std::string>();
     for (size_t i = mapPickCount_; i < picks_.size(); ++i) if (picks_[i].on && id == picks_[i].did) idx = (int)i;
@@ -516,9 +525,9 @@ void Game::netGrantPick(int actor, int conn, const nlohmann::json& j) {
   pickConsumed(idx);
   const nlohmann::json* cw = j.contains("cw") && j["cw"].is_object() ? &j["cw"] : nullptr;
   if (cw) {
-    const WeaponDef* cd = weapons_.find(cw->value("k", std::string()));
+    const WeaponDef* cd = weapons_.find(net::jstr(*cw, "k"));
     if (cd && cd != def) {
-      WeaponSlot ws; ws.def = cd; ws.ammo = std::min(cd->mag, cw->value("a", 0)); ws.reserve = std::min(WeaponState::ammoCap(*cd), cw->value("r", 0));
+      WeaponSlot ws; ws.def = cd; ws.ammo = std::max(0, std::min(cd->mag, net::jint(*cw, "a"))); ws.reserve = std::max(0, std::min(WeaponState::ammoCap(*cd), net::jint(*cw, "r")));
       const Vec3 f = forwardFromAngles(b.ps.yaw, 0);
       spawnDropAt(ws, {b.ps.pos.x + f.x * 2.4f, b.ps.pos.y, b.ps.pos.z + f.z * 2.4f});
     }
@@ -591,6 +600,7 @@ void Game::updatePickups(float dt, InputState& in, bool pressPickup) {
 /* ---------- bucle ---------- */
 
 void Game::stepFixed(InputState& input, bool first) {
+  savePrev();
   stepMatch(kStep);
   InputState still;  // durante la cuenta atrás solo se puede mirar
   if (freezeT_ > 0) still.touch.enabled = input.touch.enabled;
@@ -699,10 +709,13 @@ void Game::simIdle(float dt) {  // en red la partida sigue corriendo con el men�
 void Game::update(float dt, InputState& in) {
   if (dt > 1e-4f) fps_ += (1.0f / dt - fps_) * 0.05f;
   netUpdate(dt);
+  if (in.touch.enabled && renderer_.width() > 0) layoutTouchHud(in.touch, (float)renderer_.width(), (float)renderer_.height(), in.insets, touchCfg_);
+  insets_ = in.insets;
   if (screen_ != Screen::Playing) {  // menús: la simulación está en pausa; el fondo es la escena congelada con la cámara girando despacio
     menuT_ += dt;
     amb_.update(dt > 0.1f ? 0.1f : dt);
-    const bool live = nrole_ != NetRole::Off && nStarted_ && (screen_ == Screen::Paused || screen_ == Screen::Results || (screen_ == Screen::Settings && settingsBack_ == Screen::Paused));
+    const bool live = nrole_ != NetRole::Off && nStarted_ && (screen_ == Screen::Paused || screen_ == Screen::Results || ((screen_ == Screen::Settings || (screen_ == Screen::HudEdit && hudBack_ == Screen::Settings)) && settingsBack_ == Screen::Paused) ||
+                                                                 (screen_ == Screen::HudEdit && hudBack_ == Screen::Paused));
     if (live) simIdle(dt); else time_ += dt > 0.1f ? 0.1f : dt;
     if (screen_ == Screen::Customize || screen_ == Screen::Armory) player_.yaw += dt * 0.12f;
     layoutUi();
@@ -724,12 +737,24 @@ void Game::update(float dt, InputState& in) {
         }
       }
     };
+    if (screen_ == Screen::HudEdit) hudEditInput(in);
     // Personalizar: la fila de pestañas se arrastra con el dedo (o el ratón); un toque sin mover elige la pestaña al soltar
     const float dtc = dt > 0.1f ? 0.1f : dt, kk = uiDesignH((float)renderer_.width(), (float)renderer_.height()) / 720.0f;
     const bool strip = screen_ == Screen::Customize && tabMax_ > 0 && in.uiX >= tabStrip_[0] && in.uiX <= tabStrip_[2] && in.uiY >= tabStrip_[1] && in.uiY <= tabStrip_[3];
     if (screen_ != Screen::Customize) { tabDrag_ = false; tabVel_ = 0; }
     if (in.uiTap && strip && !tabDrag_) { tabDrag_ = true; tabMoved_ = false; tabX0_ = tabLastX_ = in.uiX; tabY0_ = in.uiY; tabS0_ = tabScroll_; tabVel_ = 0; }
-    else if (in.uiTap && !tabDrag_) tapAt(in.uiX, in.uiY);
+    else if (in.uiTap && !tabDrag_ && screen_ == Screen::Customize && in.uiX < tabStrip_[0] && !spinDrag_) {
+      spinDrag_ = true; spinMoved_ = false; spinX0_ = spinLastX_ = in.uiX; spinY0_ = in.uiY; spin0_ = custSpin_; spinVel_ = 0;
+    } else if (in.uiTap && !tabDrag_) tapAt(in.uiX, in.uiY);
+    if (screen_ != Screen::Customize) spinDrag_ = false;
+    if (spinDrag_) {  // girar el soldado: 360° por cada ~1,4 anchos de pantalla de diseño
+      const float dx = in.uiX - spinX0_, kr = 6.2832f / (1800.0f * kk);
+      if (std::fabs(dx) > 8.0f * kk) spinMoved_ = true;
+      if (spinMoved_) { custSpin_ = spin0_ + dx * kr; spinVel_ += ((in.uiX - spinLastX_) * kr / std::max(dtc, 1e-3f) - spinVel_) * 0.5f; }
+      spinLastX_ = in.uiX;
+      if (!in.uiHeld || in.uiRelease) { spinDrag_ = false; if (!spinMoved_) { spinVel_ = 0; tapAt(spinX0_, spinY0_); } }
+    } else if (std::fabs(spinVel_) > 0.05f) { custSpin_ += spinVel_ * dtc; spinVel_ *= std::exp(-4.0f * dtc); }
+    else spinVel_ = 0;
     if (tabDrag_) {
       const float dx = in.uiX - tabX0_;
       if (std::fabs(dx) > 10.0f * kk) tabMoved_ = true;
@@ -751,6 +776,10 @@ void Game::update(float dt, InputState& in) {
     return;
   }
   if (in.backPress) { in.backPress = false; handleBack(); return; }
+  if (in.touch.enabled && pv_.dead) {  // al caer se sueltan los interruptores: se reaparece de pie y sin apuntar
+    in.ads = in.crouch = false;
+    in.touch.btn[BtnAds].on = in.touch.btn[BtnCrouch].on = false;
+  }
   // Vista: se aplica por fotograma (menor latencia) y se consume. Con zoom la sensibilidad baja en proporción.
   amb_.update(dt > 0.1f ? 0.1f : dt);
   const float sens = lookSensitivity * set_.sens * (fov_ / kBaseFov);
@@ -809,7 +838,7 @@ void Game::menuCamera(CameraView& cam) {
     static const float kR[4] = {1.6f, 2.1f, 2.3f, 4.3f}, kY[4] = {1.62f, 1.2f, 0.45f, 0.9f};
     const int v = kView[std::max(0, std::min(7, custCat_))];
     tr = kR[v]; ty = kY[v]; tx = (touch ? -1.5f : -1.0f) * (tr / 4.3f);
-    alpha = 1.5708f - 0.45f + std::sin(menuT_ * 0.35f) * 0.25f;
+    alpha = 1.5708f - 0.45f + std::sin(menuT_ * 0.35f) * 0.25f - custSpin_;  // custSpin_: giro con el dedo
   }
   const float dt = std::max(0.0f, std::min(0.1f, menuT_ - camT_));
   camT_ = menuT_;
@@ -832,8 +861,45 @@ void Game::menuCamera(CameraView& cam) {
   cam.eye = eye0 - normalize(cross(f, Vec3{0, 1, 0})) * camX_;
 }
 
+void Game::savePrev() {
+  prev_.player = player_.pos; prev_.crouch = crouchK_;
+  for (size_t i = 0; i < bots_.size() && i < (size_t)kMaxBots; ++i) { prev_.bot[i] = bots_[i].ps.pos; prev_.botYaw[i] = bots_[i].ps.yaw; }
+  for (int i = 0; i < kMaxProjectiles; ++i) prev_.proj[i] = proj_[i].pos;
+  for (int i = 0; i < kMaxGrenades; ++i) prev_.gren[i] = gren_[i].pos;
+}
+
+void Game::swapInterp(bool on) {
+  const size_t nb = std::min(bots_.size(), (size_t)kMaxBots);
+  if (!on) {
+    player_.pos = real_.player; crouchK_ = real_.crouch; time_ = realTime_;
+    for (size_t i = 0; i < nb; ++i) { bots_[i].ps.pos = real_.bot[i]; bots_[i].ps.yaw = real_.botYaw[i]; }
+    for (int i = 0; i < kMaxProjectiles; ++i) proj_[i].pos = real_.proj[i];
+    for (int i = 0; i < kMaxGrenades; ++i) gren_[i].pos = real_.gren[i];
+    return;
+  }
+  const float a = clampf(acc_ / kStep, 0, 1);
+  // un salto de más de 1,5 m en un paso es una aparición, no un movimiento: se dibuja donde está
+  auto mid = [a](Vec3& cur, const Vec3& prev, Vec3& real) { real = cur; const Vec3 d = cur - prev; if (dot(d, d) < 2.25f) cur = prev + d * a; };
+  mid(player_.pos, prev_.player, real_.player);
+  real_.crouch = crouchK_; crouchK_ = prev_.crouch + (crouchK_ - prev_.crouch) * a;
+  realTime_ = time_; time_ += acc_ - kStep;
+  for (size_t i = 0; i < nb; ++i) {
+    mid(bots_[i].ps.pos, prev_.bot[i], real_.bot[i]);
+    real_.botYaw[i] = bots_[i].ps.yaw;
+    bots_[i].ps.yaw = prev_.botYaw[i] + std::remainder(bots_[i].ps.yaw - prev_.botYaw[i], 6.2831853f) * a;
+  }
+  for (int i = 0; i < kMaxProjectiles; ++i) mid(proj_[i].pos, prev_.proj[i], real_.proj[i]);
+  for (int i = 0; i < kMaxGrenades; ++i) mid(gren_[i].pos, prev_.gren[i], real_.gren[i]);
+}
+
 void Game::render(const InputState& in) {
   if (!glReady_) return;
+  swapInterp(true);
+  renderFrame(in);
+  swapInterp(false);
+}
+
+void Game::renderFrame(const InputState& in) {
   CameraView cam;
   cam.eye = eye();
   cam.yaw = player_.yaw + wpn_.viewYaw(); cam.pitch = player_.pitch + wpn_.viewPitch();
@@ -868,13 +934,12 @@ void Game::render(const InputState& in) {
   }
   renderer_.timeSeconds = time_;
   renderer_.beginFrame(cam);
-  const Vec3 fwd = forwardFromAngles(cam.yaw, cam.pitch);
 
   // objetos del mundo: muñecos, armas del suelo, proyectiles
   for (const Dummy& m : dummies_) {
     if (showcase || m.dead) continue;
     const Vec3 dv = m.pos - cam.eye;
-    if (dot(dv, dv) > 90.0f * 90.0f || dot(dv, fwd) < -3.0f) continue;
+    if (dot(dv, dv) > 90.0f * 90.0f || !renderer_.inView({m.pos.x, m.pos.y + 1.0f, m.pos.z}, 1.5f)) continue;
     drawDummy(renderer_, m);
   }
   rebuildBotModels();
@@ -882,15 +947,24 @@ void Game::render(const InputState& in) {
     const Bot& b = bots_[bi];
     if (b.gone || (b.vit.dead && !(soldierOk_ && rigs_[bi].deadT < 2.4f))) continue;
     const Vec3 dv = b.ps.pos - cam.eye;
-    if (dot(dv, dv) > 110.0f * 110.0f || dot(dv, fwd) < -3.0f) continue;
+    const float d2 = dot(dv, dv), cr = renderer_.casterRange();
+    const bool vis = renderer_.inView({b.ps.pos.x, b.ps.pos.y + 1.0f, b.ps.pos.z}, 1.8f);
+    if (d2 > 110.0f * 110.0f || (!vis && d2 > cr * cr)) {
+      // sin dibujar también pasa el tiempo: que al volverse no empiece entonces la caída de quien ya llevaba rato muerto
+      if (b.vit.dead) rigs_[bi].deadT += clampf(time_ - botDead_[bi], 0.0f, 0.1f); else rigs_[bi].deadT = 0;
+      botDead_[bi] = time_;
+      continue;
+    }
+    renderer_.setCasterOnly(!vis);  // justo fuera de cuadro: solo su sombra
     drawBot(b, (int)bi);
+    renderer_.setCasterOnly(false);
   }
   for (int i = 0; i < (int)picks_.size() && !showcase; ++i) {
     const PickSpot& s = picks_[(size_t)i];
     if (!s.on) continue;
     const Vec3 dv = s.pos - cam.eye;
     const float d2 = dot(dv, dv);
-    if (d2 > 70.0f * 70.0f || dot(dv, fwd) < -3.0f) continue;
+    if (d2 > 70.0f * 70.0f || !renderer_.inView({s.pos.x, s.pos.y + 0.6f, s.pos.z}, 1.2f)) continue;
     if (s.drop && s.ttl < 5.0f && ((int)(s.ttl * 5.0f) & 1)) continue;  // parpadea antes de desaparecer
     const float bob = std::sin(time_ * 2.0f + (float)i) * 0.06f;
     const WeaponModel* pw = wmodelLod(s.def, wmodel(s.def));
@@ -906,11 +980,11 @@ void Game::render(const InputState& in) {
     renderer_.objPrism(makeTRS({s.pos.x, s.pos.y + 0.05f, s.pos.z}, 1.5708f, 0, 0, 1), 0.55f, 0.015f, 14, s.def->rgb(), 1.0f);
   }
   for (const auto& p : proj_) {
-    if (!p.on) continue;
+    if (!p.on || !renderer_.inView(p.pos, 1.0f)) continue;
     renderer_.objBox(makeTRS(p.pos, 0.4f, time_ * 9.0f, 0.2f, 1), {0.09f, 0.09f, 0.09f}, {1.0f, 0.55f, 0.15f}, 1.0f);
   }
   if (showcase) drawPreview3D(cam);
-  drawGrenades(cam.eye, fwd);
+  drawGrenades(cam.eye);
   fx_.draw(renderer_, cam.eye);
   weather_.draw(renderer_, cam.eye, time_, amb_.fx(), amb_.fxIntensity(), Weather::countFor(renderer_.quality()));
   renderer_.flushWorld();
@@ -925,7 +999,8 @@ void Game::render(const InputState& in) {
     vp.speed = std::sqrt(player_.vel.x * player_.vel.x + player_.vel.z * player_.vel.z); vp.time = time_; vp.grounded = player_.grounded;
     vp.melee = meleeT_ > 0 ? meleeT_ / 0.55f : 0;
     vp.wm = wmodelPlayer(vp.def); vp.flash = flashT_ / 0.06f; vp.flashRot = flashRot_; vp.heat = wpn_.cur().heat; vp.empty = wpn_.cur().ammo <= 0;
-    if (vp.def) { const AttachCfg ac = armoryCfg(vp.def->key); const auto dop = adata_.defOptic.find(vp.def->key); vp.ocular = (!ac.opt[0].empty() ? ac.opt[0] : (dop != adata_.defOptic.end() ? dop->second : std::string())) == "acog"; }
+    for (int i = 0; i < 3; ++i) vp.hands[i] = hands_[i].gpu >= 0 ? &hands_[i] : nullptr;
+    if (vp.def) { const AttachCfg ac = armoryCfg(vp.def->key); const auto dop = adata_.defOptic.find(vp.def->key); vp.ocular = (!ac.opt[0].empty() ? ac.opt[0] : (dop != adata_.defOptic.end() ? dop->second : std::string())) == "acog"; vp.vgrip = ac.opt[4] == "vert" || ac.opt[4] == "angled"; }
     renderer_.beginViewmodel(cam, kViewmodelFov, 0.02f, 6.0f);
     muzzle_ = drawViewmodel(renderer_, camToWorldMatrix(cam.eye, cam.yaw, cam.pitch), vp);
     renderer_.flushViewmodel();

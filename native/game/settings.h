@@ -15,8 +15,9 @@ struct Settings {
   std::string loJson, armJson; // personalización del soldado y accesorios de armas (JSON de una línea; los interpreta Game)
   std::string loP, loS;         // armas elegidas en el Armero (clave de arma; vacío = las de fábrica)
   std::string name = "Soldado"; // nombre en las partidas de red
+  std::string hud;              // controles táctiles movidos por el jugador (ver touchConfigToString)
   std::string lastIp;           // última IP escrita en UNIRSE POR IP
-  bool operator==(const Settings& o) const { return quality == o.quality && qAuto == o.qAuto && sens == o.sens && vol == o.vol && fpsCap == o.fpsCap && map == o.map && loJson == o.loJson && loP == o.loP && loS == o.loS && armJson == o.armJson && name == o.name && lastIp == o.lastIp; }
+  bool operator==(const Settings& o) const { return quality == o.quality && qAuto == o.qAuto && sens == o.sens && vol == o.vol && fpsCap == o.fpsCap && map == o.map && loJson == o.loJson && loP == o.loP && loS == o.loS && armJson == o.armJson && name == o.name && lastIp == o.lastIp && hud == o.hud; }
 };
 
 /// Lee `path` sobre `s` (los valores ausentes o inválidos se dejan como están). false si no existe el archivo.
