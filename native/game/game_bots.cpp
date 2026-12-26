@@ -321,9 +321,9 @@ bool Game::botSetGoal(Bot& b, int gi) {
   const int from = botStartNode(b);
   b.plen = from >= 0 && gi >= 0 ? nav_.path(from, gi, b.path, Bot::kPath) : 0;
   b.pi = 0;
-  if (b.plen > 1) {  // si el segundo nodo queda más cerca que el primero, salta el primero
+  if (b.plen > 1) {  // si el segundo nodo queda más cerca que el primero y se llega en línea recta, salta el primero
     const Vec3 &a = nav_.node(b.path[0]), &c = nav_.node(b.path[1]), &p = b.ps.pos;
-    if (std::hypot(c.x - p.x, c.z - p.z) < std::hypot(c.x - a.x, c.z - a.z)) b.pi = 1;
+    if (std::hypot(c.x - p.x, c.z - p.z) < std::hypot(c.x - a.x, c.z - a.z) && nav_.walkable(p, c)) b.pi = 1;
   }
   b.goal = gi; b.goalT = 22.0f;
   return b.plen > 0;
@@ -603,6 +603,7 @@ void Game::botThink(Bot& b, int id, float dt) {
   float wx = 0, wz = 0, spd = 1;
   bool jump = false, wantReload = false, wantFace = false;
   float faceYaw = 0;
+  bool direct = false;    // persigue en línea recta, sin camino de nodos
   bool shooting = false;  // el bot quiere disparar si apunta
   // --- movimiento según el estado
   if (b.st == Bot::Cover) {
@@ -636,7 +637,7 @@ void Game::botThink(Bot& b, int id, float dt) {
     else if (b.gk == 1) { b.gk = 0; b.plen = 0; b.chaseT = std::max(b.chaseT, 5.0f); }  // en posición de flanqueo: ahora a por él
     else if (b.hasLast) {
       const float dx = ls.x - pos.x, dz = ls.z - pos.z, d = std::hypot(dx, dz);
-      if (d > 2.5f) { wx = dx / d; wz = dz / d; }
+      if (d > 2.5f) { wx = dx / d; wz = dz / d; direct = true; }
       else { b.lookT += dt; faceYaw = b.ps.yaw + std::sin(time_ * 2) * 2; wantFace = true; spd = 0.2f; if (b.lookT > 1.6f) b.chaseT = 0; }
     }
     if (b.chaseT <= 0) { b.st = Bot::Patrol; b.plen = 0; b.hasLast = false; b.lookT = 0; }
@@ -743,7 +744,7 @@ void Game::botThink(Bot& b, int id, float dt) {
       else {
         if (b.plen > 0 && b.pi < b.plen) { b.bad = b.path[b.pi]; b.badT = time_ + 5; }
         b.plen = 0; b.goalT = 0; b.gk = 0;
-        if (b.st == Bot::Chase && b.stuck >= 4) b.chaseT = 0;
+        if (b.st == Bot::Chase && (direct || b.stuck >= 3)) b.chaseT = 0;  // en línea recta hacia donde lo vio y hay un borde o una pared: no insistir
       }
       if (b.stuck >= 6) { b.stuck = 0; if (b.st != Bot::Combat && b.st != Bot::Cover) { b.st = Bot::Patrol; b.think = 0; b.hasWant = false; } }
     } else b.stuck = std::max(0, b.stuck - 1);

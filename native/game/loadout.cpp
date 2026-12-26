@@ -58,7 +58,7 @@ Loadout loadoutFromJson(const CustomizeData& d, const nlohmann::json& j) {
   auto col = [&](const char* k, unsigned& v) { if (j.contains(k) && j[k].is_string()) { unsigned c; if (parseHex(j[k].get<std::string>(), c)) v = c; } };
   col("c1", l.c1); col("c2", l.c2); col("visor", l.visor);
   l.ec = l.visor; col("ec", l.ec);
-  auto num = [&](const char* k, int& v) { if (j.contains(k) && j[k].is_number()) v = (int)j[k].get<double>(); };
+  auto num = [&](const char* k, int& v) { if (j.contains(k) && j[k].is_number()) { const double x = j[k].get<double>(); v = x > -1e6 && x < 1e6 ? (int)x : 0; } };
   num("helmet", l.helmet); num("chest", l.chest); num("shoulder", l.shoulder);
   l.shoulderL = l.shoulder; num("shoulderL", l.shoulderL);
   num("knee", l.knee); num("pack", l.pack); num("emblem", l.emblem); num("fin", l.fin);

@@ -90,6 +90,8 @@ int32_t aaData(AAStream* s, void*, void* data, int32_t frames) {
 }
 
 bool openAAudio();
+bool openSL();
+void pauseSL();
 void closeAAudio() {
   if (g_aaStream) { aa.close(g_aaStream); g_aaStream = nullptr; }
 }
@@ -102,7 +104,8 @@ void aaError(AAStream*, void*, int32_t err) {
     std::lock_guard<std::mutex> lk(g_aaMx);
     if (!g_aaStream) { g_aaRestarting = false; return; }  // ya se cerró (salida del juego)
     closeAAudio();
-    if (openAAudio() && g_paused) aa.pause(g_aaStream);
+    if (openAAudio()) { if (g_paused) aa.pause(g_aaStream); }
+    else if (openSL()) { if (g_paused) pauseSL(); }  // la salida nueva no va con AAudio a 48 kHz: antes el juego se quedaba mudo
     g_aaRestarting = false;
   }).detach();
 }
@@ -193,6 +196,8 @@ bool openSL() {
   diagLog("audio: OpenSL ES 48 kHz estéreo, %d x %d muestras", kBufs, kFrames);
   return true;
 }
+
+void pauseSL() { if (g_play) (*g_play)->SetPlayState(g_play, SL_PLAYSTATE_PAUSED); }
 }  // namespace
 
 bool audioDeviceStart() {

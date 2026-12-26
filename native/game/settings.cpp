@@ -55,7 +55,9 @@ bool loadSettings(const std::string& path, Settings& s) {
 }
 
 bool saveSettings(const std::string& path, const Settings& s) {
-  std::FILE* f = std::fopen(path.c_str(), "wb");
+  // primero a un archivo aparte: si el teléfono cierra el juego a media escritura no se pierden los ajustes ni la armadura
+  const std::string tmp = path + ".tmp";
+  std::FILE* f = std::fopen(tmp.c_str(), "wb");
   if (!f) return false;
   std::fprintf(f, "quality=%d\nqa=%d\nsens=%.2f\nvol=%d\nfps=%d\nmap=%s\nname=%s\n", s.quality, s.qAuto ? 1 : 0, (double)s.sens, s.vol, s.fpsCap, s.map.c_str(), s.name.c_str());
   if (!s.loJson.empty()) std::fprintf(f, "lo=%s\n", s.loJson.c_str());
@@ -64,7 +66,8 @@ bool saveSettings(const std::string& path, const Settings& s) {
   if (!s.armJson.empty()) std::fprintf(f, "arm=%s\n", s.armJson.c_str());
   if (!s.loP.empty()) std::fprintf(f, "wp=%s\n", s.loP.c_str());
   if (!s.loS.empty()) std::fprintf(f, "ws=%s\n", s.loS.c_str());
-  std::fclose(f);
+  const bool ok = std::ferror(f) == 0;
+  if (std::fclose(f) != 0 || !ok || std::rename(tmp.c_str(), path.c_str()) != 0) { std::remove(tmp.c_str()); return false; }
   return true;
 }
 

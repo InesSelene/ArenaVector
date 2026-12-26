@@ -46,6 +46,21 @@ int main(int argc, char** argv) {
     std::printf("%s: %d/%d ventanas quietas (%.1f %%), racha máxima %d s\n", id.c_str(), quiet, wins, pct, worst * 3);
     if (worst >= 3 || pct > 4.0f) { ++fails; std::printf("FALLO %s: bots quietos\n", id.c_str()); }
   }
+  {  // Fundición: junto a este pilar el bot se saltaba el primer nodo del camino y empujaba la esquina hasta que saltaba el vigilante
+    Game g; g.setBots(1);
+    if (!g.loadData("foundry", err)) { std::printf("%s\n", err.c_str()); return 1; }
+    InputState in;
+    const Vec3 at{-20.45f, 0.0f, 20.03f};
+    for (int i = 0; i < 30; ++i) g.update(1 / 60.f, in);
+    g.playerMut().pos = {20, 0, -26};  // el jugador, lejos y sin línea de visión
+    Bot& b = g.botsMut()[0];
+    b.ps = PlayerState{}; b.ps.pos = at;
+    b.vit.reset(); b.tid = -1; b.st = Bot::Chase; b.chaseT = 8; b.hasLast = true; b.lastSeen = {-2, 0, 27.5f}; b.flanked = true; b.gk = 0; b.plen = 0; b.stuck = 0; b.scan = 9;
+    float away = 0;
+    for (int i = 0; i < 150; ++i) { g.vitalsMut().hp = 100; g.update(1 / 60.f, in); away = std::max(away, std::hypot(b.ps.pos.x - at.x, b.ps.pos.z - at.z)); }
+    std::printf("foundry, pilar: se aleja %.1f m en 2,5 s\n", (double)away);
+    if (away < 5.0f) { ++fails; std::printf("FALLO: atascado en el pilar\n"); }
+  }
   if (fails) return 1;
   std::printf("OK\n");
   return 0;

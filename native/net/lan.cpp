@@ -37,27 +37,38 @@ void Line::close() {
 
 bool Line::pump(std::vector<std::string>& lines) {
   char buf[4096];
-  bool open = true;  // si el otro lado cerró, antes se entregan las líneas que mandó (p. ej. `full` seguido del cierre)
+  bool open = true, ok = true;
+  size_t total = 0;
+  const auto split = [&] {  // saca de `in` las líneas completas
+    size_t a = 0;
+    for (;;) {
+      const size_t e = in.find('\n', a);
+      if (e == std::string::npos) break;
+      if (e - a > kMaxLine) { ok = false; break; }
+      size_t b = e;
+      if (b > a && in[b - 1] == '\r') --b;
+      if (b > a) lines.emplace_back(in, a, b - a);
+      a = e + 1;
+    }
+    in.erase(0, a);
+    return ok && in.size() <= kMaxLine;
+  };
+  // si el otro lado cerró, antes se entregan las líneas que mandó (p. ej. `full` seguido del cierre)
   for (;;) {
     const ssize_t n = ::recv(fd, buf, sizeof buf, 0);
-    if (n > 0) { in.append(buf, (size_t)n); if (in.size() > 2 * kMaxLine) return false; continue; }
+    if (n > 0) {
+      in.append(buf, (size_t)n);
+      total += (size_t)n;
+      if (in.size() > kMaxLine && !split()) return false;  // tras una pausa (carga, app en segundo plano) llega mucho junto: solo se corta si una línea no acaba
+      if (total > 64 * kMaxLine) break;                    // lo demás, en el siguiente poll
+      continue;
+    }
     if (n == 0) { open = false; break; }
     if (errno == EINTR) continue;
     if (errno == EAGAIN || errno == EWOULDBLOCK) break;
     return false;
   }
-  size_t a = 0;
-  for (;;) {
-    const size_t e = in.find('\n', a);
-    if (e == std::string::npos) break;
-    if (e - a > kMaxLine) return false;
-    size_t b = e;
-    if (b > a && in[b - 1] == '\r') --b;
-    if (b > a) lines.emplace_back(in, a, b - a);
-    a = e + 1;
-  }
-  in.erase(0, a);
-  return open && in.size() <= kMaxLine;
+  return split() && open;
 }
 
 bool Line::flush() {
@@ -140,7 +151,7 @@ void LanHost::beacon() {
   if (ufd_ < 0) return;
   char b[200];
   json nm = name_;
-  const int n = std::snprintf(b, sizeof b, "{\"game\":\"arenavector\",\"v\":1,\"name\":%s,\"players\":%d,\"max\":%d,\"port\":%d}", nm.dump().c_str(), players_, max_, port_);
+  const int n = std::snprintf(b, sizeof b, "{\"game\":\"arenavector\",\"v\":1,\"name\":%s,\"players\":%d,\"max\":%d,\"port\":%d}", jdump(nm).c_str(), players_, max_, port_);
   if (n <= 0 || n >= (int)sizeof b) return;
   auto to = [&](unsigned addr) {
     sockaddr_in a{};
@@ -187,7 +198,7 @@ bool LanHost::next(Event& e) {
   return true;
 }
 
-void LanHost::send(int conn, const json& j) { if (has(conn)) sendRaw(conn, j.dump()); }
+void LanHost::send(int conn, const json& j) { if (has(conn)) sendRaw(conn, jdump(j)); }
 
 void LanHost::sendRaw(int conn, const std::string& s) {
   if (!has(conn)) return;
@@ -196,7 +207,7 @@ void LanHost::sendRaw(int conn, const std::string& s) {
 }
 
 void LanHost::broadcast(const json& j, int except) {
-  const std::string s = j.dump();
+  const std::string s = jdump(j);
   for (int i = 0; i < kMaxClients; ++i) {
     if (c_[i].fd < 0 || i == except) continue;
     sent_ += s.size() + 1;
@@ -266,7 +277,7 @@ bool LanClient::next(json& j) {
 
 void LanClient::send(const json& j) {
   if (st_ != Open && st_ != Connecting) return;
-  if (!l_.put(j.dump())) { l_.close(); st_ = Closed; }
+  if (!l_.put(jdump(j))) { l_.close(); st_ = Closed; }
 }
 
 /* ---------- descubrimiento ---------- */
@@ -303,13 +314,13 @@ void LanDiscovery::poll(double now) {
     const ssize_t n = ::recvfrom(fd_, buf, sizeof buf - 1, 0, (sockaddr*)&from, &L);
     if (n <= 0) break;
     json j = json::parse(buf, buf + n, nullptr, false);
-    if (!j.is_object() || j.value("game", std::string()) != "arenavector") continue;
+    if (!j.is_object() || jstr(j, "game") != "arenavector") continue;
     Room r;
     char ip[INET_ADDRSTRLEN];
     inet_ntop(AF_INET, &from.sin_addr, ip, sizeof ip);
     r.ip = ip;
-    r.name = j.value("name", std::string("Partida")).substr(0, 40);
-    r.players = j.value("players", 0); r.max = j.value("max", 8); r.port = j.value("port", kTcpPort);
+    r.name = jstr(j, "name", "Partida").substr(0, 40);
+    r.players = jint(j, "players"); r.max = jint(j, "max", 8); r.port = jint(j, "port", kTcpPort);
     if (r.port < 1 || r.port > 65535 || r.max < 1 || r.max > 16 || r.players < 0) continue;
     r.seen = now;
     bool found = false;

@@ -109,6 +109,15 @@ class Renderer {
   void setModelIndices(int id, const uint32_t* idx, int ni);
   /// Dibuja ahora (pasada actual: mundo o arma en pantalla). bones: matrices completas (modelo -> mundo), máx. 16. tint: mezcla con un color (destello de daño).
   void drawModel(int id, const Mat4* bones, int nBones, const ModelPal* pal, int nPal, const Vec3& tint = {0, 0, 0}, float tintAmt = 0);
+  /// ¿Se ve (al menos en parte) una esfera del mundo con la cámara del último beginFrame?
+  bool inView(const Vec3& c, float r) const;
+  /// Distancia (m) hasta la que la sombra de un soldado fuera de cuadro puede asomar en la imagen (0 = sin sombras dinámicas).
+  float casterRange() const { return dynFbo_ ? 14.0f : 0.0f; }
+  /// true: los drawModel siguientes no se dibujan, solo proyectan su sombra (soldado justo fuera de cuadro).
+  void setCasterOnly(bool on) { casterOnly_ = on; }
+  /// Medición del último fotograma: llamadas de dibujo del mapa y de modelos, y triángulos enviados.
+  struct Stats { int mapDraws = 0, mapTris = 0, modelDraws = 0, modelTris = 0; };
+  const Stats& stats() const { return stats_; }
   /// Proyecta un punto del mundo a píxeles de pantalla (con la vista del mundo). false si queda detrás de la cámara.
   bool project(const Vec3& p, float& sx, float& sy) const;
   /// Ejes de la cámara del último beginFrame (para billboards).
@@ -138,7 +147,15 @@ class Renderer {
 
  private:
   bool mapVisible_ = true;
-  struct Batch { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool idx32 = false; int material = 0; };
+  /// Trozo de un lote (casilla de kChunk metros en planta): tramo de índices y su caja, para no dibujar lo que queda fuera de cuadro.
+  struct Chunk { int first = 0, count = 0; Vec3 lo, hi; };
+  static constexpr float kChunk = 20.0f;
+  void setFrustum(const Mat4& vp);
+  bool boxInView(const Vec3& lo, const Vec3& hi) const;
+  float planes_[5][4] = {};          // izquierda, derecha, abajo, arriba y cerca (n·p + d >= 0 dentro)
+  bool casterOnly_ = false, litSame_ = false;
+  Stats stats_;
+  struct Batch { unsigned vao = 0, vbo = 0, ibo = 0; int count = 0; bool idx32 = false; int material = 0; std::vector<Chunk> chunks; };
   /// Material listo para dibujar (tabla `mats` del JSON o, si falta, el del .glb).
   struct RMat { Vec3 base, emit; float alpha = 1, u = 1, v = 1; bool unlit = false, blend = false, doubleSided = false, glow = false, leaves = false; int tex = -1; float rough = 1, metal = 0, bump = 1, tile = 4; float pulse[3] = {0, 0, 0}; };
   unsigned loadTexture(const std::string& rel, bool repeat);
@@ -228,6 +245,7 @@ class Renderer {
   float embRect_[4] = {0, 0, 0, 0};
   unsigned hudVao_ = 0, hudVbo_ = 0, blitVao_ = 0, blitVbo_ = 0, hudTex_ = 0, fontTex_ = 0;
   std::vector<Batch> batches_;
+  std::vector<std::pair<int, int>> runs_;  // drawBatches: tramos visibles (primero, cuántos)
   Mat4 vp_{};
   Vec3 eye_;
   bool mapReady_ = false;
