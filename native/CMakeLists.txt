@@ -92,7 +92,7 @@ if(ANDROID)
   target_include_directories(arenavector PRIVATE ${ANDROID_NDK}/sources/android/native_app_glue)
   # android_native_app_glue se compila dentro de la biblioteca
   target_sources(arenavector PRIVATE ${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c)
-  target_link_libraries(arenavector PRIVATE arena_game android log OpenSLES)
+  target_link_libraries(arenavector PRIVATE arena_game android log OpenSLES dl)
   # Asegura que ANativeActivity_onCreate (android_native_app_glue.c) llegue a la biblioteca final
   set_target_properties(arenavector PROPERTIES LINK_FLAGS "-u ANativeActivity_onCreate")
 else()

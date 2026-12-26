@@ -177,6 +177,15 @@ Todas las partidas son de dos equipos de 6 (azul y rojo); los bots ocupan los pu
 - **Ritmo** (`game/game_match.cpp`): cuenta atrás de 3 s (`begin.cd`/`reset.cd`), 1,5 s de protección al reaparecer (se pierde al disparar), asistencias (≥ 40 de daño en 8 s; `kill.as` y columna 7 de `ps`), medallas, quién te eliminó y avisos del marcador.
 - **Pruebas**: `red_calidad_suave|perdida|juego|reglas`. Capturas: `arena_pc --play --moment cuenta|baja|muerte|protegido`.
 
+## Hecho (N14: errores y rendimiento)
+
+- **Red**: ningún mensaje roto o malicioso cierra el juego (antes bastaba un paquete mal formado en la Wi-Fi). Los números y textos que llegan se leen siempre con `jnum`/`jint`/`jstr` (`net/lan.h`) y se envían con `jdump`; no usar `value()`/`get<>()` directos con datos de la red. Prueba `red_basura_*`.
+- **Internet**: si se cae el servidor de salas la partida en curso sigue y el anfitrión se vuelve a registrar solo; el DNS se resuelve en otro hilo (no congela el juego).
+- **Bots**: `botSetGoal` solo se salta el primer nodo del camino si puede ir andando al segundo (`Nav::walkable`). Antes se quedaban empujando la esquina de un pilar en Fundición. Prueba en `bots_movilidad`.
+- **Movimiento suave**: la simulación va a 60 pasos por segundo y `Game::render` interpola entre los dos últimos (`savePrev`, `swapInterp`). Cualquier posición nueva que se dibuje y se mueva en `stepFixed` debe añadirse a `Prev`.
+- **Dibujo**: el mapa se corta en celdas de 20 m por material y solo se dibujan las que entran en cuadro; igual los modelos (`Renderer::inView`). Un soldado fuera de cuadro pero cercano solo dibuja su sombra. `arena_pc --shot` imprime llamadas y triángulos.
+- **Android**: se pide a la pantalla la frecuencia elegida (Android 11+) y un limitador propio la respeta en pantallas de 90/120 Hz; si el audio no puede reabrirse al cambiar de salida (Bluetooth) pasa a OpenSL ES; `ajustes.txt` se guarda de forma atómica.
+
 ## Siguientes pasos
 
 - Internet con relé para NAT simétricos (hoy solo hole punching).

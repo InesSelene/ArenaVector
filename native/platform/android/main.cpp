@@ -9,6 +9,7 @@
 #include <android/asset_manager.h>
 #include <android/input.h>
 #include <android/log.h>
+#include <dlfcn.h>
 #include <android/native_activity.h>
 #include <android_native_app_glue.h>
 #include <jni.h>
@@ -18,6 +19,7 @@
 #include <unistd.h>
 
 #include <android/keycodes.h>
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <thread>
@@ -69,6 +71,8 @@ struct App {
   Pointer ptrs[10];
   double lastTime = 0;
   int swapInterval = 1;
+  int rateCap = -1;        // límite de FPS ya pedido a la ventana (-1 = ninguno)
+  double nextFrame = 0;    // cuándo puede empezar el siguiente fotograma
   int api = 3;              // GLES del contexto actual (3 o 2)
   bool gles3Broken = false; // GLES 3 falló en esta sesión: se usa GLES 2 hasta cerrar
   bool reported = false;    // informe de la GPU ya escrito en diagnostico.txt
@@ -140,6 +144,7 @@ bool eglStart(int api) {
   if (!eglMakeCurrent(g.dpy, g.surf, g.surf, g.ctx)) { diagLog("EGL: eglMakeCurrent falló (0x%x)", eglGetError()); return false; }
   g.api = api;
   eglSwapInterval(g.dpy, 1); g.swapInterval = 1;
+  g.rateCap = -1;  // la ventana es nueva: hay que volver a pedirle el ritmo
   eglQuerySurface(g.dpy, g.surf, EGL_WIDTH, &g.w);
   eglQuerySurface(g.dpy, g.surf, EGL_HEIGHT, &g.h);
   return true;
@@ -491,6 +496,27 @@ void onCmd(android_app* app, int32_t cmd) {
   }
 }
 
+/// Pide a la pantalla el ritmo del juego (Android 11+): un panel de 90 o 120 Hz se pone en 60 o en un múltiplo y cada imagen dura lo mismo.
+void requestFrameRate(int cap) {
+  using Fn = int32_t (*)(ANativeWindow*, float, int8_t);
+  static const Fn fn = (Fn)dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");  // no existe antes de la API 30
+  if (fn && g.app->window) fn(g.app->window, cap > 0 ? (float)cap : 120.0f, 0);
+}
+
+/// Espera hasta que toque el siguiente fotograma. Con la sincronía vertical sola, «60» eran 90 o 120 en paneles rápidos y «30» no bajaba de 60,
+/// porque casi ningún equipo admite saltarse refrescos con eglSwapInterval(2): calor y batería de más y un ritmo irregular.
+void limitFrameRate(int cap) {
+  const double t = nowSec();
+  if (cap <= 0) { g.nextFrame = t; return; }
+  const double step = 0.995 / cap;  // un pelo por debajo: en un panel del mismo ritmo manda la sincronía vertical
+  if (g.nextFrame > t && g.nextFrame - t < 0.1) {
+    const double w = g.nextFrame - t;
+    const timespec ts{0, (long)(w * 1e9)};
+    nanosleep(&ts, nullptr);
+  }
+  g.nextFrame = std::max(g.nextFrame + step, t);
+}
+
 void frame() {
   EGLint w = 0, h = 0;
   eglQuerySurface(g.dpy, g.surf, EGL_WIDTH, &w);
@@ -503,11 +529,14 @@ void frame() {
   g.game.renderer().adaptResolution(dt, g.game.settings().fpsCap == 30 ? 1.0f / 30.0f : 1.0f / 60.0f);
   const bool wasPlaying = g.game.screen() == Game::Screen::Playing;
   g.game.update(dt, g.in);
+  if (g.game.vitals().dead && (g.in.ads || g.in.crouch)) g.in.ads = g.in.crouch = g.in.touch.btn[BtnAds].on = g.in.touch.btn[BtnCrouch].on = false;  // al morir se sueltan los botones que alternan: no se reaparece apuntando o agachado
   if (wasPlaying != (g.game.screen() == Game::Screen::Playing)) resetTouch();  // cambio juego <-> menú: se sueltan joystick y botones
   g.game.render(g.in);
-  {  // límite de FPS: 60 = sincronía vertical; 30 = una de cada dos; MAX = sin sincronía
-    const int cap = g.game.settings().fpsCap, want = cap == 0 ? 0 : (cap == 30 ? 2 : 1);
+  const int cap = g.game.settings().fpsCap;
+  {  // límite de FPS: 30 y 60 con sincronía vertical y espera; MAX = sin sincronía
+    const int want = cap == 0 ? 0 : 1;
     if (want != g.swapInterval) { eglSwapInterval(g.dpy, want); g.swapInterval = want; }
+    if (cap != g.rateCap) { requestFrameRate(cap); g.rateCap = cap; }
   }
   if (!eglSwapBuffers(g.dpy, g.surf)) {
     EGLint e = eglGetError();
@@ -518,6 +547,7 @@ void frame() {
       layoutTouch();
     }
   }
+  limitFrameRate(cap);  // antes de leer los toques: la espera no añade retraso al control
 }
 
 std::string prop(const char* name) {

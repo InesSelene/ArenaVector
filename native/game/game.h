@@ -213,6 +213,14 @@ class Game {
 
  private:
   void stepFixed(InputState& in, bool firstStep);
+  void renderFrame(const InputState& in);
+  // --- suavizado: la simulación va a 60 pasos fijos y la pantalla a su ritmo (60, 90, 120...): se dibuja entre los dos últimos pasos ---
+  struct Prev { Vec3 player, bot[kMaxBots], proj[kMaxProjectiles], gren[kMaxGrenades]; float crouch = 0, botYaw[kMaxBots] = {}; };
+  Prev prev_;                       // posiciones antes del último paso
+  void savePrev();
+  void swapInterp(bool on);         // on: pone las posiciones intermedias para dibujar; off: devuelve las reales
+  Prev real_;
+  float realTime_ = 0;
   void fireShot();
   void spawnProjectile(const Vec3& o, const Vec3& dir);
   void spawnProjectileImpl(int owner, const Vec3& o, const Vec3& dir, const WeaponDef* def);
@@ -232,7 +240,7 @@ class Game {
   void updateGrenades(float dt);
   void explodeGrenade(const Grenade& g);
   bool botThrowGrenade(Bot& b, int id, const Vec3& tgt, float td, const Vec3& eye);
-  void drawGrenades(const Vec3& eye, const Vec3& fwd);
+  void drawGrenades(const Vec3& eye);
   bool damageDummy(int i, float dmg, bool head);
   void updatePickups(float dt, InputState& in, bool pressPickup);
   void spawnDrop(const WeaponSlot& s);

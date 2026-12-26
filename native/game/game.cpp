@@ -591,6 +591,7 @@ void Game::updatePickups(float dt, InputState& in, bool pressPickup) {
 /* ---------- bucle ---------- */
 
 void Game::stepFixed(InputState& input, bool first) {
+  savePrev();
   stepMatch(kStep);
   InputState still;  // durante la cuenta atrás solo se puede mirar
   if (freezeT_ > 0) still.touch.enabled = input.touch.enabled;
@@ -832,8 +833,45 @@ void Game::menuCamera(CameraView& cam) {
   cam.eye = eye0 - normalize(cross(f, Vec3{0, 1, 0})) * camX_;
 }
 
+void Game::savePrev() {
+  prev_.player = player_.pos; prev_.crouch = crouchK_;
+  for (size_t i = 0; i < bots_.size() && i < (size_t)kMaxBots; ++i) { prev_.bot[i] = bots_[i].ps.pos; prev_.botYaw[i] = bots_[i].ps.yaw; }
+  for (int i = 0; i < kMaxProjectiles; ++i) prev_.proj[i] = proj_[i].pos;
+  for (int i = 0; i < kMaxGrenades; ++i) prev_.gren[i] = gren_[i].pos;
+}
+
+void Game::swapInterp(bool on) {
+  const size_t nb = std::min(bots_.size(), (size_t)kMaxBots);
+  if (!on) {
+    player_.pos = real_.player; crouchK_ = real_.crouch; time_ = realTime_;
+    for (size_t i = 0; i < nb; ++i) { bots_[i].ps.pos = real_.bot[i]; bots_[i].ps.yaw = real_.botYaw[i]; }
+    for (int i = 0; i < kMaxProjectiles; ++i) proj_[i].pos = real_.proj[i];
+    for (int i = 0; i < kMaxGrenades; ++i) gren_[i].pos = real_.gren[i];
+    return;
+  }
+  const float a = clampf(acc_ / kStep, 0, 1);
+  // un salto de más de 1,5 m en un paso es una aparición, no un movimiento: se dibuja donde está
+  auto mid = [a](Vec3& cur, const Vec3& prev, Vec3& real) { real = cur; const Vec3 d = cur - prev; if (dot(d, d) < 2.25f) cur = prev + d * a; };
+  mid(player_.pos, prev_.player, real_.player);
+  real_.crouch = crouchK_; crouchK_ = prev_.crouch + (crouchK_ - prev_.crouch) * a;
+  realTime_ = time_; time_ += acc_ - kStep;
+  for (size_t i = 0; i < nb; ++i) {
+    mid(bots_[i].ps.pos, prev_.bot[i], real_.bot[i]);
+    real_.botYaw[i] = bots_[i].ps.yaw;
+    bots_[i].ps.yaw = prev_.botYaw[i] + std::remainder(bots_[i].ps.yaw - prev_.botYaw[i], 6.2831853f) * a;
+  }
+  for (int i = 0; i < kMaxProjectiles; ++i) mid(proj_[i].pos, prev_.proj[i], real_.proj[i]);
+  for (int i = 0; i < kMaxGrenades; ++i) mid(gren_[i].pos, prev_.gren[i], real_.gren[i]);
+}
+
 void Game::render(const InputState& in) {
   if (!glReady_) return;
+  swapInterp(true);
+  renderFrame(in);
+  swapInterp(false);
+}
+
+void Game::renderFrame(const InputState& in) {
   CameraView cam;
   cam.eye = eye();
   cam.yaw = player_.yaw + wpn_.viewYaw(); cam.pitch = player_.pitch + wpn_.viewPitch();
@@ -868,13 +906,12 @@ void Game::render(const InputState& in) {
   }
   renderer_.timeSeconds = time_;
   renderer_.beginFrame(cam);
-  const Vec3 fwd = forwardFromAngles(cam.yaw, cam.pitch);
 
   // objetos del mundo: muñecos, armas del suelo, proyectiles
   for (const Dummy& m : dummies_) {
     if (showcase || m.dead) continue;
     const Vec3 dv = m.pos - cam.eye;
-    if (dot(dv, dv) > 90.0f * 90.0f || dot(dv, fwd) < -3.0f) continue;
+    if (dot(dv, dv) > 90.0f * 90.0f || !renderer_.inView({m.pos.x, m.pos.y + 1.0f, m.pos.z}, 1.5f)) continue;
     drawDummy(renderer_, m);
   }
   rebuildBotModels();
@@ -882,15 +919,24 @@ void Game::render(const InputState& in) {
     const Bot& b = bots_[bi];
     if (b.gone || (b.vit.dead && !(soldierOk_ && rigs_[bi].deadT < 2.4f))) continue;
     const Vec3 dv = b.ps.pos - cam.eye;
-    if (dot(dv, dv) > 110.0f * 110.0f || dot(dv, fwd) < -3.0f) continue;
+    const float d2 = dot(dv, dv), cr = renderer_.casterRange();
+    const bool vis = renderer_.inView({b.ps.pos.x, b.ps.pos.y + 1.0f, b.ps.pos.z}, 1.8f);
+    if (d2 > 110.0f * 110.0f || (!vis && d2 > cr * cr)) {
+      // sin dibujar también pasa el tiempo: que al volverse no empiece entonces la caída de quien ya llevaba rato muerto
+      if (b.vit.dead) rigs_[bi].deadT += clampf(time_ - botDead_[bi], 0.0f, 0.1f); else rigs_[bi].deadT = 0;
+      botDead_[bi] = time_;
+      continue;
+    }
+    renderer_.setCasterOnly(!vis);  // justo fuera de cuadro: solo su sombra
     drawBot(b, (int)bi);
+    renderer_.setCasterOnly(false);
   }
   for (int i = 0; i < (int)picks_.size() && !showcase; ++i) {
     const PickSpot& s = picks_[(size_t)i];
     if (!s.on) continue;
     const Vec3 dv = s.pos - cam.eye;
     const float d2 = dot(dv, dv);
-    if (d2 > 70.0f * 70.0f || dot(dv, fwd) < -3.0f) continue;
+    if (d2 > 70.0f * 70.0f || !renderer_.inView({s.pos.x, s.pos.y + 0.6f, s.pos.z}, 1.2f)) continue;
     if (s.drop && s.ttl < 5.0f && ((int)(s.ttl * 5.0f) & 1)) continue;  // parpadea antes de desaparecer
     const float bob = std::sin(time_ * 2.0f + (float)i) * 0.06f;
     const WeaponModel* pw = wmodelLod(s.def, wmodel(s.def));
@@ -906,11 +952,11 @@ void Game::render(const InputState& in) {
     renderer_.objPrism(makeTRS({s.pos.x, s.pos.y + 0.05f, s.pos.z}, 1.5708f, 0, 0, 1), 0.55f, 0.015f, 14, s.def->rgb(), 1.0f);
   }
   for (const auto& p : proj_) {
-    if (!p.on) continue;
+    if (!p.on || !renderer_.inView(p.pos, 1.0f)) continue;
     renderer_.objBox(makeTRS(p.pos, 0.4f, time_ * 9.0f, 0.2f, 1), {0.09f, 0.09f, 0.09f}, {1.0f, 0.55f, 0.15f}, 1.0f);
   }
   if (showcase) drawPreview3D(cam);
-  drawGrenades(cam.eye, fwd);
+  drawGrenades(cam.eye);
   fx_.draw(renderer_, cam.eye);
   weather_.draw(renderer_, cam.eye, time_, amb_.fx(), amb_.fxIntensity(), Weather::countFor(renderer_.quality()));
   renderer_.flushWorld();

@@ -362,6 +362,8 @@ int main(int argc, char** argv) {
       int ok = stbi_write_png(shotPath.c_str(), w, h, 4, flip.data(), w * 4);
       std::printf("[arena] captura %s (%dx%d) tras %d fotogramas: %s | pies=(%.2f, %.2f, %.2f) suelo=%d\n", shotPath.c_str(), w, h, frame, ok ? "OK" : "ERROR",
                   game.player().pos.x, game.player().pos.y, game.player().pos.z, game.player().grounded ? 1 : 0);
+      const Renderer::Stats& st = game.renderer().stats();
+      std::printf("[arena] dibujo: mapa %d llamadas / %d triángulos, modelos %d / %d\n", st.mapDraws, st.mapTris, st.modelDraws, st.modelTris);
       running = false;
       if (!ok) return 1;
     } else {
